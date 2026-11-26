@@ -13,6 +13,25 @@ const MAX_CHANNEL_LIST: usize = 1000;
 /// by JOIN or PRIVMSG; past this many, such lines are not kept.
 const MAX_CHANNEL_BUFFERS: usize = 500;
 
+/// The structured form of a system line (join, part, quit, ...). `ChatMessage::text` keeps the
+/// English wording for logs and scripts; the interface uses `kind` and `args` to show the line
+/// in the user's language.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MessageEvent {
+    pub kind: String,
+    #[serde(default)]
+    pub args: std::collections::BTreeMap<String, String>,
+}
+
+impl MessageEvent {
+    pub fn new(kind: &str, args: &[(&str, &str)]) -> Self {
+        Self {
+            kind: kind.to_string(),
+            args: args.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ChatMessage {
     #[serde(default)]
@@ -23,6 +42,9 @@ pub struct ChatMessage {
     pub text: String,
     #[serde(default, skip_serializing)]
     pub spans: Vec<StyledSpan>,
+    /// Set on system lines the interface can translate; `None` for everything else.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub event: Option<MessageEvent>,
     #[serde(default)]
     pub is_notice: bool,
     #[serde(default)]
@@ -432,6 +454,7 @@ impl AppState {
             id: self.next_msg_id,
             sender: "*".to_string(),
             spans: Vec::new(),
+            event: None,
             text,
             is_notice: true,
             is_action: false,
@@ -773,6 +796,7 @@ impl AppState {
                     sender: "*".to_string(),
                     text: format!("*** Connected to {} ({})", network, server),
                     spans: Vec::new(),
+                    event: Some(MessageEvent::new("connected", &[("network", &network[..]), ("server", &server[..])])),
                     is_notice: true,
                     is_action: false,
                     is_encrypted: false,
@@ -801,6 +825,7 @@ impl AppState {
                         sender: "*".to_string(),
                         text: format!("*** Disconnected: {}", reason),
                         spans: Vec::new(),
+                        event: Some(MessageEvent::new("disconnected", &[("reason", &reason[..])])),
                         is_notice: true,
                         is_action: false,
                         is_encrypted: false,
@@ -825,6 +850,7 @@ impl AppState {
                     sender: "*".to_string(),
                     text: format!("*** Error: {}", message),
                     spans: Vec::new(),
+                    event: Some(MessageEvent::new("error", &[("message", &message[..])])),
                     is_notice: true,
                     is_action: false,
                     is_encrypted: false,
@@ -911,6 +937,7 @@ impl AppState {
                     sender: sender.clone(),
                     text: text.clone(),
                     spans: Vec::new(),
+                    event: None,
                     is_notice: *is_notice,
                     is_action: *is_action,
                     is_encrypted: *is_encrypted,
@@ -984,6 +1011,7 @@ impl AppState {
                     sender: "*".to_string(),
                     text: format!("{} has joined {}", pure_nick, channel),
                     spans: Vec::new(),
+                    event: Some(MessageEvent::new("join", &[("nick", &pure_nick[..]), ("channel", &channel[..])])),
                     is_notice: true,
                     is_action: false,
                     is_encrypted: false,
@@ -1015,6 +1043,7 @@ impl AppState {
                         sender: "*".to_string(),
                         text: format!("{} has left {}{}", pure_nick, channel, reason),
                         spans: Vec::new(),
+                        event: Some(MessageEvent::new("part", &[("nick", &pure_nick[..]), ("channel", &channel[..]), ("reason", message.as_deref().unwrap_or(""))])),
                         is_notice: true,
                         is_action: false,
                         is_encrypted: false,
@@ -1029,15 +1058,23 @@ impl AppState {
                     self.next_msg_id
                 };
                 let net = self.ensure_network(network);
+                let reason_raw = reason.clone();
                 let reason = reason.as_ref().map(|r| format!(" ({})", r)).unwrap_or_default();
                 if let Some(buffer) = net.buffers.get_mut(&channel.to_lowercase()) {
-                    let text = if nick.eq_ignore_ascii_case(&net.nick) {
+                    let reason_plain = reason_raw.as_deref().unwrap_or("");
+                    let (text, event) = if nick.eq_ignore_ascii_case(&net.nick) {
                         // We were removed, so nobody in the channel is known any more.
                         buffer.users.clear();
-                        format!("You were kicked from {} by {}{}", channel, by, reason)
+                        (
+                            format!("You were kicked from {} by {}{}", channel, by, reason),
+                            MessageEvent::new("kick_self", &[("channel", &channel[..]), ("by", &by[..]), ("reason", reason_plain)]),
+                        )
                     } else {
                         buffer.users.remove(&nick.to_lowercase());
-                        format!("{} was kicked from {} by {}{}", nick, channel, by, reason)
+                        (
+                            format!("{} was kicked from {} by {}{}", nick, channel, by, reason),
+                            MessageEvent::new("kick", &[("nick", &nick[..]), ("channel", &channel[..]), ("by", &by[..]), ("reason", reason_plain)]),
+                        )
                     };
                     buffer.invalidate_lists_hash();
                     buffer.push_message(ChatMessage {
@@ -1045,6 +1082,7 @@ impl AppState {
                         sender: "*".to_string(),
                         text,
                         spans: Vec::new(),
+                        event: Some(event),
                         is_notice: true,
                         is_action: false,
                         is_encrypted: false,
@@ -1072,6 +1110,7 @@ impl AppState {
                             sender: "*".to_string(),
                             text: format!("{} has quit{}", pure_nick, reason),
                             spans: Vec::new(),
+                            event: Some(MessageEvent::new("quit", &[("nick", &pure_nick[..]), ("reason", message.as_deref().unwrap_or(""))])),
                             is_notice: true,
                             is_action: false,
                             is_encrypted: false,
@@ -1106,6 +1145,7 @@ impl AppState {
                             sender: "*".to_string(),
                             text: format!("{} is now known as {}", old_nick, new_nick),
                             spans: Vec::new(),
+                            event: Some(MessageEvent::new("nick", &[("old", &old_nick[..]), ("new", &new_nick[..])])),
                             is_notice: true,
                             is_action: false,
                             is_encrypted: false,
@@ -1142,6 +1182,7 @@ impl AppState {
                         sender: "*".to_string(),
                         text: text.clone(),
                         spans: Vec::new(),
+                        event: Some(MessageEvent::new("topic", &[("by", set_by.as_deref().unwrap_or("")), ("topic", &topic[..])])),
                         is_notice: true,
                         is_action: false,
                         is_encrypted: false,
@@ -1505,6 +1546,54 @@ mod tests {
         });
         assert_eq!(host_of(&state, "alice"), None);
         assert_eq!(host_of(&state, "alicia").as_deref(), Some("a.example.com"));
+    }
+
+    fn last_line(state: &AppState) -> &ChatMessage {
+        state.networks["net"].buffers["#chan"].messages.last().expect("a message")
+    }
+
+    #[test]
+    fn join_line_carries_a_translatable_event() {
+        let mut state = AppState::new();
+        join(&mut state, "Alice", None);
+        let line = last_line(&state);
+        assert_eq!(line.text, "Alice has joined #chan");
+        let event = line.event.as_ref().expect("event on a join line");
+        assert_eq!(event.kind, "join");
+        assert_eq!(event.args["nick"], "Alice");
+        assert_eq!(event.args["channel"], "#chan");
+    }
+
+    #[test]
+    fn nick_change_line_carries_a_translatable_event() {
+        let mut state = AppState::new();
+        join(&mut state, "Alice", None);
+        state.handle_event(&IrcEvent::NickChange { address: None,
+            network: "net".into(),
+            old_nick: "Alice".into(),
+            new_nick: "Alicia".into(),
+            host: None,
+        });
+        let event = last_line(&state).event.clone().expect("event on a nick line");
+        assert_eq!(event.kind, "nick");
+        assert_eq!((event.args["old"].as_str(), event.args["new"].as_str()), ("Alice", "Alicia"));
+    }
+
+    #[test]
+    fn chat_lines_have_no_event_and_the_field_stays_out_of_json() {
+        let mut state = AppState::new();
+        join(&mut state, "Alice", None);
+        privmsg(&mut state, "Alice", None);
+        let line = last_line(&state);
+        assert!(line.event.is_none());
+        assert!(!serde_json::to_string(line).unwrap().contains("event"));
+    }
+
+    #[test]
+    fn event_survives_a_json_round_trip() {
+        let event = MessageEvent::new("part", &[("nick", "Bob"), ("channel", "#c"), ("reason", "")]);
+        let json = serde_json::to_string(&event).unwrap();
+        assert_eq!(serde_json::from_str::<MessageEvent>(&json).unwrap(), event);
     }
 
     fn isupport_line(state: &mut AppState, tokens: &str) {
