@@ -7,6 +7,7 @@ import { indentMore, indentLess, undo, redo } from "@codemirror/commands";
 import { openSearchPanel } from "@codemirror/search";
 import { closeLintPanel, forEachDiagnostic, forceLinting, lintGutter, linter, openLintPanel } from "@codemirror/lint";
 import { mrcSupport, pythonSupport, scriptHighlight } from "./scriptLang.js";
+import { t, has, applyI18n, onLanguageChange, translateBackend } from "./i18n/index.js";
 
 // Script editor window: file list, text editor, toolbar and status line. This file
 // owns the documents, saving and the dialogs; the editor owns the text and the caret.
@@ -147,6 +148,51 @@ function createDemoBackend() {
 // ---------------------------------------------------------------------------
 // Editor
 
+// The backend reports errors as an English message plus a code, and one code covers many
+// messages. The patterns below map each message to a translation; anything unknown (such as an
+// operating system error) is shown as it came.
+const ERROR_PATTERNS = [
+  [/^Enter a file name\.$/, "nameEmpty"],
+  [/^The file name is too long\.$/, "nameLong"],
+  [/^The file name must not start or end with a space\.$/, "nameSpace"],
+  [/^The file name must not contain "\.\."\.$/, "nameDots"],
+  [/^The file name contains a control character\.$/, "nameControl"],
+  [/^Use a plain file name without folders\.$/, "nameFolders"],
+  [/^Drive letters and stream names \(":"\) are not allowed\.$/, "nameDrive"],
+  [/^The file name contains a character that is not allowed\.$/, "nameChar"],
+  [/^Only \.mrc and \.py script files can be used\.$/, "nameExt"],
+  [/^Enter a name before the extension\.$/, "nameBase"],
+  [/^The name must not end with a dot or a space\.$/, "nameEnd"],
+  [/^This name is reserved by the operating system\.$/, "nameReserved"],
+  [/^Use a plain file name ending in \.mrc or \.py\.$/, "nameDemo"],
+  [/^The file is outside the script folder\.$/, "outside"],
+  [/^Links are not followed; the file must be a regular file in the script folder\.$/, "links"],
+  [/^The name does not point to a file\.$/, "notFile"],
+  [/^The file changed on disk after it was opened\.$/, "changed"],
+  [/^The file was deleted or renamed after it was opened\.$/, "deleted"],
+  [/^The file already exists on disk\.$/, "existsDisk"],
+  [/^This file is stored as Windows-1252 and cannot hold the character U\+([0-9A-F]+) \(line (\d+)\)\. Remove it to save\.$/, "encoding", ["code", "line"]],
+  [/^(.+) is stored as UTF-16, which the editor does not support\.$/, "utf16", ["name"]],
+  [/^(.+) contains binary data and cannot be opened as text\.$/, "binary", ["name"]],
+  [/^(.+) is larger than the 5 MB limit and was not backed up or saved\.$/, "largeBackup", ["name"]],
+  [/^(.+) is larger than the 5 MB limit\.$/, "largeFile", ["name"]],
+  [/^The text is larger than the 5 MB limit and was not saved\.$/, "largeText"],
+  [/^The backup name is occupied by something that is not a regular file\.$/, "backupBusy"],
+  [/^(.+) already exists\.$/, "exists", ["name"]],
+];
+
+function errorText(message) {
+  const text = String(message ?? "");
+  for (const [pattern, key, names] of ERROR_PATTERNS) {
+    const match = pattern.exec(text);
+    if (!match) continue;
+    const params = {};
+    (names || []).forEach((name, i) => { params[name] = match[i + 1]; });
+    return t(`se.err.${key}`, params);
+  }
+  return translateBackend(text);
+}
+
 function normalizeError(err) {
   if (err && typeof err === "object" && typeof err.message === "string") {
     return { code: err.code || "io", message: err.message };
@@ -273,62 +319,62 @@ export function createScriptEditor({ isTauri, onStatus = null }) {
     root.innerHTML = `
       <div class="se-window" role="dialog" aria-modal="true" aria-labelledby="se-title" tabindex="-1">
         <div class="se-titlebar">
-          <span id="se-title" class="se-title">Ferric Scripts Editor</span>
+          <span id="se-title" class="se-title" data-i18n="se.title">Ferric Scripts Editor</span>
           <span id="se-title-file" class="se-title-file"></span>
-          <button type="button" class="se-close" data-se-action="close" aria-label="Close script editor" title="Close (Esc)">✕</button>
+          <button type="button" class="se-close" data-se-action="close" aria-label="Close script editor" title="Close (Esc)" data-i18n-aria-label="se.closeAria" data-i18n-title="se.closeTitle">✕</button>
         </div>
 
-        <div class="se-menubar" role="menubar" aria-label="Script editor menu">
+        <div class="se-menubar" role="menubar" aria-label="Script editor menu" data-i18n-aria-label="se.menuAria">
           <details class="menu-dropdown">
-            <summary role="menuitem">File</summary>
+            <summary role="menuitem" data-i18n="se.file">File</summary>
             <div class="menu-popover" role="menu">
-              <button type="button" role="menuitem" class="has-key" data-se-action="new"><span>New…</span></button>
-              <button type="button" role="menuitem" class="has-key" data-se-action="save"><span>Save</span><kbd class="menu-key">Ctrl+S</kbd></button>
-              <button type="button" role="menuitem" class="has-key" data-se-action="reload"><span>Reload from disk</span></button>
+              <button type="button" role="menuitem" class="has-key" data-se-action="new"><span data-i18n="se.new">New…</span></button>
+              <button type="button" role="menuitem" class="has-key" data-se-action="save"><span data-i18n="se.save">Save</span><kbd class="menu-key">Ctrl+S</kbd></button>
+              <button type="button" role="menuitem" class="has-key" data-se-action="reload"><span data-i18n="se.reloadDisk">Reload from disk</span></button>
               <div class="menu-separator" role="separator"></div>
-              <button type="button" role="menuitem" class="has-key" data-se-action="close"><span>Close</span><kbd class="menu-key">Esc</kbd></button>
+              <button type="button" role="menuitem" class="has-key" data-se-action="close"><span data-i18n="se.close">Close</span><kbd class="menu-key">Esc</kbd></button>
             </div>
           </details>
           <details class="menu-dropdown">
-            <summary role="menuitem">Edit</summary>
+            <summary role="menuitem" data-i18n="se.edit">Edit</summary>
             <div class="menu-popover" role="menu">
-              <button type="button" role="menuitem" class="has-key" data-se-action="find"><span>Find…</span><kbd class="menu-key">Ctrl+F</kbd></button>
-              <button type="button" role="menuitem" class="has-key" data-se-action="goto"><span>Go to line…</span><kbd class="menu-key">Ctrl+G</kbd></button>
-              <button type="button" role="menuitem" class="has-key" data-se-action="problems"><span>Problems</span><kbd class="menu-key">Ctrl+Shift+M</kbd></button>
+              <button type="button" role="menuitem" class="has-key" data-se-action="find"><span data-i18n="se.find">Find…</span><kbd class="menu-key">Ctrl+F</kbd></button>
+              <button type="button" role="menuitem" class="has-key" data-se-action="goto"><span data-i18n="se.goto">Go to line…</span><kbd class="menu-key">Ctrl+G</kbd></button>
+              <button type="button" role="menuitem" class="has-key" data-se-action="problems"><span data-i18n="se.problems">Problems</span><kbd class="menu-key">Ctrl+Shift+M</kbd></button>
             </div>
           </details>
           <details class="menu-dropdown">
-            <summary role="menuitem">Options</summary>
+            <summary role="menuitem" data-i18n="se.options">Options</summary>
             <div class="menu-popover" role="menu">
-              <button type="button" role="menuitemcheckbox" aria-checked="true" data-se-action="toggle-line-numbers">Line Numbers</button>
-              <button type="button" role="menuitemcheckbox" aria-checked="true" data-se-action="toggle-backup">Backup File on Save</button>
+              <button type="button" role="menuitemcheckbox" aria-checked="true" data-se-action="toggle-line-numbers" data-i18n="se.lineNumbers">Line Numbers</button>
+              <button type="button" role="menuitemcheckbox" aria-checked="true" data-se-action="toggle-backup" data-i18n="se.backup">Backup File on Save</button>
             </div>
           </details>
         </div>
 
-        <div class="app-toolbar se-toolbar" role="toolbar" aria-label="Script editor actions">
+        <div class="app-toolbar se-toolbar" role="toolbar" aria-label="Script editor actions" data-i18n-aria-label="se.toolbarAria">
           <div class="toolbar-group">
-            <button type="button" class="toolbar-button" data-se-action="new">New</button>
-            <button type="button" id="se-btn-save" class="toolbar-button" data-se-action="save" disabled>Save</button>
-            <button type="button" id="se-btn-reload" class="toolbar-button" data-se-action="reload" disabled>Reload</button>
-            <button type="button" id="se-btn-load" class="toolbar-button" data-se-action="load-script" disabled title="Load the saved script into the interpreter (like /scriptload)">Load</button>
-            <button type="button" id="se-btn-unload" class="toolbar-button" data-se-action="unload-script" disabled title="Unload this script's aliases (like /scriptunload)">Unload</button>
+            <button type="button" class="toolbar-button" data-se-action="new" data-i18n="se.tbNew">New</button>
+            <button type="button" id="se-btn-save" class="toolbar-button" data-se-action="save" disabled data-i18n="se.save">Save</button>
+            <button type="button" id="se-btn-reload" class="toolbar-button" data-se-action="reload" disabled data-i18n="se.tbReload">Reload</button>
+            <button type="button" id="se-btn-load" class="toolbar-button" data-se-action="load-script" disabled title="Load the saved script into the interpreter (like /scriptload)" data-i18n-title="se.loadTitle" data-i18n="se.tbLoad">Load</button>
+            <button type="button" id="se-btn-unload" class="toolbar-button" data-se-action="unload-script" disabled title="Unload this script's aliases (like /scriptunload)" data-i18n-title="se.unloadTitle" data-i18n="se.tbUnload">Unload</button>
           </div>
           <span class="toolbar-divider" aria-hidden="true"></span>
           <div class="toolbar-group">
-            <button type="button" class="toolbar-button" data-se-action="undo">Undo</button>
-            <button type="button" class="toolbar-button" data-se-action="redo">Redo</button>
+            <button type="button" class="toolbar-button" data-se-action="undo" data-i18n="se.undo">Undo</button>
+            <button type="button" class="toolbar-button" data-se-action="redo" data-i18n="se.redo">Redo</button>
           </div>
           <span class="toolbar-divider" aria-hidden="true"></span>
           <div class="toolbar-group">
-            <button type="button" class="toolbar-button" data-se-action="find">Find</button>
-            <button type="button" class="toolbar-button" data-se-action="goto">Go to line</button>
-            <button type="button" class="toolbar-button" data-se-action="problems" title="Problems of the syntax check (Ctrl+Shift+M)">Problems</button>
+            <button type="button" class="toolbar-button" data-se-action="find" data-i18n="se.tbFind">Find</button>
+            <button type="button" class="toolbar-button" data-se-action="goto" data-i18n="se.tbGoto">Go to line</button>
+            <button type="button" class="toolbar-button" data-se-action="problems" title="Problems of the syntax check (Ctrl+Shift+M)" data-i18n="se.tbProblems" data-i18n-title="se.tbProblemsTitle">Problems</button>
           </div>
         </div>
 
         <div class="se-body">
-          <nav class="se-tree" aria-label="Script files">
+          <nav class="se-tree" aria-label="Script files" data-i18n-aria-label="se.treeAria">
             <div id="se-tree" class="se-tree-list" role="tree"></div>
           </nav>
           <section class="se-main">
@@ -342,7 +388,7 @@ export function createScriptEditor({ isTauri, onStatus = null }) {
           <span id="se-st-lint" class="se-st-lint" role="button" tabindex="0" data-se-action="problems" hidden></span>
           <span id="se-st-enc">UTF-8</span>
           <span id="se-st-eol">CRLF</span>
-          <span id="se-st-mod" class="se-st-mod">Modified</span>
+          <span id="se-st-mod" class="se-st-mod" data-i18n="se.modified">Modified</span>
           <span id="se-st-msg" class="se-st-msg" role="status" aria-live="polite"></span>
         </footer>
 
@@ -350,6 +396,14 @@ export function createScriptEditor({ isTauri, onStatus = null }) {
       </div>
     `;
     document.body.appendChild(root);
+    applyI18n(root);
+    onLanguageChange(() => {
+      applyI18n(root);
+      if (isOpen) {
+        refreshList();
+        if (doc) updateStatus();
+      }
+    });
 
     const q = (id) => root.querySelector(`#${id}`);
     els = {
@@ -453,8 +507,8 @@ export function createScriptEditor({ isTauri, onStatus = null }) {
     if (!doc || !view) return;
     const { from, to } = view.state.selection.main;
     const line = view.state.doc.lineAt(from);
-    let label = `Ln ${line.number}, Col ${from - line.from + 1}`;
-    if (to > from) label += ` (${to - from} selected)`;
+    let label = t("se.pos", { line: line.number, col: from - line.from + 1 });
+    if (to > from) label += t("se.selected", { count: to - from });
     if (els.stPos.textContent !== label) els.stPos.textContent = label;
   }
 
@@ -502,7 +556,7 @@ export function createScriptEditor({ isTauri, onStatus = null }) {
       return;
     }
     if (dirty) {
-      reportStatus("Save the script before loading it.");
+      reportStatus(t("se.saveFirst"));
       return;
     }
     try {
@@ -511,7 +565,7 @@ export function createScriptEditor({ isTauri, onStatus = null }) {
       reportStatus(notices.length ? `${doc.name} loaded with ${notices.length} problem(s).` : `${doc.name} loaded.`);
       for (const notice of notices) reportStatus(notice);
     } catch (e) {
-      reportStatus(`Load failed: ${String(e?.message || e)}`);
+      reportStatus(t("se.loadFailed", { error: errorText(e?.message || e) }));
     }
   }
 
@@ -522,7 +576,7 @@ export function createScriptEditor({ isTauri, onStatus = null }) {
       const unloaded = await invoke("unload_script_aliases", { name: doc.name });
       reportStatus(unloaded ? `${doc.name} unloaded.` : `${doc.name} was not loaded.`);
     } catch (e) {
-      reportStatus(`Unload failed: ${String(e?.message || e)}`);
+      reportStatus(t("se.unloadFailed", { error: errorText(e?.message || e) }));
     }
   }
 
@@ -564,9 +618,9 @@ export function createScriptEditor({ isTauri, onStatus = null }) {
     view.setState(documentState(text, next.name));
     els.placeholder.hidden = true;
     els.stEnc.textContent = encodingLabel(next.encoding);
-    els.stEol.textContent = `${next.eol === "lf" ? "LF" : "CRLF"}${next.mixed ? " (mixed)" : ""}`;
+    els.stEol.textContent = `${next.eol === "lf" ? "LF" : "CRLF"}${next.mixed ? t("se.mixed") : ""}`;
     els.stEol.title = next.mixed
-      ? "The file mixes line endings. Saving writes the most common style for every line."
+      ? t("se.mixedEol")
       : "";
     els.reloadBtn.disabled = false;
     dirty = false;
@@ -615,12 +669,12 @@ export function createScriptEditor({ isTauri, onStatus = null }) {
         <span class="se-file-dirty" aria-hidden="true"></span>
       </div>`).join("");
     const empty = listError
-      ? `<div class="se-tree-empty is-error">${escapeHtml(listError)}</div>`
-      : (files.length === 0 ? '<div class="se-tree-empty">No .mrc or .py files in the script folder. Use File &gt; New to create one.</div>' : "");
+      ? `<div class="se-tree-empty is-error">${escapeHtml(errorText(listError))}</div>`
+      : (files.length === 0 ? `<div class="se-tree-empty">${escapeHtml(t("se.noFiles"))}</div>` : "");
     const html = `
       <div class="se-tree-node${treeCollapsed ? "" : " is-open"}">
-        <button type="button" class="tree-box" data-se-action="toggle-tree" aria-expanded="${!treeCollapsed}" aria-label="${treeCollapsed ? "Expand" : "Collapse"} script list"></button>
-        <span class="se-tree-root-name">Scripts</span>
+        <button type="button" class="tree-box" data-se-action="toggle-tree" aria-expanded="${!treeCollapsed}" aria-label="${escapeHtml(treeCollapsed ? t("se.expandList") : t("se.collapseList"))}"></button>
+        <span class="se-tree-root-name">${escapeHtml(t("se.scripts"))}</span>
         <span class="se-tree-count">${files.length}</span>
       </div>
       <div class="se-tree-children" role="group"${treeCollapsed ? " hidden" : ""}>${items}${empty}</div>`;
@@ -714,7 +768,7 @@ export function createScriptEditor({ isTauri, onStatus = null }) {
   }
 
   function notice(title, message) {
-    return showDialog({ title, message, buttons: [{ id: "ok", label: "OK", primary: true }], cancelId: "ok" });
+    return showDialog({ title, message, buttons: [{ id: "ok", label: t("common.ok"), primary: true }], cancelId: "ok" });
   }
 
   // ---- Saving, loading, guarding ----------------------------------------
@@ -740,8 +794,8 @@ export function createScriptEditor({ isTauri, onStatus = null }) {
       if (token !== loadToken) return false;
       console.error(`Cannot open ${name}:`, err);
       const e = normalizeError(err);
-      setMessage(e.message, "error");
-      await notice("Cannot open file", e.message);
+      setMessage(errorText(e.message), "error");
+      await notice(t("se.cannotOpen"), errorText(e.message));
       return false;
     }
   }
@@ -749,7 +803,7 @@ export function createScriptEditor({ isTauri, onStatus = null }) {
   async function save() {
     if (!doc || busy) return false;
     if (!dirty) {
-      setMessage("No changes to save.");
+      setMessage(t("se.noChanges"));
       return true;
     }
     const savingDoc = doc;
@@ -763,9 +817,9 @@ export function createScriptEditor({ isTauri, onStatus = null }) {
       } catch (err) {
         if (!isOpen || doc !== savingDoc) return false;
         const e = normalizeError(err);
-        if (e.code === "conflict") return await resolveConflict(content, e.message);
-        setMessage(e.message, "error");
-        await notice("Cannot save", e.message);
+        if (e.code === "conflict") return await resolveConflict(content, errorText(e.message));
+        setMessage(errorText(e.message), "error");
+        await notice(t("se.cannotSave"), errorText(e.message));
         return false;
       }
     } finally {
@@ -778,19 +832,19 @@ export function createScriptEditor({ isTauri, onStatus = null }) {
     doc.mtime = mtime;
     checkDirty();
     const now = new Date();
-    setMessage(`Saved ${pad2(now.getHours())}:${pad2(now.getMinutes())}:${pad2(now.getSeconds())}`, "ok");
+    setMessage(t("se.saved", { time: `${pad2(now.getHours())}:${pad2(now.getMinutes())}:${pad2(now.getSeconds())}` }), "ok");
     refreshList();
     return true;
   }
 
   async function resolveConflict(content, detail) {
     const choice = await showDialog({
-      title: "File changed on disk",
-      message: `${doc.name} was changed outside the editor. ${detail} Reload from disk to discard your edits, or overwrite the file on disk with your text.`,
+      title: t("se.changedTitle"),
+      message: t("se.changedMsg", { name: doc.name, detail }),
       buttons: [
-        { id: "reload", label: "Reload from disk" },
-        { id: "overwrite", label: "Overwrite" },
-        { id: "cancel", label: "Cancel", primary: true },
+        { id: "reload", label: t("se.reloadTitle") },
+        { id: "overwrite", label: t("se.overwrite") },
+        { id: "cancel", label: t("common.cancel"), primary: true },
       ],
       cancelId: "cancel",
     });
@@ -799,7 +853,7 @@ export function createScriptEditor({ isTauri, onStatus = null }) {
       return (await loadFile(doc.name)) && false;
     }
     if (choice.id !== "overwrite") {
-      setMessage("Not saved: the file changed on disk.", "error");
+      setMessage(t("se.notSaved"), "error");
       return false;
     }
     try {
@@ -811,8 +865,8 @@ export function createScriptEditor({ isTauri, onStatus = null }) {
       return await afterSave(content, mtime);
     } catch (err) {
       const e = normalizeError(err);
-      setMessage(e.message, "error");
-      await notice("Cannot save", e.message);
+      setMessage(errorText(e.message), "error");
+      await notice(t("se.cannotSave"), errorText(e.message));
       return false;
     }
   }
@@ -821,12 +875,12 @@ export function createScriptEditor({ isTauri, onStatus = null }) {
   async function guardUnsaved() {
     if (!doc || !dirty) return true;
     const choice = await showDialog({
-      title: "Unsaved changes",
-      message: `Save changes to ${doc.name}?`,
+      title: t("se.unsavedTitle"),
+      message: t("se.unsavedMsg", { name: doc.name }),
       buttons: [
-        { id: "save", label: "Save", primary: true },
-        { id: "discard", label: "Discard" },
-        { id: "cancel", label: "Cancel" },
+        { id: "save", label: t("se.save"), primary: true },
+        { id: "discard", label: t("se.discard") },
+        { id: "cancel", label: t("common.cancel") },
       ],
       cancelId: "cancel",
     });
@@ -848,11 +902,11 @@ export function createScriptEditor({ isTauri, onStatus = null }) {
     if (!doc) return;
     if (dirty) {
       const choice = await showDialog({
-        title: "Reload from disk",
-        message: `Discard your changes to ${doc.name} and load the file from disk again?`,
+        title: t("se.reloadTitle"),
+        message: t("se.reloadMsg", { name: doc.name }),
         buttons: [
-          { id: "reload", label: "Reload", primary: true },
-          { id: "cancel", label: "Cancel" },
+          { id: "reload", label: t("se.tbReload"), primary: true },
+          { id: "cancel", label: t("common.cancel") },
         ],
         cancelId: "cancel",
       });
@@ -860,7 +914,7 @@ export function createScriptEditor({ isTauri, onStatus = null }) {
     }
     const name = doc.name;
     await refreshList();
-    if (await loadFile(name)) setMessage("Reloaded from disk.", "ok");
+    if (await loadFile(name)) setMessage(t("se.reloaded"), "ok");
   }
 
   async function newFile() {
@@ -868,16 +922,16 @@ export function createScriptEditor({ isTauri, onStatus = null }) {
     let value = "";
     for (;;) {
       const choice = await showDialog({
-        title: "New script",
-        message: "Create an empty script file (.mrc or .py) in the script folder.",
-        label: "File name",
+        title: t("se.newTitle"),
+        message: t("se.newMsg"),
+        label: t("se.fileName"),
         value,
         buttons: [
-          { id: "create", label: "Create", primary: true },
-          { id: "cancel", label: "Cancel" },
+          { id: "create", label: t("se.create"), primary: true },
+          { id: "cancel", label: t("common.cancel") },
         ],
         cancelId: "cancel",
-        validate: (_id, v) => (v && v.trim() ? null : "Enter a file name."),
+        validate: (_id, v) => (v && v.trim() ? null : t("se.enterName")),
       });
       if (choice.id !== "create") return;
       let name = (choice.value || "").trim();
@@ -891,8 +945,8 @@ export function createScriptEditor({ isTauri, onStatus = null }) {
       } catch (err) {
         const e = normalizeError(err);
         value = name;
-        setMessage(e.message, "error");
-        await notice("Cannot create file", e.message);
+        setMessage(errorText(e.message), "error");
+        await notice(t("se.cannotCreate"), errorText(e.message));
       }
     }
   }
@@ -929,7 +983,7 @@ export function createScriptEditor({ isTauri, onStatus = null }) {
     if (view) view.requestMeasure();
     for (const menu of root.querySelectorAll("details[open]")) menu.open = false;
     setMessage("");
-    showNoDocument("Loading…");
+    showNoDocument(t("se.loading"));
     await refreshList();
     if (!isOpen) return;
 
@@ -940,7 +994,7 @@ export function createScriptEditor({ isTauri, onStatus = null }) {
       await loadFile(target.name);
       if (doc) focusEditor();
     } else {
-      showNoDocument(listError ? "The script folder cannot be read." : "No script files yet. Use File > New to create one.");
+      showNoDocument(listError ? t("se.folderUnreadable") : t("se.noFilesYet"));
       root.querySelector(".se-window").focus();
     }
   }
@@ -957,18 +1011,18 @@ export function createScriptEditor({ isTauri, onStatus = null }) {
     if (!doc || !view) return;
     const total = view.state.doc.lines;
     const choice = await showDialog({
-      title: "Go to line",
-      message: `Lines 1 to ${total}.`,
-      label: "Line number",
+      title: t("se.gotoTitle"),
+      message: t("se.gotoMsg", { total }),
+      label: t("se.lineNumber"),
       value: String(view.state.doc.lineAt(view.state.selection.main.head).number),
       buttons: [
-        { id: "go", label: "Go", primary: true },
-        { id: "cancel", label: "Cancel" },
+        { id: "go", label: t("se.go"), primary: true },
+        { id: "cancel", label: t("common.cancel") },
       ],
       cancelId: "cancel",
       validate: (_id, v) => {
         const n = Number(String(v).trim());
-        return Number.isInteger(n) && n >= 1 && n <= total ? null : `Enter a number from 1 to ${total}.`;
+        return Number.isInteger(n) && n >= 1 && n <= total ? null : t("se.enterNumber", { total });
       },
     });
     if (choice.id !== "go") return;
@@ -1160,12 +1214,12 @@ export function createScriptEditor({ isTauri, onStatus = null }) {
       return;
     }
     const choice = await showDialog({
-      title: "Unsaved changes",
-      message: `Save changes to ${doc.name} before closing Ferric?`,
+      title: t("se.unsavedTitle"),
+      message: t("se.closeMsg", { name: doc.name }),
       buttons: [
-        { id: "save", label: "Save", primary: true },
-        { id: "discard", label: "Don't save" },
-        { id: "cancel", label: "Cancel" },
+        { id: "save", label: t("se.save"), primary: true },
+        { id: "discard", label: t("se.dontSave") },
+        { id: "cancel", label: t("common.cancel") },
       ],
       cancelId: "cancel",
     });

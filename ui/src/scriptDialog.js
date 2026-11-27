@@ -2,6 +2,7 @@ import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
 import { escapeHtml, parseIrcToHtml } from "./utils/ircColors.js";
 import { askText } from "./textPrompt.js";
+import { t } from "./i18n/index.js";
 
 const BACKDROP_ID = "script-dialog-backdrop";
 let activeDialog = null; // { id, title, spec, drafts: {}, activeTab: string, network: string, channel: string, lastSig: string }
@@ -200,8 +201,8 @@ function renderScriptDialog() {
   const controls = spec.controls || [];
   const tabContents = spec.tab_contents || {};
   const buttons = spec.buttons || [
-    { id: "ok", label: "OK", primary: true },
-    { id: "close", label: "Close" },
+    { id: "ok", label: t("common.ok"), primary: true },
+    { id: "close", label: t("sd.btnClose") },
   ];
 
   let currentTabControls = [];
@@ -349,9 +350,9 @@ function renderControl(ctrl) {
     }
 
     case "topic_editor": {
-      const curTopic = ctrl.current ? parseIrcToHtml(ctrl.current) : "<em>No topic set.</em>";
-      const curBy = ctrl.current_by ? `Set by ${escapeHtml(ctrl.current_by)}` : "";
-      const curAt = ctrl.current_at ? ` at ${escapeHtml(ctrl.current_at)}` : "";
+      const curTopic = ctrl.current ? parseIrcToHtml(ctrl.current) : `<em>${escapeHtml(t("sd.noTopic"))}</em>`;
+      const curBy = ctrl.current_by ? escapeHtml(t("sd.setBy", { by: ctrl.current_by })) : "";
+      const curAt = ctrl.current_at ? escapeHtml(t("sd.at", { at: ctrl.current_at })) : "";
       const maxLen = ctrl.max_len || 500;
       const draftVal = activeDialog.drafts[ctrl.id || "topic"] !== undefined ? activeDialog.drafts[ctrl.id || "topic"] : (ctrl.draft ?? ctrl.current ?? "");
       const remaining = Math.max(0, maxLen - draftVal.length);
@@ -361,44 +362,44 @@ function renderControl(ctrl) {
       return `
         <div class="script-dlg-topic-section">
           <div class="script-dlg-box">
-            <div class="script-dlg-box-title">Current Topic</div>
+            <div class="script-dlg-box-title">${t("sd.currentTopic")}</div>
             <div class="script-dlg-current-topic">${curTopic}</div>
             ${curBy || curAt ? `<div class="script-dlg-topic-meta">${curBy}${curAt}</div>` : ""}
           </div>
 
           <div class="script-dlg-box">
-            <div class="script-dlg-box-title">New Topic</div>
+            <div class="script-dlg-box-title">${t("sd.newTopic")}</div>
             <div class="script-dlg-topic-input-wrap">
               <textarea id="script-dlg-topic-input" class="form-input script-dlg-textarea" data-id="${escapeHtml(ctrl.id || "topic")}" rows="2" maxlength="${maxLen}" spellcheck="false">${escapeHtml(draftVal)}</textarea>
             </div>
 
             <div class="script-dlg-topic-bar-row">
-              <div class="script-dlg-progress-track" title="${draftVal.length} / ${maxLen} characters">
+              <div class="script-dlg-progress-track" title="${escapeHtml(t("sd.charsTitle", { used: draftVal.length, max: maxLen }))}">
                 <div class="script-dlg-progress-bar ${pct > 90 ? "is-warning" : ""}" style="width: ${pct}%;"></div>
               </div>
-              <div class="script-dlg-chars-left">${remaining} remaining</div>
+              <div class="script-dlg-chars-left">${escapeHtml(t("sd.remaining", { count: remaining }))}</div>
             </div>
 
-            <div class="script-dlg-box-title" style="margin-top: 8px;">Live Preview</div>
+            <div class="script-dlg-box-title" style="margin-top: 8px;">${t("sd.livePreview")}</div>
             <div class="script-dlg-current-topic script-dlg-topic-preview" id="script-dlg-topic-preview">
-              ${draftVal ? parseIrcToHtml(draftVal) : "<em>Empty</em>"}
+              ${draftVal ? parseIrcToHtml(draftVal) : `<em>${escapeHtml(t("sd.empty"))}</em>`}
             </div>
 
             ${history.length > 0 ? `
               <div class="script-dlg-history-row">
-                <div class="script-dlg-box-title">Topic History</div>
+                <div class="script-dlg-box-title">${t("sd.topicHistory")}</div>
                 <select class="form-input script-dlg-history-select" id="script-dlg-topic-history-select">
-                  <option value="">-- Choose previous topic --</option>
+                  <option value="">${t("sd.choosePreviousTopic")}</option>
                   ${history.map((h, idx) => `
-                    <option value="${idx}">${escapeHtml(h.topic?.slice(0, 60) || "")} (${escapeHtml(h.by || "unknown")})</option>
+                    <option value="${idx}">${escapeHtml(h.topic?.slice(0, 60) || "")} (${escapeHtml(h.by || t("sd.unknown"))})</option>
                   `).join("")}
                 </select>
               </div>
             ` : ""}
 
             <div class="script-dlg-topic-actions">
-              <button type="button" class="btn btn-secondary script-dlg-action-btn" data-action="set_topic" data-control="${escapeHtml(ctrl.id || "topic")}">Apply Topic</button>
-              <button type="button" class="btn btn-secondary script-dlg-action-btn" data-action="clear_topic" data-control="${escapeHtml(ctrl.id || "topic")}">Clear</button>
+              <button type="button" class="btn btn-secondary script-dlg-action-btn" data-action="set_topic" data-control="${escapeHtml(ctrl.id || "topic")}">${t("sd.applyTopic")}</button>
+              <button type="button" class="btn btn-secondary script-dlg-action-btn" data-action="clear_topic" data-control="${escapeHtml(ctrl.id || "topic")}">${t("sd.clear")}</button>
             </div>
           </div>
         </div>
@@ -605,7 +606,7 @@ function bindDomEvents(container) {
     if (id === "topic") {
       const previewEl = container.querySelector("#script-dlg-topic-preview");
       if (previewEl) {
-        previewEl.innerHTML = el.value ? parseIrcToHtml(el.value) : "<em>Empty</em>";
+        previewEl.innerHTML = el.value ? parseIrcToHtml(el.value) : `<em>${escapeHtml(t("sd.empty"))}</em>`;
       }
       const barEl = container.querySelector(".script-dlg-progress-bar");
       const charsLeftEl = container.querySelector(".script-dlg-chars-left");
@@ -617,7 +618,7 @@ function bindDomEvents(container) {
         if (pct > 90) barEl.classList.add("is-warning");
         else barEl.classList.remove("is-warning");
       }
-      if (charsLeftEl) charsLeftEl.textContent = `${rem} remaining`;
+      if (charsLeftEl) charsLeftEl.textContent = t("sd.remaining", { count: rem });
     }
   };
 
@@ -751,7 +752,7 @@ function bindDomEvents(container) {
 
       if (confirmMsg) {
         if (actionId === "remove" && selected.length === 0) {
-          window.alert("Please select one or more items first.");
+          window.alert(t("sd.selectFirst"));
           return;
         }
         if (!window.confirm(confirmMsg)) return; // cancelled
