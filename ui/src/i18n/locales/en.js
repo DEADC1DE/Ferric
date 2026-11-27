@@ -1004,6 +1004,10 @@ export default {
     "theme.classic-light.title": "Classic Light",
     "theme.classic-light.sub": "Traditional IRC light",
 
+    // tray
+    "tray.show": "Show Ferric",
+    "tray.quit": "Quit",
+
     // ws
     "ws.sidebarAria": "Servers and channels",
     "ws.servers": "Servers",

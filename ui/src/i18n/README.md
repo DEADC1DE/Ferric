@@ -9,8 +9,9 @@ the fallback; a missing key in another language shows the English text.
    (the language's own name, such as `Français`). Add `dir: "rtl"` for a right-to-left language.
 2. Translate the values. Keep the `{placeholders}` exactly as they are; they are filled in at
    run time. A partial translation works, but `npm test` expects every language to be complete.
-3. Register the file in `LOCALES` at the top of `index.js`.
-4. Run `npm test` and `npm run check:i18n`.
+3. Register the file in `LOCALES` at the top of `index.js` (two lines: the `import` and the entry).
+4. Run `npm test` and `npm run check:i18n`. The tests pick up every file in `locales/` by themselves
+   and fail if a file is not registered or misses keys.
 
 The language picker is in **Options > Display > Language**. "System default" follows the
 operating system language.

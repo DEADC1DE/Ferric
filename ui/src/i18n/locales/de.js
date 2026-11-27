@@ -1004,6 +1004,10 @@ export default {
     "theme.classic-light.title": "Klassisch Hell",
     "theme.classic-light.sub": "Traditioneller IRC-Stil, hell",
 
+    // tray
+    "tray.show": "Ferric anzeigen",
+    "tray.quit": "Beenden",
+
     // ws
     "ws.sidebarAria": "Server und Channels",
     "ws.servers": "Server",
