@@ -667,6 +667,7 @@ export default {
     "opt.languageHint": "Wird sofort übernommen.",
     "opt.help": "Hilfe",
     "opt.helpText": "Optionen: {page}\nHier vorgenommene Einstellungen entsprechen den eingebauten Standardwerten und bleiben zwischen Sitzungen erhalten.",
+    "opt.minimizeToTray": "In den Infobereich minimieren",
 
     // optTree
     "optTree.connect": "Verbinden",
