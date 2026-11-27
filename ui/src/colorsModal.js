@@ -1,4 +1,5 @@
 import { escapeHtml } from "./utils/ircColors.js";
+import { t } from "./i18n/index.js";
 
 const STORAGE_SCHEMES_KEY = "ferric-color-schemes";
 const STORAGE_ACTIVE_SCHEME_KEY = "ferric-active-color-scheme";
@@ -249,20 +250,20 @@ export function renderColorsModal() {
     <div class="modal-overlay" id="colors-modal-backdrop">
       <div class="modal-card colors-dialog" role="dialog" aria-modal="true" aria-labelledby="colors-title">
         <div class="colors-header">
-          <div class="colors-title" id="colors-title">Colors</div>
-          <button type="button" class="btn-icon-sm" id="btn-colors-close" aria-label="Close">✕</button>
+          <div class="colors-title" id="colors-title">${t("colors.colors")}</div>
+          <button type="button" class="btn-icon-sm" id="btn-colors-close" aria-label="${escapeHtml(t("colors.close"))}">✕</button>
         </div>
 
         <div class="colors-top-bar">
           <div class="colors-scheme-row">
-            <label for="colors-scheme-select" style="font-size:12px; font-weight:600;">Scheme:</label>
+            <label for="colors-scheme-select" style="font-size:12px; font-weight:600;">${t("colors.schemeColon")}</label>
             <select id="colors-scheme-select" class="form-input form-input-sm" style="flex:1 1 auto; height:24px;">
               ${schemeOptions}
             </select>
           </div>
           <div class="colors-scheme-buttons">
-            <button type="button" class="btn btn-secondary" id="btn-color-scheme-add">Add...</button>
-            <button type="button" class="btn btn-secondary" id="btn-color-scheme-delete" ${Object.keys(colorSchemes).length <= 1 ? "disabled" : ""}>Delete</button>
+            <button type="button" class="btn btn-secondary" id="btn-color-scheme-add">${t("colors.addDots")}</button>
+            <button type="button" class="btn btn-secondary" id="btn-color-scheme-delete" ${Object.keys(colorSchemes).length <= 1 ? "disabled" : ""}>${t("colors.delete")}</button>
           </div>
         </div>
 
@@ -270,43 +271,43 @@ export function renderColorsModal() {
           <!-- Chat Window Box -->
           <div class="${boxClass("color-box-chat", "background")}" id="preview-box-chat" data-bg-target="background" style="background:${c.background || '#000000'};">
             <div class="color-preview-col">
-              <div class="${targetClass("action")}" data-target="action" style="color:${c.action};">Action</div>
-              <div class="${targetClass("ctcp")}" data-target="ctcp" style="color:${c.ctcp};">CTCP</div>
-              <div class="${targetClass("highlight")}" data-target="highlight" style="color:${c.highlight};">Highlight</div>
-              <div class="${targetClass("info")}" data-target="info" style="color:${c.info};">Info</div>
-              <div class="${targetClass("info2")}" data-target="info2" style="color:${c.info2};">Info2</div>
-              <div class="${targetClass("invite")}" data-target="invite" style="color:${c.invite};">Invite</div>
-              <div class="${targetClass("join")}" data-target="join" style="color:${c.join};">Join</div>
-              <div class="${targetClass("kick")}" data-target="kick" style="color:${c.kick};">Kick</div>
-              <div class="${targetClass("mode")}" data-target="mode" style="color:${c.mode};">Mode</div>
-              <div class="${targetClass("nickname")}" data-target="nickname" style="color:${c.nickname};">Nickname</div>
-              <div class="${targetClass("normal")}" data-target="normal" style="color:${c.normal};">Normal</div>
-              <div class="${targetClass("notice")}" data-target="notice" style="color:${c.notice};">Notice</div>
-              <div class="${targetClass("notify")}" data-target="notify" style="color:${c.notify};">Notify</div>
+              <div class="${targetClass("action")}" data-target="action" style="color:${c.action};">${t("colors.action")}</div>
+              <div class="${targetClass("ctcp")}" data-target="ctcp" style="color:${c.ctcp};">${t("colors.ctcp")}</div>
+              <div class="${targetClass("highlight")}" data-target="highlight" style="color:${c.highlight};">${t("colors.highlight")}</div>
+              <div class="${targetClass("info")}" data-target="info" style="color:${c.info};">${t("colors.info")}</div>
+              <div class="${targetClass("info2")}" data-target="info2" style="color:${c.info2};">${t("colors.info2")}</div>
+              <div class="${targetClass("invite")}" data-target="invite" style="color:${c.invite};">${t("colors.invite")}</div>
+              <div class="${targetClass("join")}" data-target="join" style="color:${c.join};">${t("colors.join")}</div>
+              <div class="${targetClass("kick")}" data-target="kick" style="color:${c.kick};">${t("colors.kick")}</div>
+              <div class="${targetClass("mode")}" data-target="mode" style="color:${c.mode};">${t("colors.mode")}</div>
+              <div class="${targetClass("nickname")}" data-target="nickname" style="color:${c.nickname};">${t("colors.nickname")}</div>
+              <div class="${targetClass("normal")}" data-target="normal" style="color:${c.normal};">${t("colors.normal")}</div>
+              <div class="${targetClass("notice")}" data-target="notice" style="color:${c.notice};">${t("colors.notice")}</div>
+              <div class="${targetClass("notify")}" data-target="notify" style="color:${c.notify};">${t("colors.notify")}</div>
             </div>
             <div class="color-preview-col">
-              <div class="${targetClass("other")}" data-target="other" style="color:${c.other};">Other</div>
-              <div class="${targetClass("own")}" data-target="own" style="color:${c.own};">Own</div>
-              <div class="${targetClass("part")}" data-target="part" style="color:${c.part};">Part</div>
-              <div class="${targetClass("quit")}" data-target="quit" style="color:${c.quit};">Quit</div>
-              <div class="${targetClass("topic")}" data-target="topic" style="color:${c.topic};">Topic</div>
-              <div class="${targetClass("wallops")}" data-target="wallops" style="color:${c.wallops};">Wallops</div>
-              <div class="${targetClass("whois")}" data-target="whois" style="color:${c.whois};">Whois</div>
+              <div class="${targetClass("other")}" data-target="other" style="color:${c.other};">${t("colors.other")}</div>
+              <div class="${targetClass("own")}" data-target="own" style="color:${c.own};">${t("colors.own")}</div>
+              <div class="${targetClass("part")}" data-target="part" style="color:${c.part};">${t("colors.part")}</div>
+              <div class="${targetClass("quit")}" data-target="quit" style="color:${c.quit};">${t("colors.quit")}</div>
+              <div class="${targetClass("topic")}" data-target="topic" style="color:${c.topic};">${t("colors.topic")}</div>
+              <div class="${targetClass("wallops")}" data-target="wallops" style="color:${c.wallops};">${t("colors.wallops")}</div>
+              <div class="${targetClass("whois")}" data-target="whois" style="color:${c.whois};">${t("colors.whois")}</div>
             </div>
           </div>
 
           <!-- Right side boxes -->
           <div class="color-preview-right">
             <div class="${boxClass("color-box-listbox", "listbox_bg")}" data-bg-target="listbox_bg" style="background:${c.listbox_bg || '#000000'};">
-              <div class="${targetClass("listbox")}" data-target="listbox" style="color:${c.listbox};">Listbox</div>
-              <div class="${targetClass("gray")}" data-target="gray" style="color:${c.gray};">Gray</div>
-              <div class="${targetClass("title")}" data-target="title" style="color:${c.title};">Title</div>
+              <div class="${targetClass("listbox")}" data-target="listbox" style="color:${c.listbox};">${t("colors.listbox")}</div>
+              <div class="${targetClass("gray")}" data-target="gray" style="color:${c.gray};">${t("colors.gray")}</div>
+              <div class="${targetClass("title")}" data-target="title" style="color:${c.title};">${t("colors.title")}</div>
             </div>
             <div class="${boxClass("color-box-treebar", "treebar_bg")}" data-bg-target="treebar_bg" style="background:${c.treebar_bg || '#000000'};">
-              <div class="${targetClass("treebar")}" data-target="treebar" style="color:${c.treebar};">Treebar</div>
+              <div class="${targetClass("treebar")}" data-target="treebar" style="color:${c.treebar};">${t("colors.treebar")}</div>
             </div>
             <div class="${boxClass("color-box-mdi", "mdi_bg")}" data-bg-target="mdi_bg" style="background:${c.mdi_bg || '#dcdcdc'};">
-              <div class="${targetClass("mdi")}" data-target="mdi" style="color:${c.mdi};">MDI</div>
+              <div class="${targetClass("mdi")}" data-target="mdi" style="color:${c.mdi};">${t("colors.mdi")}</div>
             </div>
           </div>
         </div>
@@ -314,10 +315,10 @@ export function renderColorsModal() {
         <!-- Bottom row boxes -->
         <div class="color-preview-bottom">
           <div class="${boxClass("color-box-editbox", "editbox_bg")}" data-bg-target="editbox_bg" style="background:${c.editbox_bg || '#000000'};">
-            <div class="${targetClass("editbox")}" data-target="editbox" style="color:${c.editbox};">Editbox</div>
+            <div class="${targetClass("editbox")}" data-target="editbox" style="color:${c.editbox};">${t("colors.editbox")}</div>
           </div>
           <div class="${boxClass("color-box-inactive", "inactive_bg")}" data-bg-target="inactive_bg" style="background:${c.inactive_bg || '#000000'};">
-            <div class="${targetClass("inactive")}" data-target="inactive" style="color:${c.inactive};">Inactive</div>
+            <div class="${targetClass("inactive")}" data-target="inactive" style="color:${c.inactive};">${t("colors.inactive")}</div>
           </div>
         </div>
 
@@ -327,7 +328,7 @@ export function renderColorsModal() {
             <!-- 16 Standard Colors (2x8) -->
             <div class="colors-standard-grid">
               ${STANDARD_16_COLORS.map((col, idx) => `
-                <div class="color-swatch" data-color="${col}" style="background-color:${col};" title="Standard Color ${idx}: ${col}"></div>
+                <div class="color-swatch" data-color="${col}" style="background-color:${col};" title="${escapeHtml(t("colors.stdColor", { idx, col }))}"></div>
               `).join("")}
             </div>
 
@@ -340,12 +341,12 @@ export function renderColorsModal() {
           </div>
 
           <div class="colors-actions-right">
-            <button type="button" class="btn btn-secondary" id="btn-colors-default">Default</button>
-            <button type="button" class="btn btn-secondary" id="btn-colors-undo">Undo</button>
+            <button type="button" class="btn btn-secondary" id="btn-colors-default">${t("colors.default")}</button>
+            <button type="button" class="btn btn-secondary" id="btn-colors-undo">${t("colors.undo")}</button>
             <div style="flex:1 1 auto;"></div>
-            <button type="button" class="btn btn-primary" id="btn-colors-ok">OK</button>
-            <button type="button" class="btn btn-secondary" id="btn-colors-cancel">Cancel</button>
-            <button type="button" class="btn btn-secondary" id="btn-colors-help">Help</button>
+            <button type="button" class="btn btn-primary" id="btn-colors-ok">${t("common.ok")}</button>
+            <button type="button" class="btn btn-secondary" id="btn-colors-cancel">${t("common.cancel")}</button>
+            <button type="button" class="btn btn-secondary" id="btn-colors-help">${t("colors.help")}</button>
           </div>
         </div>
       </div>
@@ -408,7 +409,7 @@ function attachModalEvents(container) {
 
   // Add Scheme
   container.querySelector("#btn-color-scheme-add")?.addEventListener("click", () => {
-    const name = window.prompt("Enter new color scheme name:", `Scheme ${Object.keys(colorSchemes).length + 1}`);
+    const name = window.prompt(t("colors.newName"), t("colors.defaultName", { n: Object.keys(colorSchemes).length + 1 }));
     if (name && name.trim()) {
       const cleanName = name.trim();
       colorSchemes[cleanName] = {
@@ -423,7 +424,7 @@ function attachModalEvents(container) {
   // Delete Scheme
   container.querySelector("#btn-color-scheme-delete")?.addEventListener("click", () => {
     if (Object.keys(colorSchemes).length <= 1) return;
-    if (window.confirm(`Delete color scheme "${activeSchemeName}"?`)) {
+    if (window.confirm(t("colors.confirmDelete", { name: activeSchemeName }))) {
       delete colorSchemes[activeSchemeName];
       activeSchemeName = Object.keys(colorSchemes)[0] || "4400";
       draftColors = { ...colorSchemes[activeSchemeName].colors };
@@ -461,6 +462,6 @@ function attachModalEvents(container) {
 
   // Help button
   container.querySelector("#btn-colors-help")?.addEventListener("click", () => {
-    window.alert("Colors\n\nClick any item in the preview boxes above to select it, then click a color swatch in the palette below to assign its color.\n\nClick the empty area of a preview box (e.g. the chat window) to select its background instead.\n\nUse 'Add...' to save custom color schemes. Click 'OK' to apply changes.");
+    window.alert(t("colors.helpText"));
   });
 }

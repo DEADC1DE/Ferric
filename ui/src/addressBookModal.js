@@ -1,4 +1,5 @@
 import { escapeHtml } from "./utils/ircColors.js";
+import { t } from "./i18n/index.js";
 
 const STORAGE_USERS_KEY = "ferric-abook-users";
 const STORAGE_NOTIFY_KEY = "ferric-abook-notify";
@@ -208,9 +209,9 @@ export function renderAddressBookModal() {
     { id: "highlight", label: "Highlight" },
   ];
 
-  const tabHeaders = tabs.map((t) => {
-    const active = state.activeTab === t.id ? " is-active" : "";
-    return `<button type="button" class="abook-tab-btn${active}" data-tab="${t.id}">${escapeHtml(t.label)}</button>`;
+  const tabHeaders = tabs.map((tab) => {
+    const active = state.activeTab === tab.id ? " is-active" : "";
+    return `<button type="button" class="abook-tab-btn${active}" data-tab="${tab.id}">${escapeHtml(t(`ab.tab.${tab.id}`))}</button>`;
   }).join("");
 
   let tabBodyHtml = "";
@@ -225,7 +226,7 @@ export function renderAddressBookModal() {
     <div class="modal-overlay" id="abook-modal-backdrop">
       <div class="modal-card abook-dialog" role="dialog" aria-modal="true" aria-labelledby="abook-title">
         <div class="abook-header">
-          <div class="abook-title" id="abook-title">Address Book</div>
+          <div class="abook-title" id="abook-title">${t("ab.addressBook")}</div>
           <button type="button" class="btn-icon-sm" id="btn-abook-close" aria-label="Close">✕</button>
         </div>
 
@@ -238,9 +239,9 @@ export function renderAddressBookModal() {
         </div>
 
         <div class="abook-dialog-actions">
-          <button type="button" class="btn btn-primary" id="btn-abook-ok">OK</button>
-          <button type="button" class="btn btn-secondary" id="btn-abook-cancel">Cancel</button>
-          <button type="button" class="btn btn-secondary" id="btn-abook-help">Help</button>
+          <button type="button" class="btn btn-primary" id="btn-abook-ok">${t("common.ok")}</button>
+          <button type="button" class="btn btn-secondary" id="btn-abook-cancel">${t("common.cancel")}</button>
+          <button type="button" class="btn btn-secondary" id="btn-abook-help">${t("ab.help")}</button>
         </div>
       </div>
       ${renderSubdialog()}
@@ -270,43 +271,43 @@ function renderUsersTab() {
     <div class="abook-tab-body abook-users-grid">
       <div class="abook-form-fields">
         <div class="abook-row">
-          <label for="ab-nick">Nickname:</label>
+          <label for="ab-nick">${t("ab.nicknameColon")}</label>
           <div style="display:flex; gap:6px; flex:1;">
-            <input type="text" id="ab-nick" class="form-input form-input-sm" value="${escapeHtml(user.nick)}" placeholder="Nickname" style="flex:1;" />
+            <input type="text" id="ab-nick" class="form-input form-input-sm" value="${escapeHtml(user.nick)}" placeholder="${escapeHtml(t("ab.nickPh"))}" style="flex:1;" />
             ${state.users.length > 0 ? `<select id="ab-nick-select" class="form-input form-input-sm" style="width:110px;">${nickOptions}</select>` : ""}
           </div>
         </div>
         <div class="abook-row">
-          <label for="ab-name">Name:</label>
+          <label for="ab-name">${t("ab.nameColon")}</label>
           <input type="text" id="ab-name" class="form-input form-input-sm" value="${escapeHtml(user.name)}" />
         </div>
         <div class="abook-row">
-          <label for="ab-email">Email:</label>
+          <label for="ab-email">${t("ab.emailColon")}</label>
           <input type="text" id="ab-email" class="form-input form-input-sm" value="${escapeHtml(user.email)}" />
         </div>
         <div class="abook-row">
-          <label for="ab-website">Website:</label>
+          <label for="ab-website">${t("ab.websiteColon")}</label>
           <input type="text" id="ab-website" class="form-input form-input-sm" value="${escapeHtml(user.website)}" />
         </div>
         <div class="abook-row">
-          <label for="ab-address">Address:</label>
+          <label for="ab-address">${t("ab.addressColon")}</label>
           <input type="text" id="ab-address" class="form-input form-input-sm" value="${escapeHtml(user.address)}" />
         </div>
         <div class="abook-row" style="align-items:flex-start; flex:1;">
-          <label for="ab-notes" style="margin-top:4px;">Notes:</label>
+          <label for="ab-notes" style="margin-top:4px;">${t("ab.notesColon")}</label>
           <textarea id="ab-notes" class="form-input" rows="6" style="flex:1; resize:none;">${escapeHtml(user.notes)}</textarea>
         </div>
       </div>
 
       <div class="abook-actions-col">
-        <button type="button" class="btn btn-secondary" id="btn-ab-add">Add</button>
-        <button type="button" class="btn btn-secondary" id="btn-ab-delete" ${state.users.length === 0 ? "disabled" : ""}>Delete</button>
-        <button type="button" class="btn btn-secondary" id="btn-ab-email" ${!user.email ? "disabled" : ""}>Email</button>
-        <button type="button" class="btn btn-secondary" id="btn-ab-visit" ${!user.website ? "disabled" : ""}>Visit</button>
-        <button type="button" class="btn btn-secondary" id="btn-ab-chat" ${!user.nick ? "disabled" : ""}>Chat</button>
-        <button type="button" class="btn btn-secondary" id="btn-ab-whois" ${!user.nick ? "disabled" : ""}>Whois</button>
-        <button type="button" class="btn btn-secondary" id="btn-ab-notify" ${!user.nick ? "disabled" : ""}>Notify</button>
-        <div class="abook-picture-box" id="ab-picture" title="Click to select a picture">
+        <button type="button" class="btn btn-secondary" id="btn-ab-add">${t("ab.add")}</button>
+        <button type="button" class="btn btn-secondary" id="btn-ab-delete" ${state.users.length === 0 ? "disabled" : ""}>${t("ab.delete")}</button>
+        <button type="button" class="btn btn-secondary" id="btn-ab-email" ${!user.email ? "disabled" : ""}>${t("ab.email")}</button>
+        <button type="button" class="btn btn-secondary" id="btn-ab-visit" ${!user.website ? "disabled" : ""}>${t("ab.visit")}</button>
+        <button type="button" class="btn btn-secondary" id="btn-ab-chat" ${!user.nick ? "disabled" : ""}>${t("ab.chat")}</button>
+        <button type="button" class="btn btn-secondary" id="btn-ab-whois" ${!user.nick ? "disabled" : ""}>${t("ab.whois")}</button>
+        <button type="button" class="btn btn-secondary" id="btn-ab-notify" ${!user.nick ? "disabled" : ""}>${t("ab.notify")}</button>
+        <div class="abook-picture-box" id="ab-picture" title="${escapeHtml(t("ab.pickPicture"))}">
           ${user.picture ? `<img src="${escapeHtml(user.picture)}" alt="User picture" class="abook-avatar-img"/>` : "Click to select a picture"}
         </div>
       </div>
@@ -320,33 +321,33 @@ function renderWhoisTab() {
     <div class="abook-tab-body abook-whois-grid">
       <div class="abook-whois-fields">
         <div class="abook-row">
-          <label for="ab-whois-nick">Nickname:</label>
+          <label for="ab-whois-nick">${t("ab.nicknameColon")}</label>
           <input type="text" id="ab-whois-nick" class="form-input form-input-sm" value="${escapeHtml(w.nick)}" style="flex:1;" />
         </div>
-        <div class="abook-row-info"><span class="abook-info-label">Name:</span> <span class="abook-info-val">${escapeHtml(w.name || "")}</span></div>
-        <div class="abook-row-info"><span class="abook-info-label">Address:</span> <span class="abook-info-val">${escapeHtml(w.address || "")}</span></div>
-        <div class="abook-row-info"><span class="abook-info-label">Channels:</span> <span class="abook-info-val">${escapeHtml(w.channels || "")}</span></div>
-        <div class="abook-row-info"><span class="abook-info-label">Idle time:</span> <span class="abook-info-val">${escapeHtml(w.idle || "")}</span></div>
-        <div class="abook-row-info"><span class="abook-info-label">Away:</span> <span class="abook-info-val">${escapeHtml(w.away || "")}</span></div>
-        <div class="abook-row-info"><span class="abook-info-label">Server:</span> <span class="abook-info-val">${escapeHtml(w.server || "")}</span></div>
-        <div class="abook-row-info"><span class="abook-info-label">Status:</span> <span class="abook-info-val">${escapeHtml(w.status || "")}</span></div>
-        <div class="abook-row-info"><span class="abook-info-label">CTCP:</span> <span class="abook-info-val">${escapeHtml(w.ctcp || "")}</span></div>
+        <div class="abook-row-info"><span class="abook-info-label">${t("ab.nameColon")}</span> <span class="abook-info-val">${escapeHtml(w.name || "")}</span></div>
+        <div class="abook-row-info"><span class="abook-info-label">${t("ab.addressColon")}</span> <span class="abook-info-val">${escapeHtml(w.address || "")}</span></div>
+        <div class="abook-row-info"><span class="abook-info-label">${t("ab.channelsColon")}</span> <span class="abook-info-val">${escapeHtml(w.channels || "")}</span></div>
+        <div class="abook-row-info"><span class="abook-info-label">${t("ab.idleTimeColon")}</span> <span class="abook-info-val">${escapeHtml(w.idle || "")}</span></div>
+        <div class="abook-row-info"><span class="abook-info-label">${t("ab.awayColon")}</span> <span class="abook-info-val">${escapeHtml(w.away || "")}</span></div>
+        <div class="abook-row-info"><span class="abook-info-label">${t("ab.serverColon")}</span> <span class="abook-info-val">${escapeHtml(w.server || "")}</span></div>
+        <div class="abook-row-info"><span class="abook-info-label">${t("ab.statusColon")}</span> <span class="abook-info-val">${escapeHtml(w.status || "")}</span></div>
+        <div class="abook-row-info"><span class="abook-info-label">${t("ab.ctcpColon")}</span> <span class="abook-info-val">${escapeHtml(w.ctcp || "")}</span></div>
 
         <div class="abook-ctcp-buttons">
-          <button type="button" class="btn btn-secondary" id="btn-ab-ping">Ping</button>
-          <button type="button" class="btn btn-secondary" id="btn-ab-time">Time</button>
-          <button type="button" class="btn btn-secondary" id="btn-ab-version">Version</button>
-          <button type="button" class="btn btn-secondary" id="btn-ab-finger">Finger</button>
+          <button type="button" class="btn btn-secondary" id="btn-ab-ping">${t("ab.ping")}</button>
+          <button type="button" class="btn btn-secondary" id="btn-ab-time">${t("ab.time")}</button>
+          <button type="button" class="btn btn-secondary" id="btn-ab-version">${t("ab.version")}</button>
+          <button type="button" class="btn btn-secondary" id="btn-ab-finger">${t("ab.finger")}</button>
         </div>
       </div>
 
       <div class="abook-actions-col">
-        <button type="button" class="btn btn-secondary" id="btn-ab-whois-query">Whois</button>
-        <button type="button" class="btn btn-secondary" id="btn-ab-whois-add">Add</button>
-        <button type="button" class="btn btn-secondary" id="btn-ab-whois-find" disabled title="Not available yet">Find</button>
-        <button type="button" class="btn btn-secondary" id="btn-ab-whois-copy">Copy</button>
+        <button type="button" class="btn btn-secondary" id="btn-ab-whois-query">${t("ab.whois")}</button>
+        <button type="button" class="btn btn-secondary" id="btn-ab-whois-add">${t("ab.add")}</button>
+        <button type="button" class="btn btn-secondary" id="btn-ab-whois-find" disabled title="${escapeHtml(t("ab.notAvailable"))}">${t("ab.find")}</button>
+        <button type="button" class="btn btn-secondary" id="btn-ab-whois-copy">${t("ab.copy")}</button>
         <div style="flex:1;"></div>
-        <button type="button" class="btn btn-secondary" id="btn-ab-whois-connect" disabled title="Not available yet">Connect</button>
+        <button type="button" class="btn btn-secondary" id="btn-ab-whois-connect" disabled title="${escapeHtml(t("ab.notAvailable"))}">${t("ab.connect")}</button>
       </div>
     </div>
   `;
@@ -376,24 +377,24 @@ function renderNotifyTab() {
           <table class="abook-table">
             <thead>
               <tr>
-                <th style="width:30%;">Nickname</th>
-                <th style="width:30%;">Network</th>
-                <th style="width:40%;">Note</th>
+                <th style="width:30%;">${t("ab.nickname")}</th>
+                <th style="width:30%;">${t("ab.network")}</th>
+                <th style="width:40%;">${t("ab.note")}</th>
               </tr>
             </thead>
             <tbody>
-              ${rows.length > 0 ? rows : '<tr><td colspan="3" class="abook-empty-cell">No notify entries configured.</td></tr>'}
+              ${rows.length > 0 ? rows : `<tr><td colspan="3" class="abook-empty-cell">${t("ab.noNotifyEntriesConfigured")}</td></tr>`}
             </tbody>
           </table>
         </div>
       </div>
 
       <div class="abook-actions-col">
-        <button type="button" class="btn btn-secondary" id="btn-ab-notify-add">Add...</button>
-        <button type="button" class="btn btn-secondary" id="btn-ab-notify-edit" disabled title="Not available yet">Edit...</button>
-        <button type="button" class="btn btn-secondary" id="btn-ab-notify-delete" ${n.entries.length === 0 ? "disabled" : ""}>Delete</button>
+        <button type="button" class="btn btn-secondary" id="btn-ab-notify-add">${t("ab.addDots")}</button>
+        <button type="button" class="btn btn-secondary" id="btn-ab-notify-edit" disabled title="${escapeHtml(t("ab.notAvailable"))}">${t("ab.editDots")}</button>
+        <button type="button" class="btn btn-secondary" id="btn-ab-notify-delete" ${n.entries.length === 0 ? "disabled" : ""}>${t("ab.delete")}</button>
         <div style="flex:1;"></div>
-        <button type="button" class="btn btn-secondary" id="btn-ab-notify-options" disabled title="Not available yet">Options...</button>
+        <button type="button" class="btn btn-secondary" id="btn-ab-notify-options" disabled title="${escapeHtml(t("ab.notAvailable"))}">${t("ab.optionsDots")}</button>
       </div>
     </div>
   `;
@@ -420,14 +421,14 @@ function renderControlTab() {
             Enable
           </label>
           <select id="ab-control-type" class="form-input form-input-sm" style="width:110px;">
-            <option value="Ignore" ${c.type === "Ignore" ? "selected" : ""}>Ignore</option>
-            <option value="Op" ${c.type === "Op" ? "selected" : ""}>Op</option>
-            <option value="Voice" ${c.type === "Voice" ? "selected" : ""}>Voice</option>
-            <option value="Protect" ${c.type === "Protect" ? "selected" : ""}>Protect</option>
+            <option value="Ignore" ${c.type === "Ignore" ? "selected" : ""}>${t("ab.ignore")}</option>
+            <option value="Op" ${c.type === "Op" ? "selected" : ""}>${t("ab.op")}</option>
+            <option value="Voice" ${c.type === "Voice" ? "selected" : ""}>${t("ab.voice")}</option>
+            <option value="Protect" ${c.type === "Protect" ? "selected" : ""}>${t("ab.protect")}</option>
           </select>
         </div>
         <div class="abook-listbox" id="ab-control-list">
-          ${items.length > 0 ? items : '<div class="abook-empty-cell">No entries configured.</div>'}
+          ${items.length > 0 ? items : `<div class="abook-empty-cell">${t("ab.noEntriesConfigured")}</div>`}
         </div>
         <label class="options-toggle" style="margin-top:8px;">
           <input type="checkbox" id="ab-control-random" ${c.randomDelay ? "checked" : ""} />
@@ -436,12 +437,12 @@ function renderControlTab() {
       </div>
 
       <div class="abook-actions-col">
-        <button type="button" class="btn btn-secondary" id="btn-ab-control-add">Add...</button>
-        <button type="button" class="btn btn-secondary" id="btn-ab-control-edit" disabled title="Not available yet">Edit...</button>
-        <button type="button" class="btn btn-secondary" id="btn-ab-control-delete" ${shownPos < 0 ? "disabled" : ""}>Delete</button>
-        <button type="button" class="btn btn-secondary" id="btn-ab-control-up" ${shownPos <= 0 ? "disabled" : ""}>Up</button>
-        <button type="button" class="btn btn-secondary" id="btn-ab-control-down" ${shownPos < 0 || shownPos >= ofType.length - 1 ? "disabled" : ""}>Down</button>
-        <button type="button" class="btn btn-secondary" id="btn-ab-control-sort" ${ofType.length <= 1 ? "disabled" : ""}>Sort</button>
+        <button type="button" class="btn btn-secondary" id="btn-ab-control-add">${t("ab.addDots")}</button>
+        <button type="button" class="btn btn-secondary" id="btn-ab-control-edit" disabled title="${escapeHtml(t("ab.notAvailable"))}">${t("ab.editDots")}</button>
+        <button type="button" class="btn btn-secondary" id="btn-ab-control-delete" ${shownPos < 0 ? "disabled" : ""}>${t("ab.delete")}</button>
+        <button type="button" class="btn btn-secondary" id="btn-ab-control-up" ${shownPos <= 0 ? "disabled" : ""}>${t("ab.up")}</button>
+        <button type="button" class="btn btn-secondary" id="btn-ab-control-down" ${shownPos < 0 || shownPos >= ofType.length - 1 ? "disabled" : ""}>${t("ab.down")}</button>
+        <button type="button" class="btn btn-secondary" id="btn-ab-control-sort" ${ofType.length <= 1 ? "disabled" : ""}>${t("ab.sort")}</button>
       </div>
     </div>
   `;
@@ -453,7 +454,7 @@ function renderColorsTab() {
     const sel = idx === state.selectedColorRuleIdx ? " is-selected" : "";
     return `
       <div class="abook-list-item${sel}" data-rule-idx="${idx}" style="color:${escapeHtml(rule.color)};">
-        ${escapeHtml(rule.label || rule.pattern)}
+        ${escapeHtml(rule.isDefault && ["q", "a", "o", "h", "v", "none"].includes(rule.id) ? t(`ab.rule.${rule.id}`) : (rule.label || rule.pattern))}
       </div>
     `;
   }).join("");
@@ -471,11 +472,11 @@ function renderColorsTab() {
       </div>
 
       <div class="abook-actions-col">
-        <button type="button" class="btn btn-secondary" id="btn-ab-colors-add">Add...</button>
-        <button type="button" class="btn btn-secondary" id="btn-ab-colors-edit">Edit...</button>
-        <button type="button" class="btn btn-secondary" id="btn-ab-colors-delete">Delete</button>
-        <button type="button" class="btn btn-secondary" id="btn-ab-colors-up">Up</button>
-        <button type="button" class="btn btn-secondary" id="btn-ab-colors-down">Down</button>
+        <button type="button" class="btn btn-secondary" id="btn-ab-colors-add">${t("ab.addDots")}</button>
+        <button type="button" class="btn btn-secondary" id="btn-ab-colors-edit">${t("ab.editDots")}</button>
+        <button type="button" class="btn btn-secondary" id="btn-ab-colors-delete">${t("ab.delete")}</button>
+        <button type="button" class="btn btn-secondary" id="btn-ab-colors-up">${t("ab.up")}</button>
+        <button type="button" class="btn btn-secondary" id="btn-ab-colors-down">${t("ab.down")}</button>
       </div>
     </div>
   `;
@@ -505,11 +506,11 @@ function renderHighlightTab() {
       </div>
 
       <div class="abook-actions-col">
-        <button type="button" class="btn btn-secondary" id="btn-ab-hl-add">Add...</button>
-        <button type="button" class="btn btn-secondary" id="btn-ab-hl-edit" ${hl.rules.length === 0 ? "disabled" : ""}>Edit...</button>
-        <button type="button" class="btn btn-secondary" id="btn-ab-hl-delete" ${hl.rules.length === 0 ? "disabled" : ""}>Delete</button>
-        <button type="button" class="btn btn-secondary" id="btn-ab-hl-up" ${hl.rules.length <= 1 ? "disabled" : ""}>Up</button>
-        <button type="button" class="btn btn-secondary" id="btn-ab-hl-down" ${hl.rules.length <= 1 ? "disabled" : ""}>Down</button>
+        <button type="button" class="btn btn-secondary" id="btn-ab-hl-add">${t("ab.addDots")}</button>
+        <button type="button" class="btn btn-secondary" id="btn-ab-hl-edit" ${hl.rules.length === 0 ? "disabled" : ""}>${t("ab.editDots")}</button>
+        <button type="button" class="btn btn-secondary" id="btn-ab-hl-delete" ${hl.rules.length === 0 ? "disabled" : ""}>${t("ab.delete")}</button>
+        <button type="button" class="btn btn-secondary" id="btn-ab-hl-up" ${hl.rules.length <= 1 ? "disabled" : ""}>${t("ab.up")}</button>
+        <button type="button" class="btn btn-secondary" id="btn-ab-hl-down" ${hl.rules.length <= 1 ? "disabled" : ""}>${t("ab.down")}</button>
       </div>
     </div>
   `;
@@ -522,56 +523,56 @@ function renderSubdialog() {
       <div class="options-submodal-overlay" id="submodal-backdrop">
         <div class="modal-card abook-subdialog" role="dialog" aria-modal="true" aria-labelledby="sub-title">
           <div class="abook-header">
-            <div class="abook-title" id="sub-title">Edit Highlight</div>
+            <div class="abook-title" id="sub-title">${t("ab.editHighlight")}</div>
             <button type="button" class="btn-icon-sm" id="btn-sub-close">✕</button>
           </div>
 
           <div class="abook-sub-body">
-            <label style="font-size:12px; font-weight:600; margin-bottom:4px; display:block;">Highlight lines that contain these words:</label>
+            <label style="font-size:12px; font-weight:600; margin-bottom:4px; display:block;">${t("ab.highlightLinesThatContainTheseWordsColon")}</label>
             <input type="text" id="sub-hl-words" class="form-input form-input-sm" value="${escapeHtml(h.words || "$me")}" style="width:100%; box-sizing:border-box; margin-bottom:10px;" />
 
-            <label style="font-size:12px; margin-bottom:4px; display:block;">From these channels/nicknames:</label>
+            <label style="font-size:12px; margin-bottom:4px; display:block;">${t("ab.fromTheseChannelsNicknamesColon")}</label>
             <input type="text" id="sub-hl-targets" class="form-input form-input-sm" value="${escapeHtml(h.targets || "")}" style="width:100%; box-sizing:border-box; margin-bottom:10px;" />
 
             <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
               <div style="display:flex; align-items:center; gap:8px;">
-                <label style="font-size:12px;">Match on:</label>
+                <label style="font-size:12px;">${t("ab.matchOnColon")}</label>
                 <select id="sub-hl-match" class="form-input form-input-sm" style="width:110px;">
-                  <option value="Any" ${h.matchOn === "Any" ? "selected" : ""}>Any</option>
-                  <option value="Nickname" ${h.matchOn === "Nickname" ? "selected" : ""}>Nickname</option>
-                  <option value="Message" ${h.matchOn === "Message" ? "selected" : ""}>Message</option>
+                  <option value="Any" ${h.matchOn === "Any" ? "selected" : ""}>${t("ab.any")}</option>
+                  <option value="Nickname" ${h.matchOn === "Nickname" ? "selected" : ""}>${t("ab.nickname")}</option>
+                  <option value="Message" ${h.matchOn === "Message" ? "selected" : ""}>${t("ab.message")}</option>
                 </select>
               </div>
               <div style="display:flex; flex-direction:column; gap:4px;">
-                <label class="options-toggle"><input type="checkbox" id="sub-hl-case" ${h.caseSensitive ? "checked" : ""} /> Case sensitive</label>
-                <label class="options-toggle"><input type="checkbox" id="sub-hl-regex" ${h.regex ? "checked" : ""} /> Regex</label>
+                <label class="options-toggle"><input type="checkbox" id="sub-hl-case" ${h.caseSensitive ? "checked" : ""} /> ${t("ab.caseSensitive")}</label>
+                <label class="options-toggle"><input type="checkbox" id="sub-hl-regex" ${h.regex ? "checked" : ""} /> ${t("ab.regex")}</label>
               </div>
             </div>
 
             <div style="display:flex; align-items:center; gap:10px; margin-bottom:10px;">
-              <label style="font-size:12px;">Color:</label>
+              <label style="font-size:12px;">${t("ab.colorColon")}</label>
               <input type="color" id="sub-hl-color" value="${h.color || "#ff00ff"}" style="width:60px; height:24px; padding:0; border:1px solid var(--line-dark); cursor:pointer;" />
-              <span id="sub-hl-color-preview" style="font-size:11px; color:${h.color || "#ff00ff"}; font-weight:600;">Sample Text</span>
+              <span id="sub-hl-color-preview" style="font-size:11px; color:${h.color || "#ff00ff"}; font-weight:600;">${t("ab.sampleText")}</span>
             </div>
 
             <div style="margin-bottom:10px;">
-              <label style="font-size:12px; display:block; margin-bottom:4px;">Play sound:</label>
+              <label style="font-size:12px; display:block; margin-bottom:4px;">${t("ab.playSoundColon")}</label>
               <div style="display:flex; gap:6px;">
                 <input type="text" id="sub-hl-sound" class="form-input form-input-sm" value="${escapeHtml(h.sound || "No Sound")}" style="flex:1;" />
-                <button type="button" class="btn btn-secondary" id="btn-sub-sound-test" disabled title="Not available yet" style="width:28px;">▶</button>
+                <button type="button" class="btn btn-secondary" id="btn-sub-sound-test" disabled title="${escapeHtml(t("ab.notAvailable"))}" style="width:28px;">▶</button>
               </div>
             </div>
 
             <div style="display:flex; justify-content:space-between; margin-bottom:10px;">
               <div style="display:flex; align-items:center; gap:6px;">
-                <label class="options-toggle"><input type="checkbox" id="sub-hl-flash" ${h.flash ? "checked" : ""} /> Flash message</label>
+                <label class="options-toggle"><input type="checkbox" id="sub-hl-flash" ${h.flash ? "checked" : ""} /> ${t("ab.flashMessage")}</label>
                 <select id="sub-hl-flash-times" class="form-input form-input-sm" style="width:50px;">
                   ${["--", "1", "3", "5"].map((v) => `<option value="${v}" ${String(h.flashTimes ?? "--") === v ? "selected" : ""}>${v}</option>`).join("")}
                 </select>
                 <span style="font-size:11px; color:var(--dim);">times</span>
               </div>
               <div style="display:flex; align-items:center; gap:6px;">
-                <label class="options-toggle"><input type="checkbox" id="sub-hl-tip" ${h.tip ? "checked" : ""} /> Tip message:</label>
+                <label class="options-toggle"><input type="checkbox" id="sub-hl-tip" ${h.tip ? "checked" : ""} /> ${t("ab.tipMessageColon")}</label>
                 <select id="sub-hl-tip-secs" class="form-input form-input-sm" style="width:50px;">
                   ${["1", "3", "5", "10"].map((v) => `<option value="${v}" ${String(h.tipSeconds ?? "3") === v ? "selected" : ""}>${v}</option>`).join("")}
                 </select>
@@ -579,13 +580,13 @@ function renderSubdialog() {
               </div>
             </div>
 
-            <label style="font-size:12px; margin-bottom:4px; display:block;">Message:</label>
+            <label style="font-size:12px; margin-bottom:4px; display:block;">${t("ab.messageColon")}</label>
             <input type="text" id="sub-hl-msg" class="form-input form-input-sm" value="${escapeHtml(h.message || "")}" style="width:100%; box-sizing:border-box;" />
           </div>
 
           <div class="abook-dialog-actions" style="margin-top:14px;">
-            <button type="button" class="btn btn-primary" id="btn-sub-ok">OK</button>
-            <button type="button" class="btn btn-secondary" id="btn-sub-cancel">Cancel</button>
+            <button type="button" class="btn btn-primary" id="btn-sub-ok">${t("common.ok")}</button>
+            <button type="button" class="btn btn-secondary" id="btn-sub-cancel">${t("common.cancel")}</button>
           </div>
         </div>
       </div>
@@ -598,27 +599,27 @@ function renderSubdialog() {
       <div class="options-submodal-overlay" id="submodal-backdrop">
         <div class="modal-card abook-subdialog" role="dialog" aria-modal="true" aria-labelledby="sub-title">
           <div class="abook-header">
-            <div class="abook-title" id="sub-title">Edit Nickname Color Rule</div>
+            <div class="abook-title" id="sub-title">${t("ab.editNicknameColorRule")}</div>
             <button type="button" class="btn-icon-sm" id="btn-sub-close">✕</button>
           </div>
 
           <div class="abook-sub-body">
-            <label style="font-size:12px; font-weight:600; margin-bottom:4px; display:block;">Nickname or pattern:</label>
+            <label style="font-size:12px; font-weight:600; margin-bottom:4px; display:block;">${t("ab.nicknameOrPatternColon")}</label>
             <input type="text" id="sub-rule-pattern" class="form-input form-input-sm" value="${escapeHtml(r.pattern || "*")}" style="width:100%; box-sizing:border-box; margin-bottom:10px;" />
 
-            <label style="font-size:12px; margin-bottom:4px; display:block;">Channel mode criteria (e.g. @, +, ~, %, none, or empty):</label>
+            <label style="font-size:12px; margin-bottom:4px; display:block;">${t("ab.channelModeCriteriaEGNoneOrEmptyColon")}</label>
             <input type="text" id="sub-rule-mode" class="form-input form-input-sm" value="${escapeHtml(r.mode || "")}" style="width:100%; box-sizing:border-box; margin-bottom:10px;" />
 
             <div style="display:flex; align-items:center; gap:10px; margin-bottom:10px;">
-              <label style="font-size:12px;">Color:</label>
+              <label style="font-size:12px;">${t("ab.colorColon")}</label>
               <input type="color" id="sub-rule-color" value="${r.color || "#00fc00"}" style="width:60px; height:24px; padding:0; border:1px solid var(--line-dark); cursor:pointer;" />
-              <span id="sub-rule-color-preview" style="font-size:11px; color:${r.color || "#00fc00"}; font-weight:600;">Sample Nickname</span>
+              <span id="sub-rule-color-preview" style="font-size:11px; color:${r.color || "#00fc00"}; font-weight:600;">${t("ab.sampleNickname")}</span>
             </div>
           </div>
 
           <div class="abook-dialog-actions" style="margin-top:14px;">
-            <button type="button" class="btn btn-primary" id="btn-sub-rule-ok">OK</button>
-            <button type="button" class="btn btn-secondary" id="btn-sub-cancel">Cancel</button>
+            <button type="button" class="btn btn-primary" id="btn-sub-rule-ok">${t("common.ok")}</button>
+            <button type="button" class="btn btn-secondary" id="btn-sub-cancel">${t("common.cancel")}</button>
           </div>
         </div>
       </div>
@@ -656,7 +657,7 @@ function attachAddressBookEvents(container) {
 
   // Help Button
   container.querySelector("#btn-abook-help")?.addEventListener("click", () => {
-    window.alert("Address Book Reference\n\nManage users, whois information, notify watchlist, ignore control filters, nickname colors, and highlight keywords.\n\nShortcut: Alt+B or /abook.");
+    window.alert(t("ab.helpText"));
   });
 
   // Subdialog close / cancel
@@ -785,7 +786,7 @@ function bindUsersTabEvents(container) {
   container.querySelector("#btn-ab-add")?.addEventListener("click", () => {
     const nick = container.querySelector("#ab-nick")?.value.trim();
     if (!nick) {
-      window.alert("Please enter a nickname.");
+      window.alert(t("ab.needNick"));
       return;
     }
     const newUser = {
@@ -916,7 +917,7 @@ function bindWhoisTabEvents(container) {
     const w = state.whois;
     const text = `Nickname: ${w.nick}\nName: ${w.name}\nAddress: ${w.address}\nChannels: ${w.channels}\nServer: ${w.server}\nIdle: ${w.idle}`;
     navigator.clipboard.writeText(text);
-    window.alert("Whois info copied to clipboard.");
+    window.alert(t("ab.whoisCopied"));
   });
 
   container.querySelector("#btn-ab-ping")?.addEventListener("click", () => {
@@ -942,7 +943,7 @@ function bindNotifyTabEvents(container) {
   });
 
   container.querySelector("#btn-ab-notify-add")?.addEventListener("click", () => {
-    const nick = window.prompt("Enter nickname to add to Notify list:");
+    const nick = window.prompt(t("ab.promptNotify"));
     if (nick && nick.trim()) {
       state.notify.entries.push({ nick: nick.trim(), network: "*", note: "" });
       saveAddressBook();
@@ -987,7 +988,7 @@ function bindControlTabEvents(container) {
   });
 
   container.querySelector("#btn-ab-control-add")?.addEventListener("click", () => {
-    const mask = window.prompt("Enter hostmask or nickname to ignore (e.g. *!*@*.badhost.com):");
+    const mask = window.prompt(t("ab.promptIgnore"));
     if (mask && mask.trim()) {
       // An entry belongs to the control type it was added under; the dropdown only picks which list shows.
       state.control.entries.push({ mask: mask.trim(), network: "*", flags: "pcntdikshfy", type: state.control.type || "Ignore" });

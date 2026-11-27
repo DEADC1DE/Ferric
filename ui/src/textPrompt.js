@@ -1,4 +1,5 @@
 import { escapeHtml } from "./utils/ircColors.js";
+import { t } from "./i18n/index.js";
 
 // A one-line question in the app's own dialog. The script menus ask their $$? prompts through it,
 // because window.prompt does not reliably answer in the desktop window. Resolves with the text,
@@ -13,8 +14,8 @@ export function askText(question, { secret = false, value = "" } = {}) {
         <div class="text-prompt-question">${escapeHtml(question)}</div>
         <input class="form-input text-prompt-input" type="${secret ? "password" : "text"}" />
         <div class="text-prompt-buttons">
-          <button type="button" class="btn" data-cancel>Cancel</button>
-          <button type="submit" class="btn btn-primary">OK</button>
+          <button type="button" class="btn" data-cancel>${t("common.cancel")}</button>
+          <button type="submit" class="btn btn-primary">${t("common.ok")}</button>
         </div>
       </form>`;
     const form = backdrop.querySelector("form");

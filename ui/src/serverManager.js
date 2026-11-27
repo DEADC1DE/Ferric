@@ -1,6 +1,7 @@
 import { unlockServers, changeMasterPassword } from "./serverStore.js";
 import { escapeHtml } from "./utils/ircColors.js";
 import "./serverManager.css";
+import { t, tp, translateBackend } from "./i18n/index.js";
 
 // Server manager (Tools menu): edits the server list in ferric.db. A connectd.mrc next to it is
 // imported by the backend once and then removed.
@@ -59,7 +60,7 @@ function applyList(result) {
 async function reload() {
   view.form = null;
   if (!isTauri) {
-    view.error = "The server manager is available in the desktop app.";
+    view.error = t("sm.desktopOnly");
   } else {
     try {
       view.locked = !(await unlockServers(call));
@@ -72,7 +73,7 @@ async function reload() {
       view.encrypted = (await call("server_store_status")).has_master;
       view.error = "";
     } catch (e) {
-      view.error = String(e);
+      view.error = translateBackend(e);
     }
   }
   renderServerManager();
@@ -88,7 +89,7 @@ async function saveRows(rows, notice) {
     view.error = "";
     view.notice = notice;
   } catch (e) {
-    view.error = String(e);
+    view.error = translateBackend(e);
     view.notice = "";
   } finally {
     view.busy = false;
@@ -158,9 +159,9 @@ async function toggleStart(position) {
   try {
     await saveOrder(rows, new Map(), new Map([[rowKey(row), !enabledOf(row)]]));
     view.error = "";
-    view.notice = "Start setting saved. It applies at the next start.";
+    view.notice = t("sm.startSaved");
   } catch (e) {
-    view.error = String(e);
+    view.error = translateBackend(e);
   } finally {
     view.busy = false;
     renderServerManager();
@@ -177,9 +178,9 @@ async function moveRow(position, direction) {
   try {
     await saveOrder(rows);
     view.error = "";
-    view.notice = "Order saved. Ferric connects in this order at the next start.";
+    view.notice = t("sm.orderSaved");
   } catch (e) {
-    view.error = String(e);
+    view.error = translateBackend(e);
   } finally {
     view.busy = false;
     renderServerManager();
@@ -191,9 +192,9 @@ function readFormRow() {
   const host = val("srv-host").trim();
   const port = Number(val("srv-port"));
   const nick = val("srv-nick").trim();
-  if (!host) return { error: "Host is required." };
-  if (!Number.isInteger(port) || port < 1 || port > 65535) return { error: "Port must be between 1 and 65535." };
-  if (!nick) return { error: "Nick is required." };
+  if (!host) return { error: t("sm.errHost") };
+  if (!Number.isInteger(port) || port < 1 || port > 65535) return { error: t("sm.errPort") };
+  if (!nick) return { error: t("sm.errNick") };
   const password = val("srv-password");
   return {
     row: {
@@ -261,7 +262,7 @@ async function submitForm() {
     }
     await saveOrder(ordered, new Map([[rowKey(row), network]]), new Map([[rowKey(row), oldEnabled]]));
   } catch (e) {
-    view.error = String(e);
+    view.error = translateBackend(e);
     renderServerManager();
   }
 }
@@ -311,9 +312,9 @@ async function onAction(action, index) {
     return renderServerManager();
   }
   if (action === "delete") {
-    if (!window.confirm(`Delete ${row.host}:${row.port} from ${view.file}?`)) return;
+    if (!window.confirm(t("sm.confirmDelete", { server: `${row.host}:${row.port}`, file: view.file }))) return;
     view.form = null;
-    return saveRows(view.rows.filter((_, k) => k !== i), "Server deleted.");
+    return saveRows(view.rows.filter((_, k) => k !== i), t("sm.deleted"));
   }
 }
 
@@ -322,42 +323,42 @@ function renderForm(form) {
   const disabled = view.busy ? "disabled" : "";
   return `
     <form class="server-form" id="server-form" autocomplete="off">
-      <div class="server-form-title">${form.index === null ? "New server" : "Edit server"}</div>
+      <div class="server-form-title">${form.index === null ? t("sm.newServer") : t("sm.editServer")}</div>
       <div class="server-form-grid">
-        <label>Host
+        <label>${t("sm.host")}
           <input id="srv-host" class="form-input" value="${escapeHtml(r.host)}" placeholder="irc.example.org" />
         </label>
-        <label>Port
+        <label>${t("sm.port")}
           <input id="srv-port" class="form-input" type="number" min="1" max="65535" value="${escapeHtml(String(r.port))}" />
         </label>
         <label class="server-check">
-          <input id="srv-tls" type="checkbox" ${r.use_tls ? "checked" : ""} /> Use TLS
+          <input id="srv-tls" type="checkbox" ${r.use_tls ? "checked" : ""} /> ${t("sm.tls")}
         </label>
-        <label>Password (optional)
+        <label>${t("sm.password")}
           <span class="server-password">
             <input id="srv-password" class="form-input" type="password" value="${escapeHtml(r.password ?? "")}" />
-            <button type="button" class="btn-icon-sm" id="btn-srv-show">Show</button>
+            <button type="button" class="btn-icon-sm" id="btn-srv-show">${t("sm.show")}</button>
           </span>
         </label>
-        <label>Nick
+        <label>${t("sm.nick")}
           <input id="srv-nick" class="form-input" value="${escapeHtml(r.nick)}" />
         </label>
-        <label>Alt nick
-          <input id="srv-altnick" class="form-input" value="${escapeHtml(r.altnick)}" placeholder="nick_ if empty" />
+        <label>${t("sm.altNick")}
+          <input id="srv-altnick" class="form-input" value="${escapeHtml(r.altnick)}" placeholder="${escapeHtml(t("sm.altNickPh"))}" />
         </label>
-        <label>Ident
-          <input id="srv-ident" class="form-input" value="${escapeHtml(r.username)}" placeholder="nick if empty" />
+        <label>${t("sm.ident")}
+          <input id="srv-ident" class="form-input" value="${escapeHtml(r.username)}" placeholder="${escapeHtml(t("sm.identPh"))}" />
         </label>
-        <label>Network name (optional)
+        <label>${t("sm.networkOpt")}
           <input id="srv-network" class="form-input" value="${escapeHtml(form.network || "")}" placeholder="${escapeHtml(r.host ? defaultNetworkName(r) : "")}" />
         </label>
-        <label>Real name (optional)
+        <label>${t("sm.realName")}
           <input id="srv-realname" class="form-input" value="${escapeHtml(r.realname)}" />
         </label>
       </div>
       <div class="server-form-buttons">
-        <button type="button" class="btn" id="btn-srv-cancel" ${disabled}>Cancel</button>
-        <button type="submit" class="btn btn-primary" ${disabled}>Save server</button>
+        <button type="button" class="btn" id="btn-srv-cancel" ${disabled}>${t("common.cancel")}</button>
+        <button type="submit" class="btn btn-primary" ${disabled}>${t("sm.save")}</button>
       </div>
     </form>`;
 }
@@ -378,20 +379,20 @@ export function renderServerManager() {
         return `
         <tr>
           <td class="server-order">
-            <button class="btn-icon-sm" data-move="-1" data-position="${position}" ${disabled || position === 0 ? "disabled" : ""}>Up</button>
-            <button class="btn-icon-sm" data-move="1" data-position="${position}" ${disabled || position === count - 1 ? "disabled" : ""}>Down</button>
+            <button class="btn-icon-sm" data-move="-1" data-position="${position}" ${disabled || position === 0 ? "disabled" : ""}>${t("sm.up")}</button>
+            <button class="btn-icon-sm" data-move="1" data-position="${position}" ${disabled || position === count - 1 ? "disabled" : ""}>${t("sm.down")}</button>
           </td>
           <td class="server-start">
-            <input type="checkbox" data-start="${position}" title="Connect on start" ${enabledOf(row) ? "checked" : ""} ${disabled} />
+            <input type="checkbox" data-start="${position}" title="${escapeHtml(t("sm.connectOnStart"))}" ${enabledOf(row) ? "checked" : ""} ${disabled} />
           </td>
           <td class="server-host">${escapeHtml(row.host)}:${row.use_tls ? "+" : ""}${row.port}</td>
           <td class="server-network">${networkCell}</td>
-          <td>${row.use_tls ? "TLS" : "Plain"}</td>
+          <td>${row.use_tls ? "TLS" : t("sm.plain")}</td>
           <td>${escapeHtml(row.nick)}</td>
           <td>${escapeHtml(row.username)}</td>
           <td class="server-actions">
-            <button class="btn-icon-sm" data-action="edit" data-index="${index}" ${disabled}>Edit</button>
-            <button class="btn-icon-sm btn-icon-danger" data-action="delete" data-index="${index}" ${disabled}>Delete</button>
+            <button class="btn-icon-sm" data-action="edit" data-index="${index}" ${disabled}>${t("sm.edit")}</button>
+            <button class="btn-icon-sm btn-icon-danger" data-action="delete" data-index="${index}" ${disabled}>${t("sm.delete")}</button>
           </td>
         </tr>`;
       }).join("");
@@ -401,20 +402,20 @@ export function renderServerManager() {
       <div class="server-modal-card">
         <div class="server-modal-header">
           <div>
-            <div class="server-modal-title">Server manager</div>
-            <div class="server-modal-path">${escapeHtml(view.file)} · passwords ${view.encrypted ? "encrypted with the master password" : "stored unencrypted"}</div>
+            <div class="server-modal-title">${t("sm.title")}</div>
+            <div class="server-modal-path">${escapeHtml(t(view.encrypted ? "sm.pathEncrypted" : "sm.pathPlain", { file: view.file }))}</div>
           </div>
-          <button id="btn-server-close" class="btn-icon-sm" title="Close">✕</button>
+          <button id="btn-server-close" class="btn-icon-sm" title="${escapeHtml(t("sm.close"))}">✕</button>
         </div>
         <div class="server-modal-body">
           <div class="server-toolbar">
-            <span>${count} server${count === 1 ? "" : "s"}</span>
+            <span>${tp("sm.count", count)}</span>
             <span class="server-toolbar-buttons">
               ${view.locked
-                ? `<button class="btn" data-action="forget" ${disabled}>Forgot master password…</button>`
-                : `<button class="btn" data-action="master" ${disabled}>Master password…</button>`}
-              <button class="btn" data-action="reload" ${disabled}>Reload</button>
-              <button class="btn btn-primary" data-action="add" ${disabled || (view.form ? "disabled" : "")}>Add server</button>
+                ? `<button class="btn" data-action="forget" ${disabled}>${t("sm.forgotMaster")}</button>`
+                : `<button class="btn" data-action="master" ${disabled}>${t("sm.masterButton")}</button>`}
+              <button class="btn" data-action="reload" ${disabled}>${t("sm.reload")}</button>
+              <button class="btn btn-primary" data-action="add" ${disabled || (view.form ? "disabled" : "")}>${t("sm.add")}</button>
             </span>
           </div>
           ${view.error ? `<div class="server-message server-error" role="alert">${escapeHtml(view.error)}</div>` : ""}
@@ -422,7 +423,7 @@ export function renderServerManager() {
           <div class="server-table-wrap">
             <table class="server-table">
               <thead>
-                <tr><th>Order</th><th>Start</th><th>Server</th><th>Network name</th><th>Connection</th><th>Nick</th><th>Ident</th><th></th></tr>
+                <tr><th>${t("sm.colOrder")}</th><th>${t("sm.colStart")}</th><th>${t("sm.colServer")}</th><th>${t("sm.colNetwork")}</th><th>${t("sm.colConnection")}</th><th>${t("sm.colNick")}</th><th>${t("sm.colIdent")}</th><th></th></tr>
               </thead>
               <tbody>${rowsHtml}</tbody>
             </table>
@@ -457,7 +458,7 @@ function attachServerManagerHandlers(container) {
     const input = document.getElementById("srv-password");
     const shown = input.type === "text";
     input.type = shown ? "password" : "text";
-    e.currentTarget.textContent = shown ? "Show" : "Hide";
+    e.currentTarget.textContent = shown ? t("sm.show") : t("sm.hide");
   });
   document.getElementById("server-form")?.addEventListener("submit", (e) => {
     e.preventDefault();

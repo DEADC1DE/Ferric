@@ -1,4 +1,5 @@
 import { escapeHtml, parseIrcToHtml } from "./utils/ircColors.js";
+import { t, formatDateTime, getLanguage } from "./i18n/index.js";
 
 // Channel Central for one channel, opened by double-clicking the topic bar or an empty part of
 // the chat. Tabs: Topic, Channel modes, and three list tabs (Bans, Excepts, Invites). Statistics
@@ -6,36 +7,36 @@ import { escapeHtml, parseIrcToHtml } from "./utils/ircColors.js";
 // shows has changed, so clicks are not lost to a redraw.
 
 const FLAGS = [
-  ["i", "Invite only"],
-  ["m", "Moderated"],
-  ["n", "No outside messages"],
-  ["p", "Private"],
-  ["s", "Secret"],
-  ["t", "Topic locked to operators"],
+  ["i", "cc.flag.i"],
+  ["m", "cc.flag.m"],
+  ["n", "cc.flag.n"],
+  ["p", "cc.flag.p"],
+  ["s", "cc.flag.s"],
+  ["t", "cc.flag.t"],
 ];
 
 // Each list tab: the mode letter and its texts.
 const LIST_TABS = {
   bans: {
     letter: "b",
-    title: "Ban list",
-    empty: "No bans listed yet.",
+    title: "cc.bans.title",
+    empty: "cc.bans.empty",
     placeholder: "*!*@host",
-    note: "Use masks like *!*@host. Only operators can change the list.",
+    note: "cc.bans.note",
   },
   excepts: {
     letter: "e",
-    title: "Exception list",
-    empty: "No exceptions listed yet.",
+    title: "cc.excepts.title",
+    empty: "cc.excepts.empty",
     placeholder: "*!*@host",
-    note: "Exceptions let matching users in past bans. Only operators can change the list.",
+    note: "cc.excepts.note",
   },
   invites: {
     letter: "I",
-    title: "Invite list",
-    empty: "No invite exceptions listed yet.",
+    title: "cc.invites.title",
+    empty: "cc.invites.empty",
     placeholder: "nick!*@*",
-    note: "Invite exceptions let matching users in while the channel is +i. Only operators can change the list.",
+    note: "cc.invites.note",
   },
 };
 
@@ -88,6 +89,11 @@ export function refreshChannelCentral(next) {
   render();
 }
 
+// Redraws the open dialog, for example after a language change.
+export function redrawChannelCentral() {
+  if (isOpen && view && document.getElementById(BACKDROP_ID)) render();
+}
+
 export function closeChannelCentral() {
   isOpen = false;
   view = null;
@@ -98,12 +104,12 @@ export function closeChannelCentral() {
 }
 
 function signatureOf(v) {
-  return JSON.stringify([v.topic, v.setBy, v.history, v.flags, v.key, v.limit, v.bans, v.excepts, v.invites, v.canOp]);
+  return JSON.stringify([v.topic, v.setBy, v.history, v.flags, v.key, v.limit, v.bans, v.excepts, v.invites, v.canOp, getLanguage()]);
 }
 
 function formatWhen(seconds) {
   if (!seconds) return "";
-  return new Date(seconds * 1000).toLocaleString();
+  return formatDateTime(new Date(seconds * 1000));
 }
 
 // One MODE line from a list of changes: [{ sign: "+"|"-", letter, param? }].
@@ -127,31 +133,31 @@ function currentFlagSet() {
 }
 
 function renderTopic() {
-  const current = view.topic ? parseIrcToHtml(view.topic) : "<em>No topic set.</em>";
-  const setBy = view.setBy ? `Set by ${escapeHtml(view.setBy)}` : "";
+  const current = view.topic ? parseIrcToHtml(view.topic) : `<em>${escapeHtml(t("cc.noTopic"))}</em>`;
+  const setBy = view.setBy ? escapeHtml(t("cc.setBy", { by: view.setBy })) : "";
   const draft = drafts.topic !== undefined ? drafts.topic : (view.topic || "");
   const history = [...(view.history || [])].reverse();
   const rows = history.length
     ? history.map((change) => `
         <li>
-          <div class="cc-when">${escapeHtml(formatWhen(change.at))} <span class="cc-by">${escapeHtml(change.by || "unknown")}</span></div>
+          <div class="cc-when">${escapeHtml(formatWhen(change.at))} <span class="cc-by">${escapeHtml(change.by || t("cc.unknown"))}</span></div>
           <div class="cc-text">${parseIrcToHtml(change.topic)}</div>
         </li>`).join("")
-    : `<li class="cc-empty">No topic changes recorded yet.</li>`;
+    : `<li class="cc-empty">${t("cc.noTopicChangesRecordedYet")}</li>`;
   return `
     <section class="cc-section">
-      <div class="cc-label">Current topic</div>
+      <div class="cc-label">${t("cc.currentTopic")}</div>
       <div class="cc-current">${current}</div>
       <div class="cc-meta">${setBy}</div>
-      <label class="cc-label" for="cc-topic-input">New topic</label>
+      <label class="cc-label" for="cc-topic-input">${t("cc.newTopic")}</label>
       <div class="cc-set-row">
         <input id="cc-topic-input" class="form-input" value="${escapeHtml(draft)}" spellcheck="false" />
-        <button type="button" class="btn btn-secondary" id="cc-topic-set">Set</button>
+        <button type="button" class="btn btn-secondary" id="cc-topic-set">${t("cc.set")}</button>
       </div>
-      <div class="cc-note">The server decides whether you may change it (operator status when the channel is +t).</div>
+      <div class="cc-note">${t("cc.theServerDecidesWhetherYouMayChangeItOperato")}</div>
     </section>
     <section class="cc-section">
-      <div class="cc-label">Topic history</div>
+      <div class="cc-label">${t("cc.topicHistory")}</div>
       <ol class="cc-history">${rows}</ol>
     </section>`;
 }
@@ -160,7 +166,7 @@ function renderModes() {
   const set = currentFlagSet();
   const flagRows = FLAGS.map(([f, name]) => {
     const on = drafts.flags ? Boolean(drafts.flags[f]) : set.has(f);
-    return `<label class="cc-check"><input type="checkbox" data-flag="${f}" ${on ? "checked" : ""} /> <span class="cc-flag-letter">${f}</span> ${escapeHtml(name)}</label>`;
+    return `<label class="cc-check"><input type="checkbox" data-flag="${f}" ${on ? "checked" : ""} /> <span class="cc-flag-letter">${f}</span> ${escapeHtml(t(name))}</label>`;
   }).join("");
   const keyOn = drafts.keyOn !== undefined ? drafts.keyOn : Boolean(view.key);
   const keyText = drafts.key !== undefined ? drafts.key : (view.key || "");
@@ -169,22 +175,22 @@ function renderModes() {
   const current = `+${view.flags || ""}${view.key ? "k" : ""}${view.limit ? "l" : ""}`;
   return `
     <section class="cc-section">
-      <div class="cc-label">Flags</div>
+      <div class="cc-label">${t("cc.flags")}</div>
       <div class="cc-flags">${flagRows}</div>
-      <div class="cc-label">Key and limit</div>
+      <div class="cc-label">${t("cc.keyAndLimit")}</div>
       <div class="cc-mode-row">
-        <label class="cc-check"><input type="checkbox" id="cc-key-on" ${keyOn ? "checked" : ""} /> Key (+k)</label>
+        <label class="cc-check"><input type="checkbox" id="cc-key-on" ${keyOn ? "checked" : ""} /> ${t("cc.keyK")}</label>
         <input id="cc-mode-key" class="form-input" value="${escapeHtml(keyText)}" spellcheck="false" />
       </div>
       <div class="cc-mode-row">
-        <label class="cc-check"><input type="checkbox" id="cc-limit-on" ${limitOn ? "checked" : ""} /> Limit (+l)</label>
+        <label class="cc-check"><input type="checkbox" id="cc-limit-on" ${limitOn ? "checked" : ""} /> ${t("cc.limitL")}</label>
         <input id="cc-mode-limit" class="form-input" type="number" min="1" value="${escapeHtml(limitText)}" />
       </div>
       <div class="cc-set-row">
-        <button type="button" class="btn btn-secondary" id="cc-modes-apply">Apply</button>
+        <button type="button" class="btn btn-secondary" id="cc-modes-apply">${t("cc.apply")}</button>
         <span class="cc-meta">Current: ${escapeHtml(current)}</span>
       </div>
-      <div class="cc-note">Only operators can change modes. Changes are sent as one MODE line.</div>
+      <div class="cc-note">${t("cc.onlyOperatorsCanChangeModesChangesAreSentAsO")}</div>
     </section>`;
 }
 
@@ -197,22 +203,22 @@ function renderList(tab) {
         <li>
           <div class="cc-entry">
             <span class="cc-mask">${escapeHtml(entry.mask)}</span>
-            <button type="button" class="btn btn-secondary cc-remove" data-remove-entry="${escapeHtml(entry.mask)}" title="Remove this entry">Remove</button>
+            <button type="button" class="btn btn-secondary cc-remove" data-remove-entry="${escapeHtml(entry.mask)}" title="${escapeHtml(t("cc.removeThisEntry"))}">${t("cc.remove")}</button>
           </div>
           <div class="cc-when">${escapeHtml(formatWhen(entry.at))} <span class="cc-by">${escapeHtml(entry.by || "unknown")}</span></div>
         </li>`).join("")
-    : `<li class="cc-empty">${spec.empty}</li>`;
+    : `<li class="cc-empty">${escapeHtml(t(spec.empty))}</li>`;
   const draft = drafts.list?.[tab] !== undefined ? drafts.list[tab] : "";
   return `
     <section class="cc-section">
-      <div class="cc-label">${spec.title} (${entries.length})</div>
+      <div class="cc-label">${escapeHtml(t(spec.title))} (${entries.length})</div>
       <ul class="cc-history">${rows}</ul>
-      <label class="cc-label" for="cc-list-input">Add entry</label>
+      <label class="cc-label" for="cc-list-input">${t("cc.addEntry")}</label>
       <div class="cc-set-row">
         <input id="cc-list-input" class="form-input" value="${escapeHtml(draft)}" placeholder="${escapeHtml(spec.placeholder)}" spellcheck="false" />
-        <button type="button" class="btn btn-secondary" id="cc-list-add">Add</button>
+        <button type="button" class="btn btn-secondary" id="cc-list-add">${t("cc.add")}</button>
       </div>
-      <div class="cc-note">${spec.note}</div>
+      <div class="cc-note">${escapeHtml(t(spec.note))}</div>
     </section>`;
 }
 
@@ -221,9 +227,9 @@ function render() {
   if (!container || !isOpen || !view) return;
   renderedSignature = signatureOf(view);
 
-  const tabs = [["topic", "Topic"], ["modes", "Channel modes"], ["bans", "Bans"], ["excepts", "Excepts"], ["invites", "Invites"]];
+  const tabs = ["topic", "modes", "bans", "excepts", "invites"].map((id) => [id, t(`cc.tab.${id}`)]);
   const tabBar = tabs.map(([id, label]) =>
-    `<button type="button" class="cc-tab${id === activeTab ? " is-active" : ""}" data-tab="${id}">${label}</button>`
+    `<button type="button" class="cc-tab${id === activeTab ? " is-active" : ""}" data-tab="${id}">${escapeHtml(label)}</button>`
   ).join("");
   const body = activeTab === "modes" ? renderModes() : LIST_TABS[activeTab] ? renderList(activeTab) : renderTopic();
 
@@ -232,7 +238,7 @@ function render() {
       <div class="modal-card cc-dialog" role="dialog" aria-modal="true" aria-labelledby="cc-title">
         <div class="cc-header">
           <div class="cc-title" id="cc-title">Channel Central: ${escapeHtml(view.channel)}</div>
-          <button type="button" class="btn btn-secondary" id="cc-close">Close</button>
+          <button type="button" class="btn btn-secondary" id="cc-close">${t("cc.close")}</button>
         </div>
         <div class="cc-tabs">${tabBar}</div>
         ${body}
@@ -262,10 +268,10 @@ function inDialog(target) {
 // Stores what the user changed, so a later redraw keeps it. Nothing is stored for server updates.
 function onInput(e) {
   if (!inDialog(e.target)) return;
-  const t = e.target;
-  if (t.id === "cc-topic-input") drafts.topic = t.value;
-  else if (t.id === "cc-list-input" && LIST_TABS[activeTab]) drafts.list = { ...(drafts.list || {}), [activeTab]: t.value };
-  else if (t.dataset.flag || t.id === "cc-key-on" || t.id === "cc-mode-key" || t.id === "cc-limit-on" || t.id === "cc-mode-limit") {
+  const field = e.target;
+  if (field.id === "cc-topic-input") drafts.topic = field.value;
+  else if (field.id === "cc-list-input" && LIST_TABS[activeTab]) drafts.list = { ...(drafts.list || {}), [activeTab]: field.value };
+  else if (field.dataset.flag || field.id === "cc-key-on" || field.id === "cc-mode-key" || field.id === "cc-limit-on" || field.id === "cc-mode-limit") {
     captureModesDraft();
   }
 }
