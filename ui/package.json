@@ -6,8 +6,9 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "test": "node --test src/*.test.js src/utils/*.test.js",
+    "test": "node --test src/*.test.js src/utils/*.test.js src/i18n/*.test.js",
     "test:browser": "playwright test",
+    "check:i18n": "node scripts/check-i18n.mjs",
     "preview": "vite preview"
   },
   "devDependencies": {
