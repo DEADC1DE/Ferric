@@ -1,9 +1,10 @@
 import { unlockServers } from "./serverStore.js";
 import { askText } from "./textPrompt.js";
+import { t, tp, has, applyI18n, setLanguage, getLanguage, getLanguageChoice, getAvailableLanguages, onLanguageChange, translateBackend, formatDateTime, formatTime } from "./i18n/index.js";
 import { renderSpansToHtml, parseIrcToHtml, sliceRawIrcText, sliceSpansToRawIrc, escapeHtml, IRC_COLORS } from "./utils/ircColors.js";
 import { fetchScriptMenuNodes, renderScriptMenuNodes, bindScriptMenuItems, runScriptMenuNode } from "./scriptMenus.js";
 import { icons } from "./icons.js";
-import { openChannelCentral, closeChannelCentral, refreshChannelCentral, channelCentralTarget } from "./channelCentral.js";
+import { openChannelCentral, closeChannelCentral, refreshChannelCentral, redrawChannelCentral, channelCentralTarget } from "./channelCentral.js";
 import { initScriptDialog, isScriptDialogOpen, getOpenScriptDialogTarget, refreshOpenScriptDialog, closeOpenScriptDialog } from "./scriptDialog.js";
 import { openServerManager, closeServerManager, isServerManagerOpen, renderServerManager } from "./serverManager.js";
 import { parseServerArgs, buildServerTarget, applyServerOverrides } from "./serverCommand.js";
@@ -119,12 +120,12 @@ function readFollowSystemThemePreference() {
 // "used: false" targets have no Ferric counterpart yet; their value is stored but never run.
 const MOUSE_DBLCLICK_PREFIX = "ferric-mouse-dblclick-";
 const MOUSE_DBLCLICK_TARGETS = [
-  { id: "status", label: "Status", used: true, fallback: "/lusers" },
-  { id: "query", label: "Query", used: true, fallback: "/whois $$1" },
-  { id: "channel", label: "Channel", used: true, fallback: "/channel" },
-  { id: "message", label: "Message", used: false },
-  { id: "nicklist", label: "Nickname List", used: true, fallback: "/query $$1" },
-  { id: "notify", label: "Notify List", used: false },
+  { id: "status", labelKey: "mouse.status", used: true, fallback: "/lusers" },
+  { id: "query", labelKey: "mouse.query", used: true, fallback: "/whois $$1" },
+  { id: "channel", labelKey: "mouse.channel", used: true, fallback: "/channel" },
+  { id: "message", labelKey: "mouse.message", used: false },
+  { id: "nicklist", labelKey: "mouse.nicklist", used: true, fallback: "/query $$1" },
+  { id: "notify", labelKey: "mouse.notify", used: false },
 ];
 
 function readMouseDblclick(id) {
@@ -219,12 +220,12 @@ const FONT_SIZE_MIN = 6;
 const FONT_SIZE_MAX = 20;
 const FONT_STYLES = { Standard: "normal 400", Bold: "normal 700", Italic: "italic 400", "Bold Italic": "italic 700" };
 const FONT_AREAS = [
-  { id: "default", label: "Default", prop: "--font-default" },
-  { id: "chat", label: "Chat", prop: "--font-chat" },
-  { id: "nicklist", label: "Nick list", prop: "--font-nicklist" },
-  { id: "input", label: "Input line", prop: "--font-input" },
-  { id: "tree", label: "Channel tree", prop: "--font-tree" },
-  { id: "switchbar", label: "Switchbar", prop: "--font-switchbar" },
+  { id: "default", labelKey: "fontArea.default", prop: "--font-default" },
+  { id: "chat", labelKey: "fontArea.chat", prop: "--font-chat" },
+  { id: "nicklist", labelKey: "fontArea.nicklist", prop: "--font-nicklist" },
+  { id: "input", labelKey: "fontArea.input", prop: "--font-input" },
+  { id: "tree", labelKey: "fontArea.tree", prop: "--font-tree" },
+  { id: "switchbar", labelKey: "fontArea.switchbar", prop: "--font-switchbar" },
 ];
 // Shown in the dialog while nothing is set; the stylesheet default is Segoe UI 12px.
 const FONT_BUILTIN = { family: "Segoe UI", size: 12, style: "Standard" };
@@ -296,19 +297,19 @@ function openFontDialog() {
   host.innerHTML = `
     <div class="modal-overlay" id="font-modal-backdrop">
       <div class="modal-card font-dialog" role="dialog" aria-modal="true" aria-labelledby="font-title">
-        <h2 class="modal-title" id="font-title">Select Font</h2>
+        <h2 class="modal-title" id="font-title">${t("font.title")}</h2>
         <div class="font-dialog-body">
-          <label class="font-wide"><span>Area:</span><select id="font-area" class="form-input">${FONT_AREAS.map((a) => option(a.id, a.label)).join("")}</select></label>
-          <label><span>Font:</span><select id="font-family" class="form-input">${FONT_FAMILIES.map(([name]) => option(name)).join("")}</select></label>
-          <label><span>Size:</span><select id="font-size" class="form-input">${sizes.map((s) => option(s)).join("")}</select></label>
-          <label class="font-wide"><span>Style:</span><select id="font-style" class="form-input">${Object.keys(FONT_STYLES).map((s) => option(s)).join("")}</select></label>
+          <label class="font-wide"><span>${t("font.area")}</span><select id="font-area" class="form-input">${FONT_AREAS.map((a) => option(a.id, t(a.labelKey))).join("")}</select></label>
+          <label><span>${t("font.font")}</span><select id="font-family" class="form-input">${FONT_FAMILIES.map(([name]) => option(name)).join("")}</select></label>
+          <label><span>${t("font.size")}</span><select id="font-size" class="form-input">${sizes.map((s) => option(s)).join("")}</select></label>
+          <label class="font-wide"><span>${t("font.style")}</span><select id="font-style" class="form-input">${Object.keys(FONT_STYLES).map((s) => option(s, t(`fontStyle.${s}`))).join("")}</select></label>
           <div class="font-preview" id="font-preview">AaBbYyZz 0123456789</div>
-          <label class="options-toggle font-wide"><input id="font-set-default" type="checkbox" checked /> Set as default</label>
-          <label class="options-toggle font-wide"><input id="font-use-default" type="checkbox" /> Use default</label>
+          <label class="options-toggle font-wide"><input id="font-set-default" type="checkbox" checked /> ${t("font.setDefault")}</label>
+          <label class="options-toggle font-wide"><input id="font-use-default" type="checkbox" /> ${t("font.useDefault")}</label>
         </div>
         <div class="options-dialog-actions">
-          <button id="font-ok" class="btn btn-primary" type="button">OK</button>
-          <button id="font-cancel" class="btn" type="button">Cancel</button>
+          <button id="font-ok" class="btn btn-primary" type="button">${t("common.ok")}</button>
+          <button id="font-cancel" class="btn" type="button">${t("common.cancel")}</button>
         </div>
       </div>
     </div>`;
@@ -552,78 +553,78 @@ function mountAppShell() {
   if (!app) return;
 
   app.innerHTML = `
-    <div class="app-menu-bar" role="menubar" aria-label="Application menu">
+    <div class="app-menu-bar" role="menubar" aria-label="Application menu" data-i18n-aria-label="menu.aria">
       <details class="menu-dropdown">
-        <summary role="menuitem">File</summary>
+        <summary role="menuitem" data-i18n="menu.file">File</summary>
         <div class="menu-popover" role="menu">
-          <button type="button" role="menuitem" data-menu-action="connect">Connect to server…</button>
-          <button type="button" role="menuitem" data-menu-action="connect-all">Connect all</button>
+          <button type="button" role="menuitem" data-menu-action="connect" data-i18n="menu.connect">Connect to server…</button>
+          <button type="button" role="menuitem" data-menu-action="connect-all" data-i18n="menu.connectAll">Connect all</button>
         </div>
       </details>
       <details class="menu-dropdown">
-        <summary role="menuitem">View</summary>
+        <summary role="menuitem" data-i18n="menu.view">View</summary>
         <div class="menu-popover" role="menu">
-          <button type="button" role="menuitem" data-menu-action="toggle-nicklist">Show or hide nick list</button>
+          <button type="button" role="menuitem" data-menu-action="toggle-nicklist" data-i18n="menu.toggleNicklist">Show or hide nick list</button>
           <div class="menu-separator" role="separator"></div>
-          <button type="button" role="menuitemcheckbox" class="has-key" aria-checked="true" data-menu-action="toggle-menubar"><span>Menubar</span><kbd class="menu-key">Alt+M</kbd></button>
-          <button type="button" role="menuitemcheckbox" aria-checked="true" data-menu-action="toggle-toolbar">Toolbar</button>
-          <button type="button" role="menuitemcheckbox" aria-checked="false" data-menu-action="toggle-switchbar">Switchbar</button>
-          <button type="button" role="menuitemcheckbox" aria-checked="true" data-menu-action="toggle-treebar">Treebar</button>
+          <button type="button" role="menuitemcheckbox" class="has-key" aria-checked="true" data-menu-action="toggle-menubar"><span data-i18n="menu.menubar">Menubar</span><kbd class="menu-key">Alt+M</kbd></button>
+          <button type="button" role="menuitemcheckbox" aria-checked="true" data-menu-action="toggle-toolbar" data-i18n="menu.toolbar">Toolbar</button>
+          <button type="button" role="menuitemcheckbox" aria-checked="false" data-menu-action="toggle-switchbar" data-i18n="menu.switchbar">Switchbar</button>
+          <button type="button" role="menuitemcheckbox" aria-checked="true" data-menu-action="toggle-treebar" data-i18n="menu.treebar">Treebar</button>
           <div class="menu-separator" role="separator"></div>
-          <button type="button" role="menuitemradio" aria-checked="true" data-menu-action="set-normal">Normal</button>
-          <button type="button" role="menuitemradio" aria-checked="false" data-menu-action="set-compact">Compact</button>
+          <button type="button" role="menuitemradio" aria-checked="true" data-menu-action="set-normal" data-i18n="menu.normal">Normal</button>
+          <button type="button" role="menuitemradio" aria-checked="false" data-menu-action="set-compact" data-i18n="menu.compact">Compact</button>
           <div class="menu-separator" role="separator"></div>
-          <button type="button" role="menuitem" data-menu-action="open-font">Font…</button>
-          <button type="button" role="menuitem" class="has-key" data-menu-action="open-colors"><span>Colors…</span><kbd class="menu-key">Alt+K</kbd></button>
-          <button type="button" role="menuitem" class="has-key" data-menu-action="open-abook"><span>Address Book…</span><kbd class="menu-key">Alt+B</kbd></button>
-          <button type="button" role="menuitem" data-menu-action="open-themes">Themes…</button>
+          <button type="button" role="menuitem" data-menu-action="open-font" data-i18n="menu.font">Font…</button>
+          <button type="button" role="menuitem" class="has-key" data-menu-action="open-colors"><span data-i18n="menu.colors">Colors…</span><kbd class="menu-key">Alt+K</kbd></button>
+          <button type="button" role="menuitem" class="has-key" data-menu-action="open-abook"><span data-i18n="menu.abook">Address Book…</span><kbd class="menu-key">Alt+B</kbd></button>
+          <button type="button" role="menuitem" data-menu-action="open-themes" data-i18n="menu.themes">Themes…</button>
           <div class="menu-separator" role="separator"></div>
-          <button type="button" role="menuitemcheckbox" aria-checked="false" data-menu-action="toggle-fullscreen">Full Screen</button>
-          <button type="button" role="menuitemcheckbox" aria-checked="false" data-menu-action="toggle-ontop">On Top</button>
+          <button type="button" role="menuitemcheckbox" aria-checked="false" data-menu-action="toggle-fullscreen" data-i18n="menu.fullscreen">Full Screen</button>
+          <button type="button" role="menuitemcheckbox" aria-checked="false" data-menu-action="toggle-ontop" data-i18n="menu.onTop">On Top</button>
         </div>
       </details>
       <details class="menu-dropdown">
-        <summary role="menuitem">Tools</summary>
+        <summary role="menuitem" data-i18n="menu.tools">Tools</summary>
         <div class="menu-popover" role="menu">
-          <button type="button" role="menuitemcheckbox" aria-checked="false" data-menu-action="toggle-dnd">Do Not Disturb</button>
+          <button type="button" role="menuitemcheckbox" aria-checked="false" data-menu-action="toggle-dnd" data-i18n="menu.dnd">Do Not Disturb</button>
           <div class="menu-separator" role="separator"></div>
-          <button type="button" role="menuitem" class="has-key" data-menu-action="open-options"><span>Options…</span><kbd class="menu-key">Alt+O</kbd></button>
+          <button type="button" role="menuitem" class="has-key" data-menu-action="open-options"><span data-i18n="menu.options">Options…</span><kbd class="menu-key">Alt+O</kbd></button>
           <div class="menu-separator" role="separator"></div>
-          <button type="button" role="menuitem" class="has-key" data-menu-action="open-script-editor"><span>Scripts Editor…</span><kbd class="menu-key">Alt+R</kbd></button>
-          <button type="button" role="menuitem" data-menu-action="open-server-manager">Server manager…</button>
+          <button type="button" role="menuitem" class="has-key" data-menu-action="open-script-editor"><span data-i18n="menu.scriptEditor">Scripts Editor…</span><kbd class="menu-key">Alt+R</kbd></button>
+          <button type="button" role="menuitem" data-menu-action="open-server-manager" data-i18n="menu.serverManager">Server manager…</button>
           <div class="menu-separator" role="separator"></div>
-          <button type="button" role="menuitem" class="has-key" data-menu-action="open-colors"><span>Colors…</span><kbd class="menu-key">Alt+K</kbd></button>
+          <button type="button" role="menuitem" class="has-key" data-menu-action="open-colors"><span data-i18n="menu.colors">Colors…</span><kbd class="menu-key">Alt+K</kbd></button>
           <div class="menu-separator" role="separator"></div>
-          <button type="button" role="menuitem" class="has-key" data-menu-action="open-abook"><span>Address Book…</span><kbd class="menu-key">Alt+B</kbd></button>
+          <button type="button" role="menuitem" class="has-key" data-menu-action="open-abook"><span data-i18n="menu.abook">Address Book…</span><kbd class="menu-key">Alt+B</kbd></button>
           <div class="menu-separator" role="separator"></div>
-          <button type="button" role="menuitem" data-menu-action="open-fish">FiSH key manager…</button>
+          <button type="button" role="menuitem" data-menu-action="open-fish" data-i18n="menu.fish">FiSH key manager…</button>
         </div>
       </details>
     </div>
 
-    <div class="app-toolbar main-toolbar" role="toolbar" aria-label="IRC actions">
+    <div class="app-toolbar main-toolbar" role="toolbar" aria-label="IRC actions" data-i18n-aria-label="tb.aria">
       <div class="toolbar-group">
-        <button id="btn-open-connect" class="toolbar-button toolbar-icon" type="button" title="Connect to server" aria-label="Connect">${icons.connect}</button>
-        <button id="btn-load-connectd" class="toolbar-button toolbar-icon" type="button" title="Connect all" aria-label="Connect all">${icons.connectAll}</button>
+        <button id="btn-open-connect" class="toolbar-button toolbar-icon" type="button" title="Connect to server" aria-label="Connect" data-i18n-title="tb.connect" data-i18n-aria-label="tb.connectAria">${icons.connect}</button>
+        <button id="btn-load-connectd" class="toolbar-button toolbar-icon" type="button" title="Connect all" aria-label="Connect all" data-i18n-title="tb.connectAll" data-i18n-aria-label="tb.connectAll">${icons.connectAll}</button>
         <span class="toolbar-divider" aria-hidden="true"></span>
-        <button id="btn-join" class="toolbar-button toolbar-icon" type="button" title="Join channel" aria-label="Join channel">${icons.join}</button>
-        <button id="btn-list" class="toolbar-button toolbar-icon" type="button" title="Channel list" aria-label="Channel list">${icons.channelList}</button>
+        <button id="btn-join" class="toolbar-button toolbar-icon" type="button" title="Join channel" aria-label="Join channel" data-i18n-title="tb.join" data-i18n-aria-label="tb.join">${icons.join}</button>
+        <button id="btn-list" class="toolbar-button toolbar-icon" type="button" title="Channel list" aria-label="Channel list" data-i18n-title="tb.list" data-i18n-aria-label="tb.list">${icons.channelList}</button>
         <span class="toolbar-divider" aria-hidden="true"></span>
-        <button id="btn-open-options" class="toolbar-button toolbar-icon" type="button" title="Options" aria-label="Options">${icons.options}</button>
-        <button id="btn-open-script-editor" class="toolbar-button toolbar-icon" type="button" title="Scripts Editor" aria-label="Scripts Editor">${icons.scripts}</button>
-        <button id="btn-open-font" class="toolbar-button toolbar-icon" type="button" title="Font" aria-label="Font">${icons.font}</button>
-        <button id="btn-open-colors" class="toolbar-button toolbar-icon" type="button" title="Colors (Alt+K)" aria-label="Colors">${icons.colors}</button>
-        <button id="btn-open-abook" class="toolbar-button toolbar-icon" type="button" title="Address Book (Alt+B)" aria-label="Address Book">${icons.addressBook}</button>
-        <button id="btn-open-fish" class="toolbar-button toolbar-icon" type="button" title="FiSH Blowfish Key Manager" aria-label="FiSH keys">${icons.fishKeys}</button>
+        <button id="btn-open-options" class="toolbar-button toolbar-icon" type="button" title="Options" aria-label="Options" data-i18n-title="tb.options" data-i18n-aria-label="tb.options">${icons.options}</button>
+        <button id="btn-open-script-editor" class="toolbar-button toolbar-icon" type="button" title="Scripts Editor" aria-label="Scripts Editor" data-i18n-title="tb.scripts" data-i18n-aria-label="tb.scripts">${icons.scripts}</button>
+        <button id="btn-open-font" class="toolbar-button toolbar-icon" type="button" title="Font" aria-label="Font" data-i18n-title="tb.font" data-i18n-aria-label="tb.font">${icons.font}</button>
+        <button id="btn-open-colors" class="toolbar-button toolbar-icon" type="button" title="Colors (Alt+K)" aria-label="Colors" data-i18n-title="tb.colors" data-i18n-aria-label="tb.colorsAria">${icons.colors}</button>
+        <button id="btn-open-abook" class="toolbar-button toolbar-icon" type="button" title="Address Book (Alt+B)" aria-label="Address Book" data-i18n-title="tb.abook" data-i18n-aria-label="tb.abookAria">${icons.addressBook}</button>
+        <button id="btn-open-fish" class="toolbar-button toolbar-icon" type="button" title="FiSH Blowfish Key Manager" aria-label="FiSH keys" data-i18n-title="tb.fish" data-i18n-aria-label="tb.fishAria">${icons.fishKeys}</button>
       </div>
       <div class="toolbar-rss" id="toolbar-rss" style="${appOptions.rssEnabled ? '' : 'display:none;'}">
-        <button type="button" class="rss-badge" id="btn-rss-badge" title="RSS News Feed (Click to configure in Options)">
+        <button type="button" class="rss-badge" id="btn-rss-badge" title="RSS News Feed (Click to configure in Options)" data-i18n-title="tb.rss">
           <span class="rss-dot"></span>
           <span>RSS</span>
         </button>
         <div class="rss-viewport" id="rss-viewport">
           <div class="rss-ticker-track" id="rss-ticker-track">
-            <span class="rss-empty-hint">Loading RSS feeds...</span>
+            <span class="rss-empty-hint" data-i18n="tb.rssLoading">Loading RSS feeds...</span>
           </div>
         </div>
       </div>
@@ -632,31 +633,31 @@ function mountAppShell() {
     </div>
 
     <div class="workspace">
-      <aside class="sidebar" id="sidebar" aria-label="Servers and channels">
+      <aside class="sidebar" id="sidebar" aria-label="Servers and channels" data-i18n-aria-label="ws.sidebarAria">
         <div class="sidebar-heading">
-          <span>Servers</span>
+          <span data-i18n="ws.servers">Servers</span>
           <span id="brand-stats">0/0</span>
         </div>
         <div id="nav-section" class="nav-section"></div>
       </aside>
 
-      <div class="workspace-resizer resizer-left" id="sidebar-resizer" role="separator" aria-orientation="vertical" aria-label="Resize channel list" tabindex="0" title="Drag to resize (double-click to reset)"></div>
+      <div class="workspace-resizer resizer-left" id="sidebar-resizer" role="separator" aria-orientation="vertical" aria-label="Resize channel list" tabindex="0" title="Drag to resize (double-click to reset)" data-i18n-aria-label="ws.resizeChannels" data-i18n-title="ws.resizeHint"></div>
 
       <main class="chat-container">
         <header class="topic-bar">
           <div class="topic-heading">
-            <span id="topic-title" class="active-title">No buffer</span>
-            <span id="topic-text" class="topic-text">Connect to a server to start chatting.</span>
+            <span id="topic-title" class="active-title" data-i18n="ws.noBuffer">No buffer</span>
+            <span id="topic-text" class="topic-text" data-i18n="ws.connectHint">Connect to a server to start chatting.</span>
           </div>
           <div class="topic-actions">
-            <button id="btn-topic-fish" class="fish-status-badge badge-off" style="display:none;" title="FiSH encryption status">
+            <button id="btn-topic-fish" class="fish-status-badge badge-off" style="display:none;" title="FiSH encryption status" data-i18n-title="fish.statusTitle">
               <span class="fish-icon">FiSH</span> <span class="fish-label">Off</span>
             </button>
           </div>
         </header>
 
         <div id="messages-log" class="messages-log" aria-live="polite">
-          <div class="empty-state">No server connected</div>
+          <div class="empty-state" data-i18n="ws.noServer">No server connected</div>
         </div>
 
         <footer class="input-area">
@@ -664,37 +665,38 @@ function mountAppShell() {
             id="chat-input"
             class="chat-input"
             rows="1"
-            placeholder="Type /server <host> or use Connect to start chatting"
+            placeholder="Type /server <host> or use Connect to start chatting" data-i18n-placeholder="ws.inputIdle"
             autocomplete="off"
             spellcheck="false"
           ></textarea>
         </footer>
       </main>
 
-      <div class="workspace-resizer resizer-right" id="nicklist-resizer" role="separator" aria-orientation="vertical" aria-label="Resize nick list" tabindex="0" title="Drag to resize (double-click to reset)"></div>
+      <div class="workspace-resizer resizer-right" id="nicklist-resizer" role="separator" aria-orientation="vertical" aria-label="Resize nick list" tabindex="0" title="Drag to resize (double-click to reset)" data-i18n-aria-label="ws.resizeNicks" data-i18n-title="ws.resizeHint"></div>
 
-      <aside class="nicklist" id="nicklist" aria-label="Nick list">
+      <aside class="nicklist" id="nicklist" aria-label="Nick list" data-i18n-aria-label="ws.nickList">
         <div class="nicklist-header">
-          <span>Nick list</span>
+          <span data-i18n="ws.nickList">Nick list</span>
           <span id="nicklist-count">0</span>
         </div>
         <div id="nicklist-users" class="nicklist-users"></div>
       </aside>
     </div>
 
-    <nav id="switchbar" class="switchbar" aria-label="Open chat windows"></nav>
+    <nav id="switchbar" class="switchbar" aria-label="Open chat windows" data-i18n-aria-label="ws.switchbarAria"></nav>
 
     <footer class="app-status" aria-live="polite">
-      <span id="status-connection" class="status-connection">Disconnected</span>
-      <span id="status-network">No network</span>
-      <span id="status-server">No server</span>
-      <span id="status-buffer" class="status-buffer">No buffer</span>
+      <span id="status-connection" class="status-connection" data-i18n="status.disconnected">Disconnected</span>
+      <span id="status-network" data-i18n="status.noNetwork">No network</span>
+      <span id="status-server" data-i18n="status.noServerShort">No server</span>
+      <span id="status-buffer" class="status-buffer" data-i18n="ws.noBuffer">No buffer</span>
     </footer>
 
     <div id="modal-container"></div>
     <div id="context-menu" class="context-menu" style="display:none;"></div>
   `;
 
+  applyI18n(app);
   applyTheme(activeTheme, false);
   initColorSchemes();
   followThemeScheme(activeTheme);
@@ -1180,16 +1182,16 @@ function attachStaticHandlers() {
     btnLoadConnectd.addEventListener("click", async () => {
       if (isTauri) {
         btnLoadConnectd.disabled = true;
-        btnLoadConnectd.title = btnLoadConnectd.ariaLabel = "Connecting…";
+        btnLoadConnectd.title = btnLoadConnectd.ariaLabel = t("tb.connecting");
         try {
           await loadConnectdWithProxy();
           await syncFromBackend();
         } catch (e) {
           console.error("load_connectd error:", e);
-          pushStatusNotice(state.active_network, String(e?.message || e));
+          pushStatusNotice(state.active_network, translateBackend(e));
         } finally {
           btnLoadConnectd.disabled = false;
-          btnLoadConnectd.title = btnLoadConnectd.ariaLabel = "Connect all";
+          btnLoadConnectd.title = btnLoadConnectd.ariaLabel = t("tb.connectAll");
         }
       }
     });
@@ -1907,12 +1909,12 @@ function render() {
 
   const connectionStatus = document.getElementById("status-connection");
   if (connectionStatus) {
-    setText(connectionStatus, net?.connected ? "Connected" : "Disconnected");
+    setText(connectionStatus, net?.connected ? t("status.connected") : t("status.disconnected"));
     connectionStatus.classList.toggle("is-connected", Boolean(net?.connected));
   }
-  setText(document.getElementById("status-network"), net ? net.id : "No network");
-  setText(document.getElementById("status-server"), net ? (net.server || "Server unknown") : "No server");
-  setText(document.getElementById("status-buffer"), activeBuf ? activeBuf.name : "No buffer");
+  setText(document.getElementById("status-network"), net ? net.id : t("status.noNetwork"));
+  setText(document.getElementById("status-server"), net ? (net.server || t("status.serverUnknown")) : t("status.noServerShort"));
+  setText(document.getElementById("status-buffer"), activeBuf ? activeBuf.name : t("ws.noBuffer"));
 
   // 2. Sidebar Navigation
   const tSide0 = performance.now();
@@ -1921,10 +1923,10 @@ function render() {
   const tSide1 = performance.now();
 
   // 3. Topic Bar
-  setText(document.getElementById("topic-title"), activeBuf ? activeBuf.name : (net ? net.id : "No buffer"));
+  setText(document.getElementById("topic-title"), activeBuf ? activeBuf.name : (net ? net.id : t("ws.noBuffer")));
   const topicText = document.getElementById("topic-text");
   if (topicText) {
-    const rawTopic = activeBuf && activeBuf.topic ? activeBuf.topic : (net ? `Server: ${net.server || net.id}` : "Connect to a server to start chatting.");
+    const rawTopic = activeBuf && activeBuf.topic ? activeBuf.topic : (net ? t("ws.serverTopic", { server: net.server || net.id }) : t("ws.connectHint"));
     if (rendered.topic !== rawTopic) {
       rendered.topic = rawTopic;
       topicText.innerHTML = parseIrcToHtml(rawTopic);
@@ -1947,8 +1949,8 @@ function render() {
   const input = document.getElementById("chat-input");
   if (input) {
     const placeholder = activeBuf
-      ? `Message ${activeBuf.name} (type /help, /query <nick>, /fish <key>)`
-      : "Type /server <host> or use Connect to start chatting";
+      ? t("ws.inputBuffer", { name: activeBuf.name })
+      : t("ws.inputIdle");
     if (input.placeholder !== placeholder) input.placeholder = placeholder;
     if (input.disabled) input.disabled = false;
   }
@@ -2046,7 +2048,7 @@ function updateSidebar() {
         if (netState) {
           netState.classList.toggle("is-on", net.connected);
           netState.classList.toggle("is-off", !net.connected);
-          netState.title = net.connected ? "Connected" : "Connecting / Disconnected";
+          netState.title = net.connected ? t("net.stateOn") : t("net.stateOff");
         }
       }
 
@@ -2108,7 +2110,7 @@ function updateSidebar() {
                 <span class="badge ${buf.highlight_count > 0 ? "highlight" : ""}">${buf.unread_count}</span>
               ` : ""}
               ${isQuery ? `
-                <span class="btn-close-buf" data-net="${escapeHtml(net.id)}" data-buf="${escapeHtml(buf.name)}" title="Close query">×</span>
+                <span class="btn-close-buf" data-net="${escapeHtml(net.id)}" data-buf="${escapeHtml(buf.name)}" title="${escapeHtml(t("side.closeQuery"))}">×</span>
               ` : ""}
             </div>
           </div>
@@ -2120,7 +2122,7 @@ function updateSidebar() {
         <div class="network-header ${isCurNet ? "is-current" : ""} ${isCurNet && net.active_buffer === "status" ? "is-status-active" : ""}" data-net="${escapeHtml(net.id)}">
           <button type="button" class="tree-box" data-toggle-net="${escapeHtml(net.id)}" aria-expanded="${isCollapsed ? "false" : "true"}" aria-label="${isCollapsed ? "Expand" : "Collapse"} ${escapeHtml(net.id)}"></button>
           <span class="network-name">${escapeHtml(net.label || net.id)}</span>
-          <span class="net-state ${net.connected ? "is-on" : "is-off"}" title="${net.connected ? "Connected" : "Connecting / Disconnected"}"></span>
+          <span class="net-state ${net.connected ? "is-on" : "is-off"}" title="${escapeHtml(net.connected ? t("net.stateOn") : t("net.stateOff"))}"></span>
         </div>
         <div class="tree-children"${isCollapsed ? " hidden" : ""}>${rows}</div>
       </div>
@@ -2189,7 +2191,7 @@ function updateSwitchbar() {
 
   rendered.switchbarStructure = structureKey;
   const html = buffers.length === 0
-    ? '<span class="switchbar-empty">No open windows</span>'
+    ? `<span class="switchbar-empty">${escapeHtml(t("side.noWindows"))}</span>`
     : buffers.map(({ net, buf }) => {
       const isActive = state.active_network === net.id && net.active_buffer === buf.name.toLowerCase();
       const label = buf.name.toLowerCase() === "status" ? net.id : buf.name;
@@ -2406,7 +2408,7 @@ function updateMessages(activeBuf, wasAtBottom = true) {
 
   if (!activeBuf || !activeBuf.messages) {
     const hasNetworks = state.networks && Object.keys(state.networks).length > 0;
-    const emptyMsg = hasNetworks ? "No buffer selected" : "No server connected";
+    const emptyMsg = hasNetworks ? t("ws.noBufferSelected") : t("ws.noServer");
     const emptyKey = `empty:${emptyMsg}`;
     if (rendered.log !== emptyKey) {
       log.innerHTML = `<div class="empty-state">${emptyMsg}</div>`;
@@ -2499,10 +2501,15 @@ function formatClock(timestamp) {
     .replace(/ms/g, String(d.getMilliseconds()).padStart(3, "0"));
 }
 
-// The backend does not tag event types, so JOIN and QUIT are recognised from the
-// wording of system lines (sender "*"). Everything else keeps its own kind.
+// System lines the backend tags with an event (join, part, quit, ...) are classified by that
+// tag. Lines without one (scripts, older data) are recognised from the English wording of
+// system lines (sender "*"). Everything else keeps its own kind.
 function classifyMessage(msg) {
   const text = msg.text || "";
+  if (msg.event) {
+    const kind = msg.event.kind;
+    return ["join", "quit", "part", "topic", "error"].includes(kind) ? kind : "info";
+  }
   if (msg.sender === "*") {
     if (/\b(has joined|joins|joined)\b/i.test(text)) return "join";
     if (/\b(has quit|quits|quit)\b/i.test(text)) return "quit";
@@ -2542,11 +2549,26 @@ function renderMessageRows(list) {
 const rowHtmlCache = new Map();
 const ROW_CACHE_MAX = 4000;
 
+// The text of a system line in the active language. A line without an event, or with an event
+// this version does not know, keeps the text the backend wrote.
+function eventText(msg) {
+  const event = msg.event;
+  if (!event) return msg.text || "";
+  const args = event.args || {};
+  const name = String(event.kind).replace(/_(\w)/g, (_, c) => c.toUpperCase());
+  let key = `msg.${name}`;
+  if (event.kind === "topic" ? args.by : args.reason) key += event.kind === "topic" ? "By" : "Reason";
+  if (!has(key)) return msg.text || "";
+  // The reason inside a connect or error line comes from the backend in English.
+  const shown = event.kind === "error" ? { ...args, message: translateBackend(args.message) } : args;
+  return t(key, shown);
+}
+
 function renderMessageRow(msg) {
   const nickColor = senderColor(msg.sender);
   const modePrefix = senderUser(msg.sender)?.prefix || "";
   const fmtKey = typeof appOptions !== "undefined" ? `${appOptions.timestampEvents ? 1 : 0}:${appOptions.timestampFormat}:${appOptions.prefixShowModes ? 1 : 0}` : "";
-  const cacheKey = `${msg.id}|${msg.timestamp}|${fmtKey}|${msg.sender}|${msg.is_notice ? 1 : 0}${msg.is_action ? 1 : 0}${msg.is_highlight ? 1 : 0}|${msg.spans ? msg.spans.length : 0}|${nickColor}|${modePrefix}|${state.nickColors ? 1 : 0}|${state.networks[state.active_network]?.nick || ""}|${state.networks[state.active_network]?.active_buffer || ""}`;
+  const cacheKey = `${getLanguage()}|${msg.id}|${msg.timestamp}|${fmtKey}|${msg.sender}|${msg.is_notice ? 1 : 0}${msg.is_action ? 1 : 0}${msg.is_highlight ? 1 : 0}|${msg.spans ? msg.spans.length : 0}|${nickColor}|${modePrefix}|${state.nickColors ? 1 : 0}|${state.networks[state.active_network]?.nick || ""}|${state.networks[state.active_network]?.active_buffer || ""}`;
   const hit = rowHtmlCache.get(cacheKey);
   if (hit !== undefined) return hit;
   const html = buildMessageRow(msg, nickColor, modePrefix);
@@ -2561,13 +2583,14 @@ function buildMessageRow(msg, nickColor, modePrefix) {
   const kind = classifyMessage(msg);
   const isEvent = kind === "join" || kind === "quit";
 
+  const shownText = eventText(msg);
   let contentHtml;
   if (isEvent && !(msg.spans && msg.spans.length > 0)) {
-    contentHtml = parseIrcToHtml((msg.text || "").replace(/^\s*\*+\s*/, ""));
+    contentHtml = parseIrcToHtml(shownText.replace(/^\s*\*+\s*/, ""));
   } else {
     contentHtml = msg.spans && msg.spans.length > 0
       ? renderSpansToHtml(msg.spans)
-      : parseIrcToHtml(msg.text);
+      : parseIrcToHtml(shownText);
   }
 
   const net = state.networks[state.active_network];
@@ -2581,9 +2604,9 @@ function buildMessageRow(msg, nickColor, modePrefix) {
   if (msg.is_action) extraClass += " msg-action";
 
   let lead = "";
-  if (kind === "join") lead = `<span class="msg-tag" style="color: var(--col-join)">(JOIN)</span> `;
-  else if (kind === "quit") lead = `<span class="msg-tag" style="color: var(--col-quit)">(QUIT)</span> `;
-  else if (kind === "notice") lead = `<span class="msg-tag" style="color: var(--col-notice)">(NOTICE)</span> from <span class="msg-tag-who" style="color: var(--col-notice)">(${escapeHtml(msg.sender)})</span> `;
+  if (kind === "join") lead = `<span class="msg-tag" style="color: var(--col-join)">(${escapeHtml(t("msg.tagJoin"))})</span> `;
+  else if (kind === "quit") lead = `<span class="msg-tag" style="color: var(--col-quit)">(${escapeHtml(t("msg.tagQuit"))})</span> `;
+  else if (kind === "notice") lead = `<span class="msg-tag" style="color: var(--col-notice)">(${escapeHtml(t("msg.tagNotice"))})</span> ${escapeHtml(t("msg.from"))} <span class="msg-tag-who" style="color: var(--col-notice)">(${escapeHtml(msg.sender)})</span> `;
   else if (kind === "action") lead = `<span class="msg-sender" data-nick="${escapeHtml(msg.sender)}" style="color: var(--col-action)">* ${escapeHtml(msg.sender)}</span> `;
   else if (kind === "chat") {
     const showModes = typeof appOptions === "undefined" || appOptions.prefixShowModes !== false;
@@ -2670,7 +2693,7 @@ function updateNicklist(activeBuf) {
     nickSelection.nicks = new Set();
     setText(nickCountEl, "0");
     rendered.nickSrc = null;
-    swapHtml(nickUsersEl, "nicklist", '<div class="nicklist-empty">No users</div>');
+    swapHtml(nickUsersEl, "nicklist", `<div class="nicklist-empty">${t("ws.noUsers")}</div>`);
     return;
   }
 
@@ -2694,7 +2717,7 @@ function updateNicklist(activeBuf) {
   const html = usersList.map((user) => {
     const color = nickColorFor(user);
     return `
-      <div class="nick-item" style="color: ${escapeHtml(color)}" data-net="${escapeHtml(state.active_network || "")}" data-nick="${escapeHtml(user.nick)}" title="Double-click to query ${escapeHtml(user.nick)}">
+      <div class="nick-item" style="color: ${escapeHtml(color)}" data-net="${escapeHtml(state.active_network || "")}" data-nick="${escapeHtml(user.nick)}" title="${escapeHtml(t("side.nickDblClick", { nick: user.nick }))}">
         <span class="nick-prefix">${escapeHtml(user.prefix || "")}</span><span class="nick-name">${escapeHtml(user.nick)}</span>
       </div>
     `;
@@ -2771,7 +2794,7 @@ async function openQuery(network, target) {
     net.buffers[key] = {
       name: target,
       is_channel: false,
-      topic: `Private conversation with ${target}`,
+      topic: t("side.privateTopic", { target }),
       users: {},
       messages: [],
       unread_count: 0,
@@ -2822,7 +2845,7 @@ async function closeBuffer(network, bufferName) {
 // Close on a network: QUIT, drop the backend client and state, then remove it from the tree.
 async function closeNetwork(netId) {
   if (!netId || !state.networks[netId]) return;
-  if (!window.confirm(`Close network ${netId}? The connection will be ended.`)) return;
+  if (!window.confirm(t("net.confirmClose", { id: netId }))) return;
   if (!(await dropNetwork(netId))) return;
   await syncFromBackend();
 }
@@ -2867,7 +2890,7 @@ async function runServerCommand(args) {
   if (!isTauri) return;
   const parsed = parseServerArgs(args);
   if (!parsed.ok) {
-    notifyNoNetwork(parsed.error);
+    notifyNoNetwork(parsed.errorKey ? t(`server.err.${parsed.errorKey}`, parsed.errorParams) : parsed.error);
     return;
   }
 
@@ -2877,7 +2900,7 @@ async function runServerCommand(args) {
 
   if (parsed.action === "last") {
     if (!lastServerTarget) {
-      notifyNoNetwork("No server to connect to yet. Use /server <host> [port] [password].");
+      notifyNoNetwork(t("server.err.noLast"));
       return;
     }
     target = applyServerOverrides(lastServerTarget, parsed);
@@ -2886,12 +2909,12 @@ async function runServerCommand(args) {
     try {
       rows = (await invoke("get_server_list")).rows;
     } catch (e) {
-      notifyNoNetwork(`Server list could not be read: ${String(e?.message || e)}`);
+      notifyNoNetwork(t("server.err.listRead", { error: translateBackend(e) }));
       return;
     }
     const row = rows[parsed.index - 1];
     if (!row) {
-      notifyNoNetwork(`The server list has no entry ${parsed.index}.`);
+      notifyNoNetwork(t("server.err.noEntry", { index: parsed.index }));
       return;
     }
     target = applyServerOverrides({
@@ -2930,7 +2953,7 @@ async function runServerCommand(args) {
       },
     });
   } catch (e) {
-    notifyNoNetwork(`Connection failed: ${String(e?.message || e)}`);
+    notifyNoNetwork(t("server.err.connect", { error: translateBackend(e) }));
     await syncFromBackend();
     return;
   }
@@ -3024,7 +3047,7 @@ function openChatColorPopup(input) {
       cell.type = "button";
       cell.className = "chat-color-cell";
       cell.textContent = String(index);
-      cell.title = "Color " + index;
+      cell.title = t("colors.cell", { index });
       cell.style.background = IRC_COLORS[index];
       cell.style.color = chatColorTextFor(IRC_COLORS[index]);
       cell.addEventListener("click", () => {
@@ -3054,7 +3077,7 @@ async function handleUserInput(text) {
   }
   const net = state.networks[state.active_network];
   if (!net) {
-    if (text.trim()) notifyNoNetwork("Not connected. Use /server <host> [port] [password].");
+    if (text.trim()) notifyNoNetwork(t("server.err.notConnected"));
     return;
   }
 
@@ -3178,15 +3201,15 @@ async function handleUserInput(text) {
         if (!isTauri) break;
         const name = args.join(" ").trim();
         if (!name) {
-          pushStatusNotice(net.id, "Usage: /scriptload <filename.mrc|.py>", net.active_buffer);
+          pushStatusNotice(net.id, t("cmd.usageScriptload"), net.active_buffer);
           break;
         }
         try {
           const notices = await invoke("load_script_aliases", { name });
-          pushStatusNotice(net.id, notices.length ? "Script load reported a problem:" : "Script loaded.", net.active_buffer);
+          pushStatusNotice(net.id, notices.length ? t("cmd.scriptProblem") : t("cmd.scriptLoaded"), net.active_buffer);
           for (const notice of notices) pushStatusNotice(net.id, notice, net.active_buffer);
         } catch (e) {
-          pushStatusNotice(net.id, `Script load failed: ${String(e?.message || e)}`, net.active_buffer);
+          pushStatusNotice(net.id, t("cmd.scriptFailed", { error: translateBackend(e) }), net.active_buffer);
         }
         break;
       }
@@ -3194,11 +3217,11 @@ async function handleUserInput(text) {
         if (!isTauri) break;
         const name = args.join(" ").trim();
         if (!name) {
-          pushStatusNotice(net.id, "Usage: /scriptunload <filename.mrc|.py>", net.active_buffer);
+          pushStatusNotice(net.id, t("cmd.usageScriptunload"), net.active_buffer);
           break;
         }
         const unloaded = await invoke("unload_script_aliases", { name });
-        pushStatusNotice(net.id, unloaded ? "Script unloaded." : "Script was not loaded; use the same filename as /scriptload.", net.active_buffer);
+        pushStatusNotice(net.id, unloaded ? t("cmd.scriptUnloaded") : t("cmd.scriptNotLoaded"), net.active_buffer);
         break;
       }
       case "CHANNEL":
@@ -3260,7 +3283,7 @@ async function handleUserInput(text) {
             await loadConnectdWithProxy();
             await syncFromBackend();
           } catch (e) {
-            pushStatusNotice(net.id, String(e?.message || e));
+            pushStatusNotice(net.id, translateBackend(e));
           }
         }
         break;
@@ -3351,10 +3374,10 @@ async function handleUserInput(text) {
           try {
             await invoke("start_dh1080", { network: net.id, nick, cbc: true });
           } catch (e) {
-            pushStatusNotice(net.id, `*** FiSH: DH1080 key exchange with ${nick} failed: ${String(e?.message || e)}`, nick.toLowerCase());
+            pushStatusNotice(net.id, t("cmd.keyxFailedWhy", { nick, error: translateBackend(e) }), nick.toLowerCase());
           }
         } else {
-          pushStatusNotice(net.id, "Usage: /keyx <nick> (or type /keyx inside a private query buffer)", net.active_buffer);
+          pushStatusNotice(net.id, t("cmd.usageKeyx"), net.active_buffer);
         }
         break;
       }
@@ -3363,13 +3386,13 @@ async function handleUserInput(text) {
         const sayText = args.join(" ").replace(/[\r\n\x00]/g, " ");
         const sayBuf = net.buffers[net.active_buffer];
         if (!sayBuf || sayBuf.name.toLowerCase() === "status") {
-          pushStatusNotice(net.id, "Not on a channel or query. Use /msg <nick> <text>.");
+          pushStatusNotice(net.id, t("cmd.notInWindow"));
         } else if (sayText && isTauri) {
           try {
             await invoke("send_message", { network: net.id, target: sayBuf.name, text: sayText });
             await syncFromBackend();
           } catch {
-            pushStatusNotice(net.id, "Message not sent. Check the connection and FiSH key.");
+            pushStatusNotice(net.id, t("cmd.msgNotSent"));
           }
         }
         break;
@@ -3379,13 +3402,13 @@ async function handleUserInput(text) {
         const describeTarget = args[0] || "";
         const describeText = args.slice(1).join(" ").replace(/[\x01\r\n\x00]/g, " ");
         if (!validIrcToken(describeTarget) || !describeText) {
-          pushStatusNotice(net.id, "Usage: /describe <target> <text>");
+          pushStatusNotice(net.id, t("cmd.usageDescribe"));
         } else if (isTauri) {
           try {
             await invoke("send_message", { network: net.id, target: describeTarget, text: `\x01ACTION ${describeText}\x01` });
             await syncFromBackend();
           } catch {
-            pushStatusNotice(net.id, "Action not sent. Check the connection and FiSH key.");
+            pushStatusNotice(net.id, t("cmd.actionNotSent"));
           }
         }
         break;
@@ -3395,13 +3418,13 @@ async function handleUserInput(text) {
         const actionText = args.join(" ").replace(/\x01/g, "");
         const actionBuf = net.buffers[net.active_buffer];
         if (!actionBuf || actionBuf.name.toLowerCase() === "status") {
-          pushStatusNotice(net.id, "Not on a channel or query. Use /msg <nick> <text>.");
+          pushStatusNotice(net.id, t("cmd.notInWindow"));
         } else if (actionText && isTauri) {
           try {
             await invoke("send_message", { network: net.id, target: actionBuf.name, text: `\x01ACTION ${actionText}\x01` });
             await syncFromBackend();
           } catch {
-            pushStatusNotice(net.id, "Action not sent. Check the connection and FiSH key.");
+            pushStatusNotice(net.id, t("cmd.actionNotSent"));
           }
         }
         break;
@@ -3411,13 +3434,13 @@ async function handleUserInput(text) {
         const msgTarget = args[0] || "";
         const msgText = args.slice(1).join(" ");
         if (!validIrcToken(msgTarget) || !msgText) {
-          pushStatusNotice(net.id, "Use /msg <nick> <text>.");
+          pushStatusNotice(net.id, t("cmd.useMsg"));
         } else if (isTauri) {
           try {
             await invoke("send_message", { network: net.id, target: msgTarget, text: msgText });
             await syncFromBackend();
           } catch {
-            pushStatusNotice(net.id, "Message not sent. Check the connection and FiSH key.");
+            pushStatusNotice(net.id, t("cmd.msgNotSent"));
           }
         }
         break;
@@ -3427,7 +3450,7 @@ async function handleUserInput(text) {
         const noticeTarget = args[0] || "";
         const noticeText = args.slice(1).join(" ").replace(/[\r\n\0]/g, "");
         if (!validIrcToken(noticeTarget) || !noticeText) {
-          pushStatusNotice(net.id, "Use /notice <target> <text>.");
+          pushStatusNotice(net.id, t("cmd.useNotice"));
         } else if (isTauri) {
           await invoke("send_raw", { network: net.id, raw: `NOTICE ${noticeTarget} :${noticeText}` });
           echoSentNotice(net.id, noticeTarget, noticeText);
@@ -3443,7 +3466,7 @@ async function handleUserInput(text) {
             await invoke("send_raw", { network: net.id, raw: text.slice(1) });
           } else {
             // Not sent: a typo would otherwise reach the server. /raw sends any line on purpose.
-            pushStatusNotice(net.id, `Unknown command: /${parts[0]}. Use /raw to send a line to the server.`, net.active_buffer);
+            pushStatusNotice(net.id, t("cmd.unknown", { name: parts[0] }), net.active_buffer);
           }
         }
         break;
@@ -3453,7 +3476,7 @@ async function handleUserInput(text) {
     const buf = net.buffers[net.active_buffer];
     if (buf && buf.name.toLowerCase() === "status") {
       // Plain text in the Status buffer is never sent to the server.
-      pushStatusNotice(net.id, "Not on a channel or query. Use /msg <nick> <text>.");
+      pushStatusNotice(net.id, t("cmd.notInWindow"));
     } else if (buf && isTauri) {
       try {
         await invoke("send_message", {
@@ -3466,7 +3489,7 @@ async function handleUserInput(text) {
         buf.messages.push({
           id: nextLocalId(), local: true,
           sender: "*",
-          text: "Message not sent. Check the connection and FiSH key.",
+          text: t("cmd.msgNotSent"),
           spans: [],
           is_notice: true,
           is_action: false,
@@ -3485,7 +3508,7 @@ async function handleUserInput(text) {
 // Writes the badge only when its visible state changes, so frequent renders
 // never rebuild it. The key lookup runs once per buffer (or when forced).
 function setFishBadge(btn, on, title, mode = null) {
-  const label = on ? mode.toUpperCase() : "Off";
+  const label = on ? mode.toUpperCase() : t("fish.off");
   const sig = `${on ? 1 : 0}|${label}|${title}`;
   if (rendered.fishBadge === sig) return;
   rendered.fishBadge = sig;
@@ -3519,7 +3542,7 @@ async function checkActiveBufferFish(force = false) {
     state.fishStatusTarget = targetKey;
     state.currentBufferKey = null;
     const requestId = ++state.fishStatusRequest;
-    setFishBadge(btn, false, `Checking FiSH key for ${activeBuf.name}\u2026`);
+    setFishBadge(btn, false, t("fish.checking", { name: activeBuf.name }));
 
     if (isTauri && net) {
       fishPending = requestId;
@@ -3545,9 +3568,9 @@ async function checkActiveBufferFish(force = false) {
 
   if (state.currentBufferKey) {
     const { mode } = parseFishKey(state.currentBufferKey);
-    setFishBadge(btn, true, `FiSH Blowfish ${mode.toUpperCase()} active for ${activeBuf.name}. Click to view or edit key.`, mode);
+    setFishBadge(btn, true, t("fish.active", { mode: mode.toUpperCase(), name: activeBuf.name }), mode);
   } else {
-    setFishBadge(btn, false, `No FiSH key set for ${activeBuf.name}. Click to set key.`);
+    setFishBadge(btn, false, t("fish.noKey", { name: activeBuf.name }));
   }
 }
 
@@ -3594,44 +3617,44 @@ function hideContextMenu() {
 
 const REFERENCE_POPUPS = {
   status: [
-    { heading: "Server" }, { label: "Lusers", action: "raw", command: "LUSERS" },
-    { label: "Motd", action: "raw", command: "MOTD" }, { label: "Time", action: "raw", command: "TIME" },
-    { heading: "Names" }, { label: "#ferric", action: "raw", command: "NAMES #ferric" },
-    { label: "#irchelp", action: "raw", command: "NAMES #irchelp" }, { label: "Names…", action: "names" },
-    { heading: "Join" }, { label: "#ferric", action: "raw", command: "JOIN #ferric" },
-    { label: "#irchelp", action: "raw", command: "JOIN #irchelp" }, { label: "Join…", action: "join" },
-    { heading: "Query" }, { label: "Query…", action: "query" },
-    { heading: "Other" }, { label: "Query...", action: "query" }, { label: "Whois…", action: "whois" }, { label: "Change Nick…", action: "nick" },
-    { heading: "Away" }, { label: "Set Away…", action: "away-prompt" }, { label: "Set Back", action: "raw", command: "AWAY" },
-    { label: "List Channels", action: "raw", command: "LIST" }, { label: "FiSH Key Manager…", action: "fish" }, { separator: true },
-    { label: "Edit Notes", action: "notes" }, { label: "Quit IRC", action: "raw", command: "QUIT :Leaving", danger: true },
+    { headingKey: "pop.server" }, { labelKey: "pop.lusers", action: "raw", command: "LUSERS" },
+    { labelKey: "pop.motd", action: "raw", command: "MOTD" }, { labelKey: "pop.time", action: "raw", command: "TIME" },
+    { headingKey: "pop.names" }, { label: "#ferric", action: "raw", command: "NAMES #ferric" },
+    { label: "#irchelp", action: "raw", command: "NAMES #irchelp" }, { labelKey: "pop.namesDots", action: "names" },
+    { headingKey: "pop.join" }, { label: "#ferric", action: "raw", command: "JOIN #ferric" },
+    { label: "#irchelp", action: "raw", command: "JOIN #irchelp" }, { labelKey: "pop.joinDots", action: "join" },
+    { headingKey: "pop.query" }, { labelKey: "pop.queryDots", action: "query" },
+    { headingKey: "pop.other" }, { labelKey: "pop.queryDots", action: "query" }, { labelKey: "pop.whoisDots", action: "whois" }, { labelKey: "pop.changeNickDots", action: "nick" },
+    { headingKey: "pop.away" }, { labelKey: "pop.setAwayDots", action: "away-prompt" }, { labelKey: "pop.setBack", action: "raw", command: "AWAY" },
+    { labelKey: "pop.listChannels", action: "raw", command: "LIST" }, { labelKey: "pop.fishKeyManagerDots", action: "fish" }, { separator: true },
+    { labelKey: "pop.editNotes", action: "notes" }, { labelKey: "pop.quitIRC", action: "raw", command: "QUIT :Leaving", danger: true },
   ],
-  channel: [{ label: "Channel Modes", action: "channel-modes" }, { separator: true }, { label: "FiSH Key…", action: "fish" }],
+  channel: [{ labelKey: "pop.channelModes", action: "channel-modes" }, { separator: true }, { labelKey: "pop.fishKeyDots", action: "fish" }],
   // Right-click on a network entry in the tree. No separate Disconnect: the app has no such action.
-  network: [{ label: "Close", action: "close-network", danger: true }],
+  network: [{ labelKey: "pop.close", action: "close-network", danger: true }],
   menubar: [
-    { heading: "Commands" }, { label: "Join Channel…", action: "join" }, { label: "Part Channel…", action: "part" },
-    { label: "Query User…", action: "query" }, { label: "Send Notice…", action: "notice" }, { label: "Whois User…", action: "whois" },
-    { heading: "CTCP" }, { label: "Ping…", action: "ctcp", command: "PING" }, { label: "Time…", action: "ctcp", command: "TIME" },
-    { label: "Version…", action: "ctcp", command: "VERSION" }, { heading: "Set Away" },
-    { label: "On…", action: "away-prompt" }, { label: "Off", action: "raw", command: "AWAY" },
-    { label: "Invite User…", action: "invite" }, { label: "Ban User…", disabled: true }, { label: "Kick User…", action: "kick-prompt" },
-    { label: "Ignore User…", disabled: true }, { label: "Unignore User…", disabled: true },
-    { label: "Change Nick…", action: "nick" }, { label: "Quit IRC", action: "raw", command: "QUIT", danger: true },
+    { headingKey: "pop.commands" }, { labelKey: "pop.joinChannelDots", action: "join" }, { labelKey: "pop.partChannelDots", action: "part" },
+    { labelKey: "pop.queryUserDots", action: "query" }, { labelKey: "pop.sendNoticeDots", action: "notice" }, { labelKey: "pop.whoisUserDots", action: "whois" },
+    { headingKey: "pop.ctcp" }, { labelKey: "pop.pingDots", action: "ctcp", command: "PING" }, { labelKey: "pop.timeDots", action: "ctcp", command: "TIME" },
+    { labelKey: "pop.versionDots", action: "ctcp", command: "VERSION" }, { headingKey: "pop.setAway" },
+    { labelKey: "pop.onDots", action: "away-prompt" }, { labelKey: "pop.off", action: "raw", command: "AWAY" },
+    { labelKey: "pop.inviteUserDots", action: "invite" }, { labelKey: "pop.banUserDots", disabled: true }, { labelKey: "pop.kickUserDots", action: "kick-prompt" },
+    { labelKey: "pop.ignoreUserDots", disabled: true }, { labelKey: "pop.unignoreUserDots", disabled: true },
+    { labelKey: "pop.changeNickDots", action: "nick" }, { labelKey: "pop.quitIRC", action: "raw", command: "QUIT", danger: true },
   ],
   query: [
-    { label: "Info", action: "whois" }, { label: "Whois", action: "whois" }, { label: "Query", action: "query" },
-    { separator: true }, { label: "FiSH Key…", action: "fish" }, { label: "DH1080 keyXchange", action: "dh1080" }, { label: "Ignore", action: "ignore" }, { separator: true }, { heading: "CTCP" },
-    { label: "Ping", action: "ctcp", command: "PING" }, { label: "Time", action: "ctcp", command: "TIME" },
-    { label: "Version", action: "ctcp", command: "VERSION" },
+    { labelKey: "pop.info", action: "whois" }, { labelKey: "pop.whois", action: "whois" }, { labelKey: "pop.query", action: "query" },
+    { separator: true }, { labelKey: "pop.fishKeyDots", action: "fish" }, { labelKey: "pop.dh1080KeyXchange", action: "dh1080" }, { labelKey: "pop.ignore", action: "ignore" }, { separator: true }, { headingKey: "pop.ctcp" },
+    { labelKey: "pop.ping", action: "ctcp", command: "PING" }, { labelKey: "pop.time", action: "ctcp", command: "TIME" },
+    { labelKey: "pop.version", action: "ctcp", command: "VERSION" },
   ],
   nicklist: [
     // Grouped like the client's nick menu: each group with a submenu opens to the right.
-    { label: "Infos", children: [
-      { label: "Info", action: "whois" }, { label: "Whois", action: "whois" }, { label: "Query", action: "query" },
+    { labelKey: "pop.infos", children: [
+      { labelKey: "pop.info", action: "whois" }, { labelKey: "pop.whois", action: "whois" }, { labelKey: "pop.query", action: "query" },
     ] },
     // Status applies to every selected nick. OWNER and PROTECT need the letter in the network's PREFIX.
-    { label: "Status", children: [
+    { labelKey: "pop.status", children: [
       { label: "OWNER", action: "status-mode", sign: "+", mode: "q", needsPrefix: true },
       { label: "deOWNER", action: "status-mode", sign: "-", mode: "q", needsPrefix: true },
       { label: "PROTECT", action: "status-mode", sign: "+", mode: "a", needsPrefix: true },
@@ -3640,19 +3663,19 @@ const REFERENCE_POPUPS = {
       { label: "halfOP", action: "status-mode", sign: "+", mode: "h" }, { label: "dehalfOP", action: "status-mode", sign: "-", mode: "h" },
       { label: "VOICE", action: "status-mode", sign: "+", mode: "v" }, { label: "deVOICE", action: "status-mode", sign: "-", mode: "v" },
     ] },
-    { label: "Kicks and bans", children: [
-      { label: "Kick", action: "kick" }, { label: "Kick (why)…", action: "kick-reason" }, { label: "Ban", action: "ban" },
-      { label: "Ban, Kick", action: "ban-kick" }, { label: "Ban, Kick (why)…", action: "ban-kick-reason" },
+    { labelKey: "pop.kicksAndBans", children: [
+      { labelKey: "pop.kick", action: "kick" }, { labelKey: "pop.kickWhyDots", action: "kick-reason" }, { labelKey: "pop.ban", action: "ban" },
+      { labelKey: "pop.banKick", action: "ban-kick" }, { labelKey: "pop.banKickWhyDots", action: "ban-kick-reason" },
     ] },
-    { label: "Ignore", children: [{ label: "Ignore", action: "ignore" }, { label: "Unignore", action: "unignore" }] },
-    { label: "Invite to my channel", action: "invite-here" },
+    { labelKey: "pop.ignore", children: [{ labelKey: "pop.ignore", action: "ignore" }, { labelKey: "pop.unignore", action: "unignore" }] },
+    { labelKey: "pop.inviteToMyChannel", action: "invite-here" },
     { separator: true },
-    { label: "CTCP", children: [
-      { label: "Ping", action: "ctcp", command: "PING" }, { label: "Time", action: "ctcp", command: "TIME" },
-      { label: "Version", action: "ctcp", command: "VERSION" },
+    { labelKey: "pop.ctcp", children: [
+      { labelKey: "pop.ping", action: "ctcp", command: "PING" }, { labelKey: "pop.time", action: "ctcp", command: "TIME" },
+      { labelKey: "pop.version", action: "ctcp", command: "VERSION" },
     ] },
-    { label: "FiSH", children: [{ label: "FiSH Key…", action: "fish" }, { label: "DH1080 keyXchange", action: "dh1080" }] },
-    { label: "Fun", children: [{ label: "Slap!", action: "slap" }] },
+    { labelKey: "pop.fish", children: [{ labelKey: "pop.fishKeyDots", action: "fish" }, { labelKey: "pop.dh1080KeyXchange", action: "dh1080" }] },
+    { labelKey: "pop.fun", children: [{ labelKey: "pop.slapExcl", action: "slap" }] },
   ],
 };
 
@@ -3706,7 +3729,7 @@ async function runMouseDblclick(target, ctx) {
       status.messages.push({
         id: nextLocalId(), local: true,
         sender: "*",
-        text: `Command not supported: ${verb.replace(/[\x00-\x1f\x7f]/g, " ").slice(0, 40)}`,
+        text: t("msg.cmdUnsupported", { verb: verb.replace(/[\x00-\x1f\x7f]/g, " ").slice(0, 40) }),
         spans: [],
         is_notice: true,
         is_action: false,
@@ -3759,7 +3782,7 @@ function banMaskFor(context, nick) {
     buf.messages.push({
       id: nextLocalId(), local: true,
       sender: "*",
-      text: "Host not known yet. Wait for a message from this user.",
+      text: t("msg.hostUnknown"),
       spans: [],
       is_notice: true,
       is_action: false,
@@ -3802,8 +3825,8 @@ function pushStatusNotice(networkId, text, bufferName = "status") {
 
 async function runReferencePopupAction(item, context) {
   const ask = (message) => window.prompt(message) || "";
-  const getNick = () => context.nick || ask("Enter nickname:").trim();
-  const getChannel = () => context.channel || ask("Enter channel name:").trim();
+  const getNick = () => context.nick || ask(t("prompt.nick")).trim();
+  const getChannel = () => context.channel || ask(t("prompt.channel")).trim();
   const raw = async (line) => {
     if (isTauri && context.network && line.length <= 510 && !/[\r\n\x00]/.test(line)) {
       await invoke("send_raw", { network: context.network, raw: line });
@@ -3811,20 +3834,20 @@ async function runReferencePopupAction(item, context) {
   };
   switch (item.action) {
     case "raw": await raw(item.command); break;
-    case "names": { const value = ask("Enter a channel name:").trim(); if (validIrcToken(value)) await raw(`NAMES ${value}`); break; }
-    case "join": { const value = ask("Enter a channel to join:").trim(); if (validIrcToken(value)) await raw(`JOIN ${value}`); break; }
+    case "names": { const value = ask(t("prompt.names")).trim(); if (validIrcToken(value)) await raw(`NAMES ${value}`); break; }
+    case "join": { const value = ask(t("prompt.join")).trim(); if (validIrcToken(value)) await raw(`JOIN ${value}`); break; }
     case "part": { const channel = getChannel(); if (validIrcToken(channel)) await raw(`PART ${channel}`); break; }
     case "query": { const nick = getNick(); if (validIrcToken(nick) && context.network) await openQuery(context.network, nick); break; }
     case "channel-modes": { const channel = getChannel(); if (validIrcToken(channel)) await raw(`MODE ${channel}`); break; }
     case "whois": { const nick = getNick(); if (validIrcToken(nick)) await raw(`WHOIS ${nick}`); break; }
-    case "nick": { const value = ask("Enter your new nickname:").trim(); if (validIrcToken(value)) await raw(`NICK ${value}`); break; }
-    case "away-prompt": { const value = ask("Enter your away message:").replace(/[\r\n\x00]/g, " ").trim(); if (value.length <= 400) await raw(`AWAY :${value}`); break; }
-    case "notice": { const to = ask("Enter nickname:").trim(); const text = ask("Enter notice:").replace(/[\r\n\x00]/g, " ").trim(); const line = `NOTICE ${to} :${text}`; if (validIrcToken(to) && text) { await raw(line); if (isTauri && context.network && line.length <= 510 && !/[\r\n\x00]/.test(line)) echoSentNotice(context.network, to, text); } break; }
+    case "nick": { const value = ask(t("prompt.newNick")).trim(); if (validIrcToken(value)) await raw(`NICK ${value}`); break; }
+    case "away-prompt": { const value = ask(t("prompt.away")).replace(/[\r\n\x00]/g, " ").trim(); if (value.length <= 400) await raw(`AWAY :${value}`); break; }
+    case "notice": { const to = ask(t("prompt.nick")).trim(); const text = ask(t("prompt.notice")).replace(/[\r\n\x00]/g, " ").trim(); const line = `NOTICE ${to} :${text}`; if (validIrcToken(to) && text) { await raw(line); if (isTauri && context.network && line.length <= 510 && !/[\r\n\x00]/.test(line)) echoSentNotice(context.network, to, text); } break; }
     case "ctcp": { const nick = getNick(); if (validIrcToken(nick)) await raw(`PRIVMSG ${nick} :\x01${item.command}\x01`); break; }
     case "invite-here": { const nick = getNick(); const channel = getChannel(); if (validIrcToken(nick) && validIrcToken(channel)) await raw(`INVITE ${nick} ${channel}`); break; }
-    case "invite": { const to = ask("Enter nickname:").trim(); const channel = getChannel(); if (validIrcToken(to) && validIrcToken(channel)) await raw(`INVITE ${to} ${channel}`); break; }
+    case "invite": { const to = ask(t("prompt.nick")).trim(); const channel = getChannel(); if (validIrcToken(to) && validIrcToken(channel)) await raw(`INVITE ${to} ${channel}`); break; }
     case "kick": { const nick = getNick(); const channel = getChannel(); if (validIrcToken(nick) && validIrcToken(channel)) await raw(`KICK ${channel} ${nick}`); break; }
-    case "kick-prompt": { const to = ask("Enter nickname:").trim(); const channel = getChannel(); if (validIrcToken(to) && validIrcToken(channel)) await raw(`KICK ${channel} ${to}`); break; }
+    case "kick-prompt": { const to = ask(t("prompt.nick")).trim(); const channel = getChannel(); if (validIrcToken(to) && validIrcToken(channel)) await raw(`KICK ${channel} ${to}`); break; }
     case "kick-reason": { const nick = getNick(); const channel = getChannel(); const reason = ask("Reason:").replace(/[\r\n\x00]/g, " ").trim(); if (validIrcToken(nick) && validIrcToken(channel)) await raw(`KICK ${channel} ${nick}${reason ? ` :${reason}` : ""}`); break; }
     case "ban": case "ban-kick": case "ban-kick-reason": {
       const nick = context.nick; const channel = context.channel;
@@ -3852,12 +3875,12 @@ async function runReferencePopupAction(item, context) {
         else if (!nicks.some((seen) => seen.toLowerCase() === nick.toLowerCase())) nicks.push(nick);
       }
       if (!validIrcToken(channel)) {
-        pushStatusNotice(context.network, "Mode change skipped: no valid channel");
+        pushStatusNotice(context.network, t("cmd.modeNoChannel"));
         break;
       }
       if (skipped.length) {
         const shown = skipped.slice(0, 5).map((nick) => String(nick ?? "").replace(/[\x00-\x1f\x7f]/g, " ").slice(0, 30)).join(", ");
-        pushStatusNotice(context.network, `Mode change skipped for ${skipped.length} invalid nick(s): ${shown}`);
+        pushStatusNotice(context.network, t("cmd.modeSkippedNicks", { count: skipped.length, nicks: shown }));
       }
       for (let i = 0; i < nicks.length; i += STATUS_MODES_PER_LINE) {
         const batch = nicks.slice(i, i + STATUS_MODES_PER_LINE);
@@ -3866,7 +3889,7 @@ async function runReferencePopupAction(item, context) {
       break;
     }
     case "fish": { await openFishModal(context.fishTarget || null); break; }
-    case "dh1080": { const nick = context.fishTarget; if (isTauri && context.network && validIrcToken(nick)) { try { await invoke("start_dh1080", { network: context.network, nick, cbc: true }); } catch { pushStatusNotice(context.network, `*** FiSH: DH1080 key exchange with ${nick} failed`, nick.toLowerCase()); } } break; }
+    case "dh1080": { const nick = context.fishTarget; if (isTauri && context.network && validIrcToken(nick)) { try { await invoke("start_dh1080", { network: context.network, nick, cbc: true }); } catch { pushStatusNotice(context.network, t("cmd.keyxFailed", { nick }), nick.toLowerCase()); } } break; }
     case "close-network": await closeNetwork(context.network); break;
     case "notes": await openNotesModal(); break;
     case "ignore": addIgnoredNick(context.fishTarget); invalidateLog(); render(); break;
@@ -3905,14 +3928,14 @@ function showReferencePopup(menu, kind, context, x, y) {
   const flyouts = new Map();
   const entryHtml = (item) => {
     if (item.separator) return '<div class="context-menu-separator"></div>';
-    if (item.heading) return `<div class="context-menu-heading">${escapeHtml(item.heading)}</div>`;
+    if (item.heading || item.headingKey) return `<div class="context-menu-heading">${escapeHtml(item.headingKey ? t(item.headingKey) : item.heading)}</div>`;
     if (item.children) {
       const id = flyouts.size;
       flyouts.set(id, item.children.map(entryHtml).join(""));
-      return `<div class="context-menu-item has-submenu" data-submenu="${id}">${escapeHtml(item.label)}</div>`;
+      return `<div class="context-menu-item has-submenu" data-submenu="${id}">${escapeHtml(item.labelKey ? t(item.labelKey) : item.label)}</div>`;
     }
     leaves.push(item);
-    return `<div class="context-menu-item${item.disabled ? " is-disabled" : ""}${item.danger ? " danger" : ""}" data-popup-index="${leaves.length - 1}"${item.disabled ? ' aria-disabled="true"' : ""}>${escapeHtml(item.label)}</div>`;
+    return `<div class="context-menu-item${item.disabled ? " is-disabled" : ""}${item.danger ? " danger" : ""}" data-popup-index="${leaves.length - 1}"${item.disabled ? ' aria-disabled="true"' : ""}>${escapeHtml(item.labelKey ? t(item.labelKey) : item.label)}</div>`;
   };
   menu.innerHTML = `<div class="context-menu-header">${escapeHtml(context.nick || context.channel || (kind === "network" ? context.network : "") || kind)}</div>${items.map(entryHtml).join("")}`;
   menu.style.display = "block";
@@ -3990,7 +4013,7 @@ async function appendScriptMenuNodes(menu, kind, context, x, y) {
     nick: context.nick || "",
     nicks,
     channel: context.channel || "",
-    onError: (error) => pushStatusNotice(context.network, `*** Script menu: ${String(error?.message || error)}`),
+    onError: (error) => pushStatusNotice(context.network, t("cmd.scriptMenu", { error: translateBackend(error) })),
   });
   if (!nodes.length || menu.style.display !== "block" || menu.dataset.popupSerial !== String(serial)) return;
   const { html, commands, flyouts } = renderScriptMenuNodes(nodes);
@@ -4008,7 +4031,7 @@ async function appendScriptMenuNodes(menu, kind, context, x, y) {
           channel: context.channel || "",
         });
       } catch (error) {
-        pushStatusNotice(context.network, `*** Script: ${error}`, buffer);
+        pushStatusNotice(context.network, t("cmd.scriptError", { error }), buffer);
       }
       syncFromBackend();
     },
@@ -4080,17 +4103,17 @@ function handleContextMenu(e) {
     itemsHtml = `
       <div class="context-menu-header">${escapeHtml(bufName)}</div>
       <div class="context-menu-item" data-action="fish" data-net="${escapeHtml(netId)}" data-target="${escapeHtml(bufName)}">
-        <span>FiSH</span> <span>FiSH Key...</span>
+        <span>FiSH</span> <span>${t("ctx.fishKey")}</span>
       </div>
       <div class="context-menu-item" data-action="copy" data-text="${escapeHtml(bufName)}">
-        Copy Name
+        ${t("ctx.copyName")}
       </div>
       <div class="context-menu-item" data-action="clear" data-net="${escapeHtml(netId)}" data-buf="${escapeHtml(bufName)}">
-        Clear Buffer
+        ${t("ctx.clearBuffer")}
       </div>
       <div class="context-menu-separator"></div>
       <div class="context-menu-item danger" data-action="close" data-net="${escapeHtml(netId)}" data-buf="${escapeHtml(bufName)}">
-        ${isChan ? 'Part Channel' : 'Close Query'}
+        ${isChan ? t("ctx.partChannel") : t("ctx.closeQuery")}
       </div>
     `;
   } else {
@@ -4104,30 +4127,30 @@ function handleContextMenu(e) {
       itemsHtml = `
         <div class="context-menu-header">${escapeHtml(targetNick)}</div>
         <div class="context-menu-item" data-action="query" data-nick="${escapeHtml(targetNick)}">
-          Query (Private Chat)
+          ${t("ctx.queryPrivate")}
         </div>
         <div class="context-menu-item" data-action="fish" data-target="${escapeHtml(targetNick)}">
-          <span>FiSH</span> <span>FiSH Key for ${escapeHtml(targetNick)}...</span>
+          <span>FiSH</span> <span>${escapeHtml(t("ctx.fishKeyFor", { nick: targetNick }))}</span>
         </div>
         <div class="context-menu-item" data-action="whois" data-nick="${escapeHtml(targetNick)}">
-          Whois ${escapeHtml(targetNick)}
+          ${escapeHtml(t("ctx.whoisNick", { nick: targetNick }))}
         </div>
         <div class="context-menu-item" data-action="copy" data-text="${escapeHtml(targetNick)}">
-          Copy Nick
+          ${t("ctx.copyNick")}
         </div>
         ${isChannel ? `
           <div class="context-menu-separator"></div>
           <div class="context-menu-item" data-action="op" data-nick="${escapeHtml(targetNick)}">
-            Give Op (+o)
+            ${t("ctx.giveOp")}
           </div>
           <div class="context-menu-item" data-action="voice" data-nick="${escapeHtml(targetNick)}">
-            Give Voice (+v)
+            ${t("ctx.giveVoice")}
           </div>
           <div class="context-menu-item" data-action="kick" data-nick="${escapeHtml(targetNick)}">
-            Kick from Channel
+            ${t("ctx.kickFromChannel")}
           </div>
           <div class="context-menu-item" data-action="slap" data-nick="${escapeHtml(targetNick)}">
-            Slap with Trout
+            ${t("ctx.slap")}
           </div>
         ` : ''}
       `;
@@ -4140,25 +4163,25 @@ function handleContextMenu(e) {
         <div class="context-menu-header">${escapeHtml(bufName || 'Ferric')}</div>
         ${selectedText ? `
           <div class="context-menu-item" data-action="copy" data-text="${escapeHtml(selectedText)}">
-            Copy Selected Text
+            ${t("ctx.copySelected")}
           </div>
           <div class="context-menu-separator"></div>
         ` : ''}
         ${bufName && bufName.toLowerCase() !== 'status' ? `
           <div class="context-menu-item" data-action="fish" data-target="${escapeHtml(bufName)}">
-            <span>FiSH</span> <span>FiSH Key (${escapeHtml(bufName)})...</span>
+            <span>FiSH</span> <span>${escapeHtml(t("ctx.fishKeyBuf", { name: bufName }))}</span>
           </div>
         ` : `
           <div class="context-menu-item" data-action="fish" data-target="">
-            <span>FiSH</span> <span>FiSH Key Manager...</span>
+            <span>FiSH</span> <span>${t("ctx.fishManager")}</span>
           </div>
         `}
         <div class="context-menu-item" data-action="clear-active">
-          Clear Window
+          ${t("ctx.clearWindow")}
         </div>
         <div class="context-menu-separator"></div>
         <div class="context-menu-item" data-action="connect-all">
-          <span>Connect</span> <span>Connect all networks</span>
+          <span>${t("ctx.connect")}</span> <span>${t("ctx.connectAll")}</span>
         </div>
       `;
     }
@@ -4273,7 +4296,7 @@ function handleContextMenu(e) {
               await loadConnectdWithProxy();
               await syncFromBackend();
             } catch (e) {
-              pushStatusNotice(state.active_network, String(e?.message || e));
+              pushStatusNotice(state.active_network, translateBackend(e));
             }
           }
           break;
@@ -4744,9 +4767,9 @@ function portInRange(text) {
 
 // Same rules as set_identd in main.rs: port 1-65535, username up to 32 of letters, digits, - _ .
 function identdProblem(settings) {
-  if (!portInRange(settings.port)) return "Port must be a number from 1 to 65535.";
+  if (!portInRange(settings.port)) return t("identd.errPort");
   if (settings.username.length > 32 || !/^[A-Za-z0-9._-]*$/.test(settings.username)) {
-    return "Username: at most 32 characters, letters, digits, '-', '_' or '.'.";
+    return t("identd.errUser");
   }
   return "";
 }
@@ -4765,7 +4788,7 @@ async function applyIdentd() {
     try {
       await invoke("set_identd", { enabled: on, port: on ? Number(identdSettings.port) : Number(IDENTD_DEFAULT_PORT), username: on ? identdSettings.username : "" });
     } catch (err) {
-      identdError = String(err);
+      identdError = translateBackend(err);
     }
   }
   showIdentdError();
@@ -4778,7 +4801,7 @@ function proxyConnectArgs() {
   if (!p.enabled) return { args: { proxyKind: "", proxyHost: "", proxyPort: null, proxyUsername: "", proxyPassword: "" } };
   const host = p.host.trim();
   if (!host || !portInRange(p.port.trim())) {
-    return { error: "The proxy is on. Enter its host and a port from 1 to 65535, or turn it off in Options > Connect > Proxy." };
+    return { error: t("server.err.proxy") };
   }
   return { args: { proxyKind: p.kind, proxyHost: host, proxyPort: Number(p.port.trim()), proxyUsername: p.username, proxyPassword } };
 }
@@ -4808,7 +4831,7 @@ async function openNotesModal() {
   state.showConnectModal = false;
   state.showFishModal = false;
   state.showOptionsModal = false;
-  const modal = { text: "", loading: isTauri, loadFailed: !isTauri, saving: false, error: isTauri ? "" : "Notes are available in the desktop app." };
+  const modal = { text: "", loading: isTauri, loadFailed: !isTauri, saving: false, error: isTauri ? "" : t("notes.desktopOnly") };
   notesModal = modal;
   renderModal();
   if (!isTauri) return;
@@ -4816,7 +4839,7 @@ async function openNotesModal() {
     modal.text = String(await invoke("read_notes", {}));
   } catch (err) {
     modal.loadFailed = true;
-    modal.error = String(err);
+    modal.error = translateBackend(err);
   }
   modal.loading = false;
   if (state.showNotesModal && notesModal === modal) renderModal();
@@ -4834,14 +4857,14 @@ function renderNotesModal() {
   container.innerHTML = `
     <div class="modal-overlay" id="notes-modal-backdrop">
       <div class="modal-card options-dialog notes-dialog" role="dialog" aria-modal="true" aria-labelledby="notes-title">
-        <h2 class="modal-title" id="notes-title">Notes</h2>
+        <h2 class="modal-title" id="notes-title">${t("notes.title")}</h2>
         <div class="notes-body">
           <div id="notes-error" class="form-error" role="alert" ${modal.error ? "" : "hidden"}>${escapeHtml(modal.error)}</div>
-          <textarea id="notes-text" class="form-input notes-text" spellcheck="false" aria-label="Notes" ${modal.loading || modal.loadFailed ? "disabled" : ""}></textarea>
+          <textarea id="notes-text" class="form-input notes-text" spellcheck="false" aria-label="${escapeHtml(t("notes.title"))}" ${modal.loading || modal.loadFailed ? "disabled" : ""}></textarea>
         </div>
         <div class="options-dialog-actions">
-          <button id="notes-cancel" class="btn" type="button">Cancel</button>
-          <button id="notes-save" class="btn btn-primary" type="button" ${modal.loading || modal.loadFailed || modal.saving ? "disabled" : ""}>Save</button>
+          <button id="notes-cancel" class="btn" type="button">${t("common.cancel")}</button>
+          <button id="notes-save" class="btn btn-primary" type="button" ${modal.loading || modal.loadFailed || modal.saving ? "disabled" : ""}>${t("notes.save")}</button>
         </div>
       </div>
     </div>
@@ -4862,7 +4885,7 @@ function renderNotesModal() {
       await invoke("write_notes", { text: modal.text });
       if (notesModal === modal && state.showNotesModal) closeNotesModal();
     } catch (err) {
-      modal.error = String(err);
+      modal.error = translateBackend(err);
     }
     modal.saving = false;
     if (notesModal === modal && state.showNotesModal) renderNotesModal();
@@ -4915,7 +4938,7 @@ const rssManager = {
     }
     if (this.isFetching) return;
     this.isFetching = true;
-    this.updateStatus("Loading RSS feeds...");
+    this.updateStatus(t("rss.loading"));
 
     const urls = (appOptions.rssUrls || "")
       .split("\n")
@@ -4926,7 +4949,7 @@ const rssManager = {
       this.items = [];
       this.isFetching = false;
       this.render();
-      this.updateStatus("No valid URLs entered.");
+      this.updateStatus(t("rss.noUrls"));
       return;
     }
 
@@ -4993,7 +5016,7 @@ const rssManager = {
 
     this.items = fetchedItems;
     this.isFetching = false;
-    this.updateStatus(this.items.length > 0 ? `${this.items.length} headlines loaded.` : "No headlines found.");
+    this.updateStatus(this.items.length > 0 ? t("rss.headlines", { count: this.items.length }) : t("rss.noHeadlines"));
     this.render();
   },
 
@@ -5004,12 +5027,12 @@ const rssManager = {
     clearTimeout(this.rotateTimer);
 
     if (!appOptions.rssEnabled) {
-      track.innerHTML = '<span class="rss-empty-hint">RSS Ticker deaktiviert (Optionen > Display > RSS Feeds)</span>';
+      track.innerHTML = `<span class="rss-empty-hint">${escapeHtml(t("rss.disabled"))}</span>`;
       return;
     }
 
     if (!this.items || this.items.length === 0) {
-      track.innerHTML = `<span class="rss-empty-hint">${this.isFetching ? "Loading feeds..." : "No headlines loaded."}</span>`;
+      track.innerHTML = `<span class="rss-empty-hint">${escapeHtml(this.isFetching ? t("rss.loadingShort") : t("rss.noneLoaded"))}</span>`;
       return;
     }
 
@@ -5114,11 +5137,16 @@ const OPTIONS_TREE = [
   { id: "themes", label: "Themes" },
 ];
 
+// Category names come from the language files; the English label above is only a fallback.
+function nodeLabel(node) {
+  return t(`optTree.${node.id}`);
+}
+
 function optionsPageLabel(id) {
   for (const node of OPTIONS_TREE) {
-    if (node.id === id) return node.label;
+    if (node.id === id) return nodeLabel(node);
     const child = (node.children || []).find((c) => c.id === id);
-    if (child) return `${node.label} > ${child.label}`;
+    if (child) return `${nodeLabel(node)} > ${nodeLabel(child)}`;
   }
   return "";
 }
@@ -5127,21 +5155,21 @@ function renderOptionsTree() {
   return OPTIONS_TREE.map((node) => {
     if (!node.children) {
       const selected = state.optionsPage === node.id ? " is-selected" : "";
-      return `<button type="button" class="${selected.trim()}" data-page="${node.id}"><span class="tree-marker"></span>${escapeHtml(node.label)}</button>`;
+      return `<button type="button" class="${selected.trim()}" data-page="${node.id}"><span class="tree-marker"></span>${escapeHtml(nodeLabel(node))}</button>`;
     }
     const open = state.optionsOpen[node.id] !== false;
     const children = open
       ? node.children.map((child) => {
         const selected = state.optionsPage === child.id ? " is-selected" : "";
-        return `<button type="button" class="tree-child${selected}" data-page="${child.id}">${escapeHtml(child.label)}</button>`;
+        return `<button type="button" class="tree-child${selected}" data-page="${child.id}">${escapeHtml(nodeLabel(child))}</button>`;
       }).join("")
       : "";
     // A parent that is also a page: the label selects it, only the marker folds the children.
     if (node.page) {
       const selected = state.optionsPage === node.id ? ' class="is-selected"' : "";
-      return `<button type="button"${selected} data-page="${node.id}"><span class="tree-marker" data-toggle="${node.id}">${open ? "⊟" : "⊞"}</span>${escapeHtml(node.label)}</button>${children}`;
+      return `<button type="button"${selected} data-page="${node.id}"><span class="tree-marker" data-toggle="${node.id}">${open ? "⊟" : "⊞"}</span>${escapeHtml(nodeLabel(node))}</button>${children}`;
     }
-    return `<button type="button" data-toggle="${node.id}"><span class="tree-marker">${open ? "⊟" : "⊞"}</span>${escapeHtml(node.label)}</button>${children}`;
+    return `<button type="button" data-toggle="${node.id}"><span class="tree-marker">${open ? "⊟" : "⊞"}</span>${escapeHtml(nodeLabel(node))}</button>${children}`;
   }).join("");
 }
 
@@ -5149,391 +5177,402 @@ function renderOptionsPage() {
   const p = pendingOptions;
   if (state.optionsPage === "connect-options") {
     return `
-      <h3>Connect > Options</h3>
+      <h3>${escapeHtml(optionsPageLabel("connect-options"))}</h3>
       <div class="options-group-plain">
-        <label class="options-toggle"><input type="checkbox" data-opt="connectOnStartup" ${p.connectOnStartup ? "checked" : ""} /> Connect on startup</label>
-        <label class="options-toggle"><input type="checkbox" data-opt="reconnectOnDisconnect" ${p.reconnectOnDisconnect ? "checked" : ""} /> Reconnect on disconnect</label>
-        <label class="options-toggle"><input type="checkbox" data-opt="showConnectOnStartup" ${p.showConnectOnStartup ? "checked" : ""} /> Show connect on startup</label>
-        <label class="options-toggle"><input type="checkbox" data-opt="moveToTopOnConnect" ${p.moveToTopOnConnect ? "checked" : ""} /> Move to top on connect</label>
-        <label class="options-toggle"><input type="checkbox" data-opt="checkConnectionTimeout" ${p.checkConnectionTimeout ? "checked" : ""} /> Check connection time out</label>
-        <label class="options-toggle"><input type="checkbox" data-opt="preserveNicknames" ${p.preserveNicknames ? "checked" : ""} /> Preserve nicknames</label>
-        <label class="options-toggle"><input type="checkbox" data-opt="useInvisibleMode" ${p.useInvisibleMode ? "checked" : ""} /> Use invisible mode</label>
-        <label class="options-toggle"><input type="checkbox" data-opt="connectDebug" ${p.connectDebug !== false ? "checked" : ""} /> Write connect debug log (logs/connect-debug.log)</label>
+        <label class="options-toggle"><input type="checkbox" data-opt="connectOnStartup" ${p.connectOnStartup ? "checked" : ""} /> ${t("opt.connectOnStartup")}</label>
+        <label class="options-toggle"><input type="checkbox" data-opt="reconnectOnDisconnect" ${p.reconnectOnDisconnect ? "checked" : ""} /> ${t("opt.reconnectOnDisconnect")}</label>
+        <label class="options-toggle"><input type="checkbox" data-opt="showConnectOnStartup" ${p.showConnectOnStartup ? "checked" : ""} /> ${t("opt.showConnectOnStartup")}</label>
+        <label class="options-toggle"><input type="checkbox" data-opt="moveToTopOnConnect" ${p.moveToTopOnConnect ? "checked" : ""} /> ${t("opt.moveToTopOnConnect")}</label>
+        <label class="options-toggle"><input type="checkbox" data-opt="checkConnectionTimeout" ${p.checkConnectionTimeout ? "checked" : ""} /> ${t("opt.checkConnectionTimeOut")}</label>
+        <label class="options-toggle"><input type="checkbox" data-opt="preserveNicknames" ${p.preserveNicknames ? "checked" : ""} /> ${t("opt.preserveNicknames")}</label>
+        <label class="options-toggle"><input type="checkbox" data-opt="useInvisibleMode" ${p.useInvisibleMode ? "checked" : ""} /> ${t("opt.useInvisibleMode")}</label>
+        <label class="options-toggle"><input type="checkbox" data-opt="connectDebug" ${p.connectDebug !== false ? "checked" : ""} /> ${t("opt.writeConnectDebugLogLogsConnectDebugLog")}</label>
       </div>
       <div class="options-button-grid-2x2">
-        <button type="button" class="btn btn-secondary" data-subdialog="Perform">Perform...</button>
-        <button type="button" class="btn btn-secondary" data-subdialog="Retry">Retry...</button>
-        <button type="button" class="btn btn-secondary" data-subdialog="SSL">SSL...</button>
-        <button type="button" class="btn btn-secondary" data-subdialog="Ports">Ports...</button>
+        <button type="button" class="btn btn-secondary" data-subdialog="Perform">${t("opt.performDots")}</button>
+        <button type="button" class="btn btn-secondary" data-subdialog="Retry">${t("opt.retryDots")}</button>
+        <button type="button" class="btn btn-secondary" data-subdialog="SSL">${t("opt.sslDots")}</button>
+        <button type="button" class="btn btn-secondary" data-subdialog="Ports">${t("opt.portsDots")}</button>
       </div>
       <div class="options-field-block">
-        <label for="opt-defaultPort">Default Port:</label>
+        <label for="opt-defaultPort">${t("opt.defaultPortColon")}</label>
         <input id="opt-defaultPort" class="form-input form-input-sm" type="text" maxlength="5" data-opt="defaultPort" value="${escapeHtml(p.defaultPort)}" />
       </div>
       <div class="options-field-block" style="margin-top: 10px; border-top: 1px solid var(--line); padding-top: 8px;">
-        <label class="options-toggle"><input type="checkbox" data-opt="pythonEnabled" ${p.pythonEnabled !== false ? "checked" : ""} /> Enable Python scripts (.py)</label>
+        <label class="options-toggle"><input type="checkbox" data-opt="pythonEnabled" ${p.pythonEnabled !== false ? "checked" : ""} /> ${t("opt.enablePythonScriptsPy")}</label>
         <div style="margin-top: 4px;">
-          <label for="opt-pythonPath" style="display:block; margin-bottom: 2px; font-size: 11px;">Python Path (empty = auto-detect):</label>
-          <input id="opt-pythonPath" class="form-input" style="width: 100%; box-sizing: border-box; margin-top: 2px;" type="text" placeholder="Auto (PATH or python/python.exe)" data-opt="pythonPath" value="${escapeHtml(p.pythonPath || "")}" />
+          <label for="opt-pythonPath" style="display:block; margin-bottom: 2px; font-size: 11px;">${t("opt.pythonPathEmptyAutoDetectColon")}</label>
+          <input id="opt-pythonPath" class="form-input" style="width: 100%; box-sizing: border-box; margin-top: 2px;" type="text" placeholder="${escapeHtml(t("opt.autoPATHOrPythonPythonExe"))}" data-opt="pythonPath" value="${escapeHtml(p.pythonPath || "")}" />
         </div>
       </div>`;
   }
   if (state.optionsPage === "connect-identd") {
     return `
-      <h3>Connect > Identd</h3>
+      <h3>${escapeHtml(optionsPageLabel("connect-identd"))}</h3>
       <div class="options-group-plain">
-        <label class="options-toggle"><input type="checkbox" data-opt="identdEnabled" ${p.identdEnabled ? "checked" : ""} /> Enable Identd server</label>
+        <label class="options-toggle"><input type="checkbox" data-opt="identdEnabled" ${p.identdEnabled ? "checked" : ""} /> ${t("opt.enableIdentdServer")}</label>
       </div>
       <div class="options-form-grid">
-        <label for="opt-identdUserId">User ID:</label>
+        <label for="opt-identdUserId">${t("opt.userIDColon")}</label>
         <input id="opt-identdUserId" class="form-input" type="text" maxlength="32" data-opt="identdUserId" value="${escapeHtml(p.identdUserId)}" />
-        <label for="opt-identdSystem">System:</label>
+        <label for="opt-identdSystem">${t("opt.systemColon")}</label>
         <input id="opt-identdSystem" class="form-input" type="text" maxlength="32" data-opt="identdSystem" value="${escapeHtml(p.identdSystem)}" />
-        <label for="opt-identdPort">Port:</label>
+        <label for="opt-identdPort">${t("opt.portColon")}</label>
         <input id="opt-identdPort" class="form-input form-input-sm" type="text" maxlength="5" data-opt="identdPort" value="${escapeHtml(p.identdPort)}" />
       </div>
       <div class="options-group-plain" style="margin-top: 14px;">
-        <label class="options-toggle"><input type="checkbox" data-opt="identdShowRequests" ${p.identdShowRequests ? "checked" : ""} /> Show Identd requests</label>
-        <label class="options-toggle"><input type="checkbox" data-opt="identdOnlyWhenConnecting" ${p.identdOnlyWhenConnecting ? "checked" : ""} /> Enable only when connecting</label>
-        <label class="options-toggle"><input type="checkbox" data-opt="identdUseEmailId" ${p.identdUseEmailId ? "checked" : ""} /> Use ID from email address</label>
+        <label class="options-toggle"><input type="checkbox" data-opt="identdShowRequests" ${p.identdShowRequests ? "checked" : ""} /> ${t("opt.showIdentdRequests")}</label>
+        <label class="options-toggle"><input type="checkbox" data-opt="identdOnlyWhenConnecting" ${p.identdOnlyWhenConnecting ? "checked" : ""} /> ${t("opt.enableOnlyWhenConnecting")}</label>
+        <label class="options-toggle"><input type="checkbox" data-opt="identdUseEmailId" ${p.identdUseEmailId ? "checked" : ""} /> ${t("opt.useIDFromEmailAddress")}</label>
       </div>
       <p id="options-identd-error" class="form-error" role="alert" ${identdError ? "" : "hidden"}>${escapeHtml(identdError)}</p>`;
   }
   if (state.optionsPage === "connect-proxy") {
     return `
-      <h3>Connect > Proxy</h3>
+      <h3>${escapeHtml(optionsPageLabel("connect-proxy"))}</h3>
       <div class="options-form-grid">
-        <label for="opt-proxyConnection">Connection:</label>
+        <label for="opt-proxyConnection">${t("opt.connectionColon")}</label>
         <select id="opt-proxyConnection" class="form-input" data-opt="proxyConnection">
-          <option value="None" ${p.proxyConnection === "None" ? "selected" : ""}>None</option>
-          <option value="Server" ${p.proxyConnection === "Server" ? "selected" : ""}>Server</option>
-          <option value="DCC" ${p.proxyConnection === "DCC" ? "selected" : ""}>DCC</option>
-          <option value="Both" ${p.proxyConnection === "Both" ? "selected" : ""}>Both</option>
+          <option value="None" ${p.proxyConnection === "None" ? "selected" : ""}>${t("opt.none")}</option>
+          <option value="Server" ${p.proxyConnection === "Server" ? "selected" : ""}>${t("opt.server")}</option>
+          <option value="DCC" ${p.proxyConnection === "DCC" ? "selected" : ""}>${t("opt.dcc")}</option>
+          <option value="Both" ${p.proxyConnection === "Both" ? "selected" : ""}>${t("opt.both")}</option>
         </select>
-        <label for="opt-proxyProtocol">Protocol:</label>
+        <label for="opt-proxyProtocol">${t("opt.protocolColon")}</label>
         <select id="opt-proxyProtocol" class="form-input" data-opt="proxyProtocol">
-          <option value="Socks4" ${p.proxyProtocol === "Socks4" ? "selected" : ""}>Socks4</option>
-          <option value="Socks5" ${p.proxyProtocol === "Socks5" ? "selected" : ""}>Socks5</option>
-          <option value="Proxy" ${p.proxyProtocol === "Proxy" ? "selected" : ""}>Proxy</option>
+          <option value="Socks4" ${p.proxyProtocol === "Socks4" ? "selected" : ""}>${t("opt.socks4")}</option>
+          <option value="Socks5" ${p.proxyProtocol === "Socks5" ? "selected" : ""}>${t("opt.socks5")}</option>
+          <option value="Proxy" ${p.proxyProtocol === "Proxy" ? "selected" : ""}>${t("opt.proxy")}</option>
         </select>
-        <label for="opt-proxyHostname">Hostname:</label>
+        <label for="opt-proxyHostname">${t("opt.hostnameColon")}</label>
         <input id="opt-proxyHostname" class="form-input" type="text" maxlength="255" data-opt="proxyHostname" value="${escapeHtml(p.proxyHostname)}" />
-        <label for="opt-proxyUserId">User ID:</label>
+        <label for="opt-proxyUserId">${t("opt.userIDColon")}</label>
         <input id="opt-proxyUserId" class="form-input" type="text" maxlength="255" data-opt="proxyUserId" value="${escapeHtml(p.proxyUserId)}" />
-        <label for="opt-proxyPassword">Password:</label>
+        <label for="opt-proxyPassword">${t("opt.passwordColon")}</label>
         <div class="password-input-wrap">
           <input id="opt-proxyPassword" class="form-input" type="password" maxlength="255" data-opt="proxyPassword" value="${escapeHtml(p.proxyPassword)}" />
-          <button type="button" class="btn-toggle-pw" id="btn-toggle-proxy-pw" title="Show/hide password">👁</button>
+          <button type="button" class="btn-toggle-pw" id="btn-toggle-proxy-pw" title="${escapeHtml(t("opt.showHidePassword"))}">👁</button>
         </div>
-        <label for="opt-proxyPort">Port:</label>
+        <label for="opt-proxyPort">${t("opt.portColon")}</label>
         <input id="opt-proxyPort" class="form-input form-input-sm" type="text" maxlength="5" data-opt="proxyPort" value="${escapeHtml(p.proxyPort)}" />
       </div>
       <div style="margin-top: 10px;">
-        <label for="opt-proxyExceptionMasks" style="display:block; margin-bottom: 4px; font-size:12px;">Exception masks:</label>
+        <label for="opt-proxyExceptionMasks" style="display:block; margin-bottom: 4px; font-size:12px;">${t("opt.exceptionMasksColon")}</label>
         <textarea id="opt-proxyExceptionMasks" class="form-input" rows="5" style="width:100%; box-sizing:border-box; resize:vertical;" data-opt="proxyExceptionMasks">${escapeHtml(p.proxyExceptionMasks)}</textarea>
       </div>`;
   }
   if (state.optionsPage === "connect-local") {
     return `
-      <h3>Connect > Local</h3>
+      <h3>${escapeHtml(optionsPageLabel("connect-local"))}</h3>
       <fieldset class="options-section">
-        <legend>On Connect:</legend>
-        <label class="options-toggle"><input type="checkbox" data-opt="localOnConnectGetHost" ${p.localOnConnectGetHost ? "checked" : ""} /> Get host name</label>
-        <label class="options-toggle"><input type="checkbox" data-opt="localOnConnectGetIp" ${p.localOnConnectGetIp ? "checked" : ""} /> Get IP address</label>
+        <legend>${t("opt.onConnectColon")}</legend>
+        <label class="options-toggle"><input type="checkbox" data-opt="localOnConnectGetHost" ${p.localOnConnectGetHost ? "checked" : ""} /> ${t("opt.getHostName")}</label>
+        <label class="options-toggle"><input type="checkbox" data-opt="localOnConnectGetIp" ${p.localOnConnectGetIp ? "checked" : ""} /> ${t("opt.getIPAddress")}</label>
       </fieldset>
       <fieldset class="options-section">
-        <legend>Lookup Method:</legend>
-        <label class="options-toggle"><input type="radio" name="opt-localLookupMethod" value="normal" ${p.localLookupMethod === "normal" ? "checked" : ""} data-opt="localLookupMethod" /> Normal</label>
-        <label class="options-toggle"><input type="radio" name="opt-localLookupMethod" value="server" ${p.localLookupMethod === "server" ? "checked" : ""} data-opt="localLookupMethod" /> Server</label>
-        <label class="options-toggle"><input type="radio" name="opt-localLookupMethod" value="website" ${p.localLookupMethod === "website" ? "checked" : ""} data-opt="localLookupMethod" /> Website:</label>
+        <legend>${t("opt.lookupMethodColon")}</legend>
+        <label class="options-toggle"><input type="radio" name="opt-localLookupMethod" value="normal" ${p.localLookupMethod === "normal" ? "checked" : ""} data-opt="localLookupMethod" /> ${t("opt.normal")}</label>
+        <label class="options-toggle"><input type="radio" name="opt-localLookupMethod" value="server" ${p.localLookupMethod === "server" ? "checked" : ""} data-opt="localLookupMethod" /> ${t("opt.server")}</label>
+        <label class="options-toggle"><input type="radio" name="opt-localLookupMethod" value="website" ${p.localLookupMethod === "website" ? "checked" : ""} data-opt="localLookupMethod" /> ${t("opt.websiteColon")}</label>
         <input id="opt-localLookupWebsite" class="form-input" type="text" data-opt="localLookupWebsite" value="${escapeHtml(p.localLookupWebsite)}" style="margin-left: 22px; width: calc(100% - 22px); box-sizing: border-box;" />
       </fieldset>
       <div class="options-field-block" style="margin-top: 10px;">
-        <label for="opt-localHostName">Host name:</label>
+        <label for="opt-localHostName">${t("opt.hostNameColon")}</label>
         <input id="opt-localHostName" class="form-input" type="text" data-opt="localHostName" value="${escapeHtml(p.localHostName)}" />
       </div>
       <div class="options-field-block" style="margin-top: 8px;">
-        <label for="opt-localIpAddress">IP address:</label>
+        <label for="opt-localIpAddress">${t("opt.ipAddressColon")}</label>
         <input id="opt-localIpAddress" class="form-input" type="text" data-opt="localIpAddress" value="${escapeHtml(p.localIpAddress)}" />
       </div>`;
   }
   if (state.optionsPage === "irc") {
     return `
-      <h3>IRC</h3>
+      <h3>${escapeHtml(optionsPageLabel("irc"))}</h3>
       <div class="options-scroll-box" style="height: 230px;">
         <div class="options-scroll-section">
-          <div class="options-scroll-title">Prefix:</div>
-          <label class="options-toggle"><input type="checkbox" data-opt="prefixOwnMessages" ${p.prefixOwnMessages ? "checked" : ""} /> Own messages</label>
-          <label class="options-toggle"><input type="checkbox" data-opt="prefixShowModes" ${p.prefixShowModes ? "checked" : ""} /> Show modes</label>
+          <div class="options-scroll-title">${t("opt.prefixColon")}</div>
+          <label class="options-toggle"><input type="checkbox" data-opt="prefixOwnMessages" ${p.prefixOwnMessages ? "checked" : ""} /> ${t("opt.ownMessages")}</label>
+          <label class="options-toggle"><input type="checkbox" data-opt="prefixShowModes" ${p.prefixShowModes ? "checked" : ""} /> ${t("opt.showModes")}</label>
         </div>
         <div class="options-scroll-section">
-          <div class="options-scroll-title">Query:</div>
-          <label class="options-toggle"><input type="checkbox" data-opt="queryMinimize" ${p.queryMinimize ? "checked" : ""} /> Minimize window</label>
-          <label class="options-toggle"><input type="checkbox" data-opt="queryNotifyNicks" ${p.queryNotifyNicks ? "checked" : ""} /> Notify nicknames</label>
-          <label class="options-toggle"><input type="checkbox" data-opt="queryWhoisOnOpen" ${p.queryWhoisOnOpen ? "checked" : ""} /> Whois on open</label>
-          <label class="options-toggle"><input type="checkbox" data-opt="queryAutoKeyx" ${p.queryAutoKeyx !== false ? "checked" : ""} /> DH1080 key exchange on open</label>
-          <label class="options-toggle"><input type="checkbox" data-opt="querySingleWindow" ${p.querySingleWindow ? "checked" : ""} /> Single message window</label>
-          <label class="options-toggle"><input type="checkbox" data-opt="queryCopyMessages" ${p.queryCopyMessages ? "checked" : ""} /> Copy messages</label>
+          <div class="options-scroll-title">${t("opt.queryColon")}</div>
+          <label class="options-toggle"><input type="checkbox" data-opt="queryMinimize" ${p.queryMinimize ? "checked" : ""} /> ${t("opt.minimizeWindow")}</label>
+          <label class="options-toggle"><input type="checkbox" data-opt="queryNotifyNicks" ${p.queryNotifyNicks ? "checked" : ""} /> ${t("opt.notifyNicknames")}</label>
+          <label class="options-toggle"><input type="checkbox" data-opt="queryWhoisOnOpen" ${p.queryWhoisOnOpen ? "checked" : ""} /> ${t("opt.whoisOnOpen")}</label>
+          <label class="options-toggle"><input type="checkbox" data-opt="queryAutoKeyx" ${p.queryAutoKeyx !== false ? "checked" : ""} /> ${t("opt.dh1080KeyExchangeOnOpen")}</label>
+          <label class="options-toggle"><input type="checkbox" data-opt="querySingleWindow" ${p.querySingleWindow ? "checked" : ""} /> ${t("opt.singleMessageWindow")}</label>
+          <label class="options-toggle"><input type="checkbox" data-opt="queryCopyMessages" ${p.queryCopyMessages ? "checked" : ""} /> ${t("opt.copyMessages")}</label>
         </div>
         <div class="options-scroll-section">
-          <div class="options-scroll-title">Channel:</div>
-          <label class="options-toggle"><input type="checkbox" data-opt="channelAutoJoinOnInvite" ${p.channelAutoJoinOnInvite ? "checked" : ""} /> Auto-join on invite</label>
-          <label class="options-toggle"><input type="checkbox" data-opt="channelRejoinWhenKicked" ${p.channelRejoinWhenKicked ? "checked" : ""} /> Rejoin when kicked</label>
-          <label class="options-toggle"><input type="checkbox" data-opt="channelRejoinOnConnect" ${p.channelRejoinOnConnect ? "checked" : ""} /> Rejoin on connect</label>
-          <label class="options-toggle"><input type="checkbox" data-opt="channelKeepOpenOnKickQuit" ${p.channelKeepOpenOnKickQuit ? "checked" : ""} /> Keep open on kick/quit</label>
-          <label class="options-toggle"><input type="checkbox" data-opt="channelKeepOpenOnPart" ${p.channelKeepOpenOnPart ? "checked" : ""} /> Keep open on part</label>
+          <div class="options-scroll-title">${t("opt.channelColon")}</div>
+          <label class="options-toggle"><input type="checkbox" data-opt="channelAutoJoinOnInvite" ${p.channelAutoJoinOnInvite ? "checked" : ""} /> ${t("opt.autoJoinOnInvite")}</label>
+          <label class="options-toggle"><input type="checkbox" data-opt="channelRejoinWhenKicked" ${p.channelRejoinWhenKicked ? "checked" : ""} /> ${t("opt.rejoinWhenKicked")}</label>
+          <label class="options-toggle"><input type="checkbox" data-opt="channelRejoinOnConnect" ${p.channelRejoinOnConnect ? "checked" : ""} /> ${t("opt.rejoinOnConnect")}</label>
+          <label class="options-toggle"><input type="checkbox" data-opt="channelKeepOpenOnKickQuit" ${p.channelKeepOpenOnKickQuit ? "checked" : ""} /> ${t("opt.keepOpenOnKickQuit")}</label>
+          <label class="options-toggle"><input type="checkbox" data-opt="channelKeepOpenOnPart" ${p.channelKeepOpenOnPart ? "checked" : ""} /> ${t("opt.keepOpenOnPart")}</label>
         </div>
       </div>
       <fieldset class="options-section" style="margin-top: 10px;">
-        <legend>Show in active:</legend>
+        <legend>${t("opt.showInActiveColon")}</legend>
         <div class="options-grid-2">
           <div>
-            <label class="options-toggle"><input type="checkbox" data-opt="showActiveAway" ${p.showActiveAway ? "checked" : ""} /> Away</label>
-            <label class="options-toggle"><input type="checkbox" data-opt="showActiveCtcp" ${p.showActiveCtcp ? "checked" : ""} /> CTCP</label>
-            <label class="options-toggle"><input type="checkbox" data-opt="showActiveInvite" ${p.showActiveInvite ? "checked" : ""} /> Invite</label>
+            <label class="options-toggle"><input type="checkbox" data-opt="showActiveAway" ${p.showActiveAway ? "checked" : ""} /> ${t("opt.away")}</label>
+            <label class="options-toggle"><input type="checkbox" data-opt="showActiveCtcp" ${p.showActiveCtcp ? "checked" : ""} /> ${t("opt.ctcp")}</label>
+            <label class="options-toggle"><input type="checkbox" data-opt="showActiveInvite" ${p.showActiveInvite ? "checked" : ""} /> ${t("opt.invite")}</label>
           </div>
           <div>
-            <label class="options-toggle"><input type="checkbox" data-opt="showActiveNotice" ${p.showActiveNotice ? "checked" : ""} /> Notice</label>
-            <label class="options-toggle"><input type="checkbox" data-opt="showActiveQuery" ${p.showActiveQuery ? "checked" : ""} /> Query</label>
-            <label class="options-toggle"><input type="checkbox" data-opt="showActiveWhois" ${p.showActiveWhois ? "checked" : ""} /> Whois</label>
+            <label class="options-toggle"><input type="checkbox" data-opt="showActiveNotice" ${p.showActiveNotice ? "checked" : ""} /> ${t("opt.notice")}</label>
+            <label class="options-toggle"><input type="checkbox" data-opt="showActiveQuery" ${p.showActiveQuery ? "checked" : ""} /> ${t("opt.query")}</label>
+            <label class="options-toggle"><input type="checkbox" data-opt="showActiveWhois" ${p.showActiveWhois ? "checked" : ""} /> ${t("opt.whois")}</label>
           </div>
         </div>
       </fieldset>`;
   }
   if (state.optionsPage === "irc-options") {
     return `
-      <h3>IRC > Options</h3>
+      <h3>${escapeHtml(optionsPageLabel("irc-options"))}</h3>
       <fieldset class="options-section">
-        <legend>Show:</legend>
-        <label class="options-toggle"><input type="checkbox" data-opt="showShortJoinsParts" ${p.showShortJoinsParts ? "checked" : ""} /> Short joins and parts</label>
-        <label class="options-toggle"><input type="checkbox" data-opt="showUserAddresses" ${p.showUserAddresses ? "checked" : ""} /> User addresses</label>
-        <label class="options-toggle"><input type="checkbox" data-opt="showNicknamesOnJoin" ${p.showNicknamesOnJoin ? "checked" : ""} /> Nicknames on join</label>
+        <legend>${t("opt.showColon")}</legend>
+        <label class="options-toggle"><input type="checkbox" data-opt="showShortJoinsParts" ${p.showShortJoinsParts ? "checked" : ""} /> ${t("opt.shortJoinsAndParts")}</label>
+        <label class="options-toggle"><input type="checkbox" data-opt="showUserAddresses" ${p.showUserAddresses ? "checked" : ""} /> ${t("opt.userAddresses")}</label>
+        <label class="options-toggle"><input type="checkbox" data-opt="showNicknamesOnJoin" ${p.showNicknamesOnJoin ? "checked" : ""} /> ${t("opt.nicknamesOnJoin")}</label>
       </fieldset>
       <fieldset class="options-section">
-        <legend>Flash on message:</legend>
+        <legend>${t("opt.flashOnMessageColon")}</legend>
         <div class="options-grid-2">
           <div>
-            <label class="options-toggle"><input type="checkbox" data-opt="flashChannel" ${p.flashChannel ? "checked" : ""} /> Channel</label>
-            <label class="options-toggle"><input type="checkbox" data-opt="flashChat" ${p.flashChat ? "checked" : ""} /> Chat</label>
+            <label class="options-toggle"><input type="checkbox" data-opt="flashChannel" ${p.flashChannel ? "checked" : ""} /> ${t("opt.channel")}</label>
+            <label class="options-toggle"><input type="checkbox" data-opt="flashChat" ${p.flashChat ? "checked" : ""} /> ${t("opt.chat")}</label>
           </div>
           <div>
-            <label class="options-toggle"><input type="checkbox" data-opt="flashQuery" ${p.flashQuery ? "checked" : ""} /> Query</label>
+            <label class="options-toggle"><input type="checkbox" data-opt="flashQuery" ${p.flashQuery ? "checked" : ""} /> ${t("opt.query")}</label>
           </div>
         </div>
       </fieldset>
       <fieldset class="options-section">
-        <legend>Other:</legend>
-        <label class="options-toggle"><input type="checkbox" data-opt="skipMotdOnConnect" ${p.skipMotdOnConnect ? "checked" : ""} /> Skip MOTD on connect</label>
-        <label class="options-toggle"><input type="checkbox" data-opt="hidePingPong" ${p.hidePingPong ? "checked" : ""} /> Hide ping? pong! event</label>
-        <label class="options-toggle"><input type="checkbox" data-opt="cancelAwayOnActivity" ${p.cancelAwayOnActivity ? "checked" : ""} /> Cancel away on activity</label>
-        <label class="options-toggle"><input type="checkbox" data-opt="sendTypingNotifications" ${p.sendTypingNotifications ? "checked" : ""} /> Send typing notifications</label>
-        <label class="options-toggle"><input type="checkbox" data-opt="hideAwayReminders" ${p.hideAwayReminders ? "checked" : ""} /> Hide away reminders</label>
+        <legend>${t("opt.otherColon")}</legend>
+        <label class="options-toggle"><input type="checkbox" data-opt="skipMotdOnConnect" ${p.skipMotdOnConnect ? "checked" : ""} /> ${t("opt.skipMOTDOnConnect")}</label>
+        <label class="options-toggle"><input type="checkbox" data-opt="hidePingPong" ${p.hidePingPong ? "checked" : ""} /> ${t("opt.hidePingPongEvent")}</label>
+        <label class="options-toggle"><input type="checkbox" data-opt="cancelAwayOnActivity" ${p.cancelAwayOnActivity ? "checked" : ""} /> ${t("opt.cancelAwayOnActivity")}</label>
+        <label class="options-toggle"><input type="checkbox" data-opt="sendTypingNotifications" ${p.sendTypingNotifications ? "checked" : ""} /> ${t("opt.sendTypingNotifications")}</label>
+        <label class="options-toggle"><input type="checkbox" data-opt="hideAwayReminders" ${p.hideAwayReminders ? "checked" : ""} /> ${t("opt.hideAwayReminders")}</label>
       </fieldset>
       <div style="margin-top: 10px;">
-        <button type="button" class="btn btn-secondary" data-subdialog="Events">Events...</button>
+        <button type="button" class="btn btn-secondary" data-subdialog="Events">${t("opt.eventsDots")}</button>
       </div>`;
   }
   if (state.optionsPage === "irc-messages") {
     return `
-      <h3>IRC > Messages</h3>
+      <h3>${escapeHtml(optionsPageLabel("irc-messages"))}</h3>
       <div class="options-group-plain">
         <div class="options-inline-field">
-          <label class="options-toggle"><input type="checkbox" data-opt="timestampEvents" ${p.timestampEvents ? "checked" : ""} /> Timestamp events:</label>
+          <label class="options-toggle"><input type="checkbox" data-opt="timestampEvents" ${p.timestampEvents ? "checked" : ""} /> ${t("opt.timestampEventsColon")}</label>
         </div>
         <input class="form-input" style="width: 100%; box-sizing: border-box; font-family: monospace;" type="text" data-opt="timestampFormat" value="${escapeHtml(p.timestampFormat)}" />
-        <div style="font-size: 11px; color: var(--dim); margin-top: 3px;">Tokens: HH hh nn ss, and ms for milliseconds (3 digits), e.g. [HH:nn:ss.ms]</div>
+        <div style="font-size: 11px; color: var(--dim); margin-top: 3px;">${t("opt.tokensHHHhNnSsAndMsForMilliseconds3DigitsEGHHNnS")}</div>
         <div class="options-inline-field" style="margin-top: 8px;">
-          <label for="opt-scrollbackLines">Scrollback lines (open buffer, 200 to 2000):</label>
+          <label for="opt-scrollbackLines">${t("opt.scrollbackLinesOpenBuffer200To2000Colon")}</label>
           <input id="opt-scrollbackLines" class="form-input form-input-sm" type="number" min="200" max="2000" step="100" data-opt="scrollbackLines" value="${escapeHtml(String(p.scrollbackLines))}" style="width: 110px;" />
         </div>
       </div>
       <div class="options-group-plain" style="margin-top: 12px;">
-        <div style="font-size: 12px; margin-bottom: 4px;">Strip codes from incoming messages:</div>
-        <label class="options-toggle"><input type="checkbox" data-opt="stripColor" ${p.stripColor ? "checked" : ""} /> Color</label>
-        <label class="options-toggle"><input type="checkbox" data-opt="stripOther" ${p.stripOther ? "checked" : ""} /> Other</label>
+        <div style="font-size: 12px; margin-bottom: 4px;">${t("opt.stripCodesFromIncomingMessagesColon")}</div>
+        <label class="options-toggle"><input type="checkbox" data-opt="stripColor" ${p.stripColor ? "checked" : ""} /> ${t("opt.color")}</label>
+        <label class="options-toggle"><input type="checkbox" data-opt="stripOther" ${p.stripOther ? "checked" : ""} /> ${t("opt.other")}</label>
         <div class="options-inline-field">
-          <label class="options-toggle"><input type="checkbox" data-opt="stripIfMoreThan" ${p.stripIfMoreThan ? "checked" : ""} /> If more than:</label>
+          <label class="options-toggle"><input type="checkbox" data-opt="stripIfMoreThan" ${p.stripIfMoreThan ? "checked" : ""} /> ${t("opt.ifMoreThanColon")}</label>
           <input class="form-input form-input-sm" style="width: 60px; margin-left: 8px;" type="text" maxlength="4" data-opt="stripThreshold" value="${escapeHtml(p.stripThreshold)}" />
         </div>
       </div>
       <div class="options-field-block" style="margin-top: 12px;">
-        <label for="opt-ctcpFingerReply">CTCP finger reply:</label>
+        <label for="opt-ctcpFingerReply">${t("opt.ctcpFingerReplyColon")}</label>
         <input id="opt-ctcpFingerReply" class="form-input" type="text" data-opt="ctcpFingerReply" value="${escapeHtml(p.ctcpFingerReply)}" />
       </div>
       <div class="options-field-block" style="margin-top: 8px;">
-        <label for="opt-quitMessage">Quit message:</label>
+        <label for="opt-quitMessage">${t("opt.quitMessageColon")}</label>
         <input id="opt-quitMessage" class="form-input" type="text" data-opt="quitMessage" value="${escapeHtml(p.quitMessage)}" />
       </div>
       <div class="options-group-plain" style="margin-top: 14px;">
-        <label class="options-toggle"><input type="checkbox" data-opt="splitLongMessages" ${p.splitLongMessages ? "checked" : ""} /> Split long channel/query messages</label>
-        <label class="options-toggle"><input type="checkbox" data-opt="utf8EncodeDecode" ${p.utf8EncodeDecode ? "checked" : ""} /> UTF-8 encode/decode messages</label>
+        <label class="options-toggle"><input type="checkbox" data-opt="splitLongMessages" ${p.splitLongMessages ? "checked" : ""} /> ${t("opt.splitLongChannelQueryMessages")}</label>
+        <label class="options-toggle"><input type="checkbox" data-opt="utf8EncodeDecode" ${p.utf8EncodeDecode ? "checked" : ""} /> ${t("opt.utf8EncodeDecodeMessages")}</label>
       </div>`;
   }
   if (state.optionsPage === "irc-catcher") {
     return `
-      <h3>IRC > Catcher</h3>
+      <h3>${escapeHtml(optionsPageLabel("irc-catcher"))}</h3>
       <fieldset class="options-section">
-        <legend>Enable catching for:</legend>
+        <legend>${t("opt.enableCatchingForColon")}</legend>
         <div class="options-grid-2">
-          <label class="options-toggle"><input type="checkbox" data-opt="catchUrls" ${p.catchUrls ? "checked" : ""} /> URLs</label>
-          <label class="options-toggle"><input type="checkbox" data-opt="catchEmails" ${p.catchEmails ? "checked" : ""} /> Emails</label>
+          <label class="options-toggle"><input type="checkbox" data-opt="catchUrls" ${p.catchUrls ? "checked" : ""} /> ${t("opt.urls")}</label>
+          <label class="options-toggle"><input type="checkbox" data-opt="catchEmails" ${p.catchEmails ? "checked" : ""} /> ${t("opt.emails")}</label>
         </div>
       </fieldset>
       <fieldset class="options-section">
-        <legend>Chat links:</legend>
-        <label class="options-toggle"><input type="checkbox" data-opt="chatLinkSupport" ${p.chatLinkSupport ? "checked" : ""} /> Enable chat link support</label>
-        <label class="options-toggle"><input type="checkbox" data-opt="chatLinkConfirmRequests" ${p.chatLinkConfirmRequests ? "checked" : ""} /> Confirm requests</label>
+        <legend>${t("opt.chatLinksColon")}</legend>
+        <label class="options-toggle"><input type="checkbox" data-opt="chatLinkSupport" ${p.chatLinkSupport ? "checked" : ""} /> ${t("opt.enableChatLinkSupport")}</label>
+        <label class="options-toggle"><input type="checkbox" data-opt="chatLinkConfirmRequests" ${p.chatLinkConfirmRequests ? "checked" : ""} /> ${t("opt.confirmRequests")}</label>
       </fieldset>
       <fieldset class="options-section">
-        <legend>Unmarked items:</legend>
-        <label class="options-toggle"><input type="checkbox" data-opt="unmarkedPlaceTop" ${p.unmarkedPlaceTop ? "checked" : ""} /> Place at top of list</label>
-        <label class="options-toggle"><input type="checkbox" data-opt="unmarkedDeleteOnExit" ${p.unmarkedDeleteOnExit ? "checked" : ""} /> Delete on exit</label>
+        <legend>${t("opt.unmarkedItemsColon")}</legend>
+        <label class="options-toggle"><input type="checkbox" data-opt="unmarkedPlaceTop" ${p.unmarkedPlaceTop ? "checked" : ""} /> ${t("opt.placeAtTopOfList")}</label>
+        <label class="options-toggle"><input type="checkbox" data-opt="unmarkedDeleteOnExit" ${p.unmarkedDeleteOnExit ? "checked" : ""} /> ${t("opt.deleteOnExit")}</label>
       </fieldset>
       <fieldset class="options-section">
-        <legend>On Send:</legend>
-        <label class="options-toggle"><input type="checkbox" data-opt="onSendDescription" ${p.onSendDescription ? "checked" : ""} /> Send description</label>
+        <legend>${t("opt.onSendColon")}</legend>
+        <label class="options-toggle"><input type="checkbox" data-opt="onSendDescription" ${p.onSendDescription ? "checked" : ""} /> ${t("opt.sendDescription")}</label>
       </fieldset>
       <div style="margin-top: 10px;">
-        <label class="options-toggle"><input type="checkbox" data-opt="warnOpenUrl" ${p.warnOpenUrl ? "checked" : ""} /> Show warning when opening a URL</label>
+        <label class="options-toggle"><input type="checkbox" data-opt="warnOpenUrl" ${p.warnOpenUrl ? "checked" : ""} /> ${t("opt.showWarningWhenOpeningAURL")}</label>
       </div>`;
   }
   if (state.optionsPage === "irc-logging") {
     return `
-      <h3>IRC > Logging</h3>
+      <h3>${escapeHtml(optionsPageLabel("irc-logging"))}</h3>
       <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
-        <span style="font-size: 12px;">Automatic log/reload:</span>
-        <button type="button" class="btn btn-secondary" data-subdialog="LoggingOptions">Options...</button>
+        <span style="font-size: 12px;">${t("opt.automaticLogReloadColon")}</span>
+        <button type="button" class="btn btn-secondary" data-subdialog="LoggingOptions">${t("opt.optionsDots")}</button>
       </div>
       <div class="options-group-plain">
-        <label class="options-toggle"><input type="checkbox" data-opt="logEnabled" ${p.logEnabled ? "checked" : ""} /> Enable chat logging</label>
-        <label class="options-toggle"><input type="checkbox" data-opt="logChannel" ${p.logChannel ? "checked" : ""} /> Log channels</label>
-        <label class="options-toggle"><input type="checkbox" data-opt="logQuery" ${p.logQuery ? "checked" : ""} /> Log queries</label>
-        <label class="options-toggle"><input type="checkbox" data-opt="logStatus" ${p.logStatus ? "checked" : ""} /> Log status</label>
-        <label class="options-toggle"><input type="checkbox" data-opt="logLockFiles" ${p.logLockFiles ? "checked" : ""} /> Lock log files</label>
-        <label class="options-toggle"><input type="checkbox" data-opt="logStripCodes" ${p.logStripCodes ? "checked" : ""} /> Strip codes</label>
-        <label class="options-toggle"><input type="checkbox" data-opt="logLineColors" ${p.logLineColors ? "checked" : ""} /> Line colors</label>
+        <label class="options-toggle"><input type="checkbox" data-opt="logEnabled" ${p.logEnabled ? "checked" : ""} /> ${t("opt.enableChatLogging")}</label>
+        <label class="options-toggle"><input type="checkbox" data-opt="logChannel" ${p.logChannel ? "checked" : ""} /> ${t("opt.logChannels")}</label>
+        <label class="options-toggle"><input type="checkbox" data-opt="logQuery" ${p.logQuery ? "checked" : ""} /> ${t("opt.logQueries")}</label>
+        <label class="options-toggle"><input type="checkbox" data-opt="logStatus" ${p.logStatus ? "checked" : ""} /> ${t("opt.logStatus")}</label>
+        <label class="options-toggle"><input type="checkbox" data-opt="logLockFiles" ${p.logLockFiles ? "checked" : ""} /> ${t("opt.lockLogFiles")}</label>
+        <label class="options-toggle"><input type="checkbox" data-opt="logStripCodes" ${p.logStripCodes ? "checked" : ""} /> ${t("opt.stripCodes")}</label>
+        <label class="options-toggle"><input type="checkbox" data-opt="logLineColors" ${p.logLineColors ? "checked" : ""} /> ${t("opt.lineColors")}</label>
       </div>
       <div class="options-group-plain" style="margin-top: 6px;">
         <div class="options-inline-field">
-          <label class="options-toggle"><input type="checkbox" data-opt="logTrim" ${p.logTrim ? "checked" : ""} /> Trim log files to:</label>
+          <label class="options-toggle"><input type="checkbox" data-opt="logTrim" ${p.logTrim ? "checked" : ""} /> ${t("opt.trimLogFilesToColon")}</label>
           <input class="form-input form-input-sm" style="width: 100px; margin: 0 6px;" type="text" data-opt="logTrimSize" value="${escapeHtml(p.logTrimSize)}" />
-          <span style="font-size: 12px;">KB</span>
+          <span style="font-size: 12px;">${t("opt.kb")}</span>
         </div>
         <div class="options-inline-field">
-          <label class="options-toggle"><input type="checkbox" data-opt="logTimestamp" ${p.logTimestamp ? "checked" : ""} /> Timestamp logs:</label>
+          <label class="options-toggle"><input type="checkbox" data-opt="logTimestamp" ${p.logTimestamp ? "checked" : ""} /> ${t("opt.timestampLogsColon")}</label>
           <input class="form-input" style="width: 170px; margin-left: 6px; font-family: monospace;" type="text" data-opt="logTimestampFormat" value="${escapeHtml(p.logTimestampFormat)}" />
         </div>
         <div class="options-inline-field">
-          <label class="options-toggle"><input type="checkbox" data-opt="logDateFilenames" ${p.logDateFilenames ? "checked" : ""} /> Date filenames:</label>
+          <label class="options-toggle"><input type="checkbox" data-opt="logDateFilenames" ${p.logDateFilenames ? "checked" : ""} /> ${t("opt.dateFilenamesColon")}</label>
           <select class="form-input" style="width: 170px; margin-left: 6px;" data-opt="logDatePeriod">
-            <option value="None" ${p.logDatePeriod === "None" ? "selected" : ""}>None</option>
-            <option value="By Day" ${p.logDatePeriod === "By Day" ? "selected" : ""}>By Day</option>
-            <option value="By Week" ${p.logDatePeriod === "By Week" ? "selected" : ""}>By Week</option>
-            <option value="By Month" ${p.logDatePeriod === "By Month" ? "selected" : ""}>By Month</option>
-            <option value="By Year" ${p.logDatePeriod === "By Year" ? "selected" : ""}>By Year</option>
+            <option value="None" ${p.logDatePeriod === "None" ? "selected" : ""}>${t("opt.none")}</option>
+            <option value="By Day" ${p.logDatePeriod === "By Day" ? "selected" : ""}>${t("opt.byDay")}</option>
+            <option value="By Week" ${p.logDatePeriod === "By Week" ? "selected" : ""}>${t("opt.byWeek")}</option>
+            <option value="By Month" ${p.logDatePeriod === "By Month" ? "selected" : ""}>${t("opt.byMonth")}</option>
+            <option value="By Year" ${p.logDatePeriod === "By Year" ? "selected" : ""}>${t("opt.byYear")}</option>
           </select>
         </div>
         <div class="options-sub-item">
-          <label class="options-toggle"><input type="checkbox" data-opt="logDateExceptStatus" ${p.logDateExceptStatus ? "checked" : ""} /> Except status windows</label>
+          <label class="options-toggle"><input type="checkbox" data-opt="logDateExceptStatus" ${p.logDateExceptStatus ? "checked" : ""} /> ${t("opt.exceptStatusWindows")}</label>
         </div>
         <div>
-          <label class="options-toggle"><input type="checkbox" data-opt="logIncludeNetwork" ${p.logIncludeNetwork ? "checked" : ""} /> Include network</label>
+          <label class="options-toggle"><input type="checkbox" data-opt="logIncludeNetwork" ${p.logIncludeNetwork ? "checked" : ""} /> ${t("opt.includeNetwork")}</label>
           <div class="options-sub-item">
-            <label class="options-toggle"><input type="checkbox" data-opt="logMakeFolder" ${p.logMakeFolder ? "checked" : ""} /> Make folder</label>
+            <label class="options-toggle"><input type="checkbox" data-opt="logMakeFolder" ${p.logMakeFolder ? "checked" : ""} /> ${t("opt.makeFolder")}</label>
           </div>
         </div>
       </div>
       <div class="options-field-block" style="margin-top: 10px;">
-        <label for="opt-logFolder">Logs folder:</label>
+        <label for="opt-logFolder">${t("opt.logsFolderColon")}</label>
         <input id="opt-logFolder" class="form-input" type="text" data-opt="logFolder" value="${escapeHtml(p.logFolder)}" />
       </div>`;
   }
   if (state.optionsPage === "irc-flood") {
     return `
-      <h3>IRC > Flood</h3>
+      <h3>${escapeHtml(optionsPageLabel("irc-flood"))}</h3>
       <div class="options-group-plain">
-        <label class="options-toggle"><input type="checkbox" data-opt="floodEnable" ${p.floodEnable ? "checked" : ""} /> Enable flood protection</label>
-        <label class="options-toggle"><input type="checkbox" data-opt="floodShowStatusActive" ${p.floodShowStatusActive ? "checked" : ""} /> Show status in active window</label>
+        <label class="options-toggle"><input type="checkbox" data-opt="floodEnable" ${p.floodEnable ? "checked" : ""} /> ${t("opt.enableFloodProtection")}</label>
+        <label class="options-toggle"><input type="checkbox" data-opt="floodShowStatusActive" ${p.floodShowStatusActive ? "checked" : ""} /> ${t("opt.showStatusInActiveWindow")}</label>
       </div>
       <div class="options-form-grid" style="grid-template-columns: 140px 80px 1fr; align-items: center; margin-top: 10px;">
-        <label>Trigger check after:</label>
+        <label>${t("opt.triggerCheckAfterColon")}</label>
         <input class="form-input form-input-sm" type="text" data-opt="floodTriggerBytes" value="${escapeHtml(p.floodTriggerBytes)}" />
-        <span>Bytes</span>
-        <label>Buffer size:</label>
+        <span>${t("opt.bytes")}</span>
+        <label>${t("opt.bufferSizeColon")}</label>
         <input class="form-input form-input-sm" type="text" data-opt="floodBufferSize" value="${escapeHtml(p.floodBufferSize)}" />
-        <span>Lines</span>
-        <label>Lines per user:</label>
+        <span>${t("opt.lines")}</span>
+        <label>${t("opt.linesPerUserColon")}</label>
         <input class="form-input form-input-sm" type="text" data-opt="floodLinesPerUser" value="${escapeHtml(p.floodLinesPerUser)}" />
-        <span>Lines</span>
-        <label>Ignore user for:</label>
+        <span>${t("opt.lines")}</span>
+        <label>${t("opt.ignoreUserForColon")}</label>
         <input class="form-input form-input-sm" type="text" data-opt="floodIgnoreSeconds" value="${escapeHtml(p.floodIgnoreSeconds)}" />
-        <span>Seconds</span>
+        <span>${t("opt.seconds")}</span>
       </div>
       <div class="options-group-plain" style="margin-top: 12px;">
-        <label class="options-toggle"><input type="checkbox" data-opt="floodLimitCtcp" ${p.floodLimitCtcp ? "checked" : ""} /> Limit CTCP replies</label>
-        <label class="options-toggle"><input type="checkbox" data-opt="floodLimitWhois" ${p.floodLimitWhois ? "checked" : ""} /> Limit Whois requests</label>
-        <label class="options-toggle"><input type="checkbox" data-opt="floodLimitQuery" ${p.floodLimitQuery ? "checked" : ""} /> Limit Query windows</label>
+        <label class="options-toggle"><input type="checkbox" data-opt="floodLimitCtcp" ${p.floodLimitCtcp ? "checked" : ""} /> ${t("opt.limitCTCPReplies")}</label>
+        <label class="options-toggle"><input type="checkbox" data-opt="floodLimitWhois" ${p.floodLimitWhois ? "checked" : ""} /> ${t("opt.limitWhoisRequests")}</label>
+        <label class="options-toggle"><input type="checkbox" data-opt="floodLimitQuery" ${p.floodLimitQuery ? "checked" : ""} /> ${t("opt.limitQueryWindows")}</label>
       </div>
       <div class="options-group-plain" style="margin-top: 10px;">
-        <label class="options-toggle"><input type="checkbox" data-opt="floodQueueOp" ${p.floodQueueOp ? "checked" : ""} /> Queue Op commands</label>
-        <label class="options-toggle"><input type="checkbox" data-opt="floodQueueOwn" ${p.floodQueueOwn ? "checked" : ""} /> Queue Own messages</label>
+        <label class="options-toggle"><input type="checkbox" data-opt="floodQueueOp" ${p.floodQueueOp ? "checked" : ""} /> ${t("opt.queueOpCommands")}</label>
+        <label class="options-toggle"><input type="checkbox" data-opt="floodQueueOwn" ${p.floodQueueOwn ? "checked" : ""} /> ${t("opt.queueOwnMessages")}</label>
       </div>`;
   }
   if (state.optionsPage === "themes") {
     const presets = [
-      { id: "fluent-dark", style: "fluent", theme: "dark", title: "Fluent Dark", sub: "Modern layered dark", bg: "linear-gradient(135deg, #1c1f24 55%, #0078d4 55%)" },
-      { id: "fluent-light", style: "fluent", theme: "light", title: "Fluent Light", sub: "Modern layered light", bg: "linear-gradient(135deg, #f3f5f8 55%, #0067c0 55%)" },
-      { id: "classic-dark", style: "classic", theme: "dark", title: "Classic Dark", sub: "Traditional IRC dark", bg: "linear-gradient(135deg, #000000 55%, #1f78d1 55%)" },
-      { id: "classic-light", style: "classic", theme: "light", title: "Classic Light", sub: "Traditional IRC light", bg: "linear-gradient(135deg, #ffffff 55%, #35689d 55%)" },
+      { id: "fluent-dark", style: "fluent", theme: "dark", bg: "linear-gradient(135deg, #1c1f24 55%, #0078d4 55%)" },
+      { id: "fluent-light", style: "fluent", theme: "light", bg: "linear-gradient(135deg, #f3f5f8 55%, #0067c0 55%)" },
+      { id: "classic-dark", style: "classic", theme: "dark", bg: "linear-gradient(135deg, #000000 55%, #1f78d1 55%)" },
+      { id: "classic-light", style: "classic", theme: "light", bg: "linear-gradient(135deg, #ffffff 55%, #35689d 55%)" },
     ];
     return `
-      <h3>Themes</h3>
+      <h3>${t("opt.themes")}</h3>
       <fieldset class="options-section">
-        <legend>Theme Switcher</legend>
+        <legend>${t("opt.themeSwitcher")}</legend>
         <div class="theme-switcher-grid">
-          ${presets.map((t) => {
-            const active = activeUiStyle === t.style && activeTheme === t.theme;
+          ${presets.map((preset) => {
+            const active = activeUiStyle === preset.style && activeTheme === preset.theme;
             return `
-              <button type="button" class="theme-card${active ? " is-active" : ""}" data-theme-style="${t.style}" data-theme-mode="${t.theme}">
-                <span class="theme-swatch" style="background: ${t.bg};"></span>
+              <button type="button" class="theme-card${active ? " is-active" : ""}" data-theme-style="${preset.style}" data-theme-mode="${preset.theme}">
+                <span class="theme-swatch" style="background: ${preset.bg};"></span>
                 <span>
-                  <div class="theme-card-title">${t.title}</div>
-                  <div class="theme-card-sub">${t.sub}</div>
+                  <div class="theme-card-title">${t(`theme.${preset.id}.title`)}</div>
+                  <div class="theme-card-sub">${t(`theme.${preset.id}.sub`)}</div>
                 </span>
               </button>`;
           }).join("")}
         </div>
-        <label class="options-toggle"><input id="options-themes-follow-system" type="checkbox" ${followSystemTheme ? "checked" : ""} /> Follow system dark mode</label>
+        <label class="options-toggle"><input id="options-themes-follow-system" type="checkbox" ${followSystemTheme ? "checked" : ""} /> ${t("opt.followSystemDarkMode")}</label>
       </fieldset>`;
   }
   if (state.optionsPage === "display" || state.optionsPage === "display-options") {
     return `
-      <h3>Display</h3>
+      <h3>${escapeHtml(optionsPageLabel("display-options"))}</h3>
       <fieldset class="options-section">
-        <label class="options-toggle"><input id="options-follow-system" type="checkbox" ${followSystemTheme ? "checked" : ""} /> Follow Windows dark mode</label>
-        <label class="options-toggle"><input id="options-dark-mode" type="checkbox" ${activeTheme === "dark" ? "checked" : ""} ${followSystemTheme ? "disabled" : ""} /> Dark mode</label>
-        <label class="options-toggle"><input id="options-show-nicklist" type="checkbox" ${state.showNicklist ? "checked" : ""} /> Show nick list</label>
-        <label class="options-toggle"><input id="options-show-switchbar" type="checkbox" ${state.showSwitchbar ? "checked" : ""} /> Show switchbar</label>
-        <label class="options-toggle"><input type="checkbox" data-opt="minimizeToTray" ${p.minimizeToTray ? "checked" : ""} /> Minimize to system tray</label>
+        <legend>${t("opt.language")}</legend>
+        <div class="options-form-grid">
+          <label for="options-language">${t("opt.languageColon")}</label>
+          <select id="options-language" class="form-input">
+            <option value="auto" ${getLanguageChoice() === "auto" ? "selected" : ""}>${t("opt.languageAuto")}</option>
+            ${getAvailableLanguages().map((lang) => `<option value="${lang.code}" ${getLanguageChoice() === lang.code ? "selected" : ""}>${escapeHtml(lang.name)}</option>`).join("")}
+          </select>
+        </div>
+        <div class="options-field-note">${t("opt.languageHint")}</div>
+      </fieldset>
+      <fieldset class="options-section">
+        <label class="options-toggle"><input id="options-follow-system" type="checkbox" ${followSystemTheme ? "checked" : ""} /> ${t("opt.followWindowsDarkMode")}</label>
+        <label class="options-toggle"><input id="options-dark-mode" type="checkbox" ${activeTheme === "dark" ? "checked" : ""} ${followSystemTheme ? "disabled" : ""} /> ${t("opt.darkMode")}</label>
+        <label class="options-toggle"><input id="options-show-nicklist" type="checkbox" ${state.showNicklist ? "checked" : ""} /> ${t("opt.showNickList")}</label>
+        <label class="options-toggle"><input id="options-show-switchbar" type="checkbox" ${state.showSwitchbar ? "checked" : ""} /> ${t("opt.showSwitchbar")}</label>
+        <label class="options-toggle"><input type="checkbox" data-opt="minimizeToTray" ${p.minimizeToTray ? "checked" : ""} /> ${t("opt.minimizeToTray")}</label>
       </fieldset>`;
   }
   if (state.optionsPage === "display-colors") {
     return `
-      <h3>Display > Colors</h3>
+      <h3>${escapeHtml(optionsPageLabel("display-colors"))}</h3>
       <fieldset class="options-section">
-        <legend>Color Schemes</legend>
-        <p style="font-size:12px; margin-bottom:12px;">Configure colors for chat messages, events, nickname list, treebar, and editbox.</p>
+        <legend>${t("opt.colorSchemes")}</legend>
+        <p style="font-size:12px; margin-bottom:12px;">${t("opt.configureColorsForChatMessagesEventsNicknameList")}</p>
         <div style="display:flex; align-items:center; gap:10px; margin-bottom:14px;">
-          <button type="button" class="btn btn-primary" id="btn-open-colors-modal">Open Colors Dialog (Alt+K)…</button>
+          <button type="button" class="btn btn-primary" id="btn-open-colors-modal">${t("opt.openColorsDialogAltKDots")}</button>
         </div>
-        <div style="font-size:11px; color:var(--dim);">Active Scheme: <strong id="lbl-active-scheme">${escapeHtml(getActiveSchemeName())}</strong></div>
+        <div style="font-size:11px; color:var(--dim);">${t("opt.activeSchemeColon")} <strong id="lbl-active-scheme">${escapeHtml(getActiveSchemeName())}</strong></div>
       </fieldset>`;
   }
   if (state.optionsPage === "display-rss") {
     return `
-      <h3>Display > RSS Feeds</h3>
+      <h3>${escapeHtml(optionsPageLabel("display-rss"))}</h3>
       <fieldset class="options-section">
-        <legend>Toolbar News Ticker</legend>
+        <legend>${t("opt.toolbarNewsTicker")}</legend>
         <label class="options-toggle">
           <input type="checkbox" data-opt="rssEnabled" ${p.rssEnabled ? "checked" : ""} />
           Enable RSS news ticker in toolbar
@@ -5543,27 +5582,27 @@ function renderOptionsPage() {
         </div>
         <textarea data-opt="rssUrls" class="form-input" rows="5" spellcheck="false" style="width: 100%; box-sizing: border-box; font-family: var(--font-mono); font-size: 11px; resize: vertical;">${escapeHtml(p.rssUrls || "")}</textarea>
         <div class="options-form-grid" style="grid-template-columns: 120px 1fr; margin-top: 10px;">
-          <label for="opt-rssCount">Headlines per set:</label>
+          <label for="opt-rssCount">${t("opt.headlinesPerSetColon")}</label>
           <select id="opt-rssCount" data-opt="rssCount" class="form-input form-input-sm" style="width: 140px;">
             ${[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => `<option value="${n}" ${String(p.rssCount || "3") === String(n) ? "selected" : ""}>${n}</option>`).join("")}
           </select>
 
-          <label for="opt-rssMode">Ticker:</label>
+          <label for="opt-rssMode">${t("opt.tickerColon")}</label>
           <select id="opt-rssMode" data-opt="rssMode" class="form-input form-input-sm" style="width: 140px;">
-            <option value="fixed" ${p.rssMode !== "scroll" ? "selected" : ""}>Fixed set</option>
-            <option value="scroll" ${p.rssMode === "scroll" ? "selected" : ""}>Scrolling</option>
+            <option value="fixed" ${p.rssMode !== "scroll" ? "selected" : ""}>${t("opt.fixedSet")}</option>
+            <option value="scroll" ${p.rssMode === "scroll" ? "selected" : ""}>${t("opt.scrolling")}</option>
           </select>
 
-          <label for="opt-rssInterval">Refresh interval:</label>
+          <label for="opt-rssInterval">${t("opt.refreshIntervalColon")}</label>
           <select id="opt-rssInterval" data-opt="rssInterval" class="form-input form-input-sm" style="width: 140px;">
-            <option value="5" ${p.rssInterval === "5" ? "selected" : ""}>5 Minutes</option>
-            <option value="15" ${p.rssInterval === "15" || !p.rssInterval ? "selected" : ""}>15 Minutes</option>
-            <option value="30" ${p.rssInterval === "30" ? "selected" : ""}>30 Minutes</option>
-            <option value="60" ${p.rssInterval === "60" ? "selected" : ""}>60 Minutes</option>
+            <option value="5" ${p.rssInterval === "5" ? "selected" : ""}>${t("opt.5Minutes")}</option>
+            <option value="15" ${p.rssInterval === "15" || !p.rssInterval ? "selected" : ""}>${t("opt.15Minutes")}</option>
+            <option value="30" ${p.rssInterval === "30" ? "selected" : ""}>${t("opt.30Minutes")}</option>
+            <option value="60" ${p.rssInterval === "60" ? "selected" : ""}>${t("opt.60Minutes")}</option>
           </select>
         </div>
         <div style="margin-top: 14px; display: flex; align-items: center; gap: 8px;">
-          <button type="button" class="btn btn-secondary" id="btn-rss-fetch-now">Refresh Feeds Now</button>
+          <button type="button" class="btn btn-secondary" id="btn-rss-fetch-now">${t("opt.refreshFeedsNow")}</button>
           <span id="rss-options-status" style="font-size: 11px; color: var(--dim);">${escapeHtml(rssManager.statusText || "")}</span>
         </div>
       </fieldset>`;
@@ -5571,35 +5610,35 @@ function renderOptionsPage() {
   if (state.optionsPage === "mouse") {
     const row = (spec) => `
         <label class="options-field">
-          <span>${escapeHtml(spec.label)}:</span>
+          <span>${escapeHtml(t(spec.labelKey))}:</span>
           <input class="form-input" type="text" maxlength="200" spellcheck="false" data-mouse-target="${spec.id}" value="${escapeHtml(readMouseDblclick(spec.id))}" />
-          ${spec.used ? "" : '<span class="options-field-note">not used by Ferric yet</span>'}
+          ${spec.used ? "" : `<span class="options-field-note">${t("opt.notUsedByFerricYet")}</span>`}
         </label>`;
-    const byId = (id) => MOUSE_DBLCLICK_TARGETS.find((t) => t.id === id);
+    const byId = (id) => MOUSE_DBLCLICK_TARGETS.find((target) => target.id === id);
     return `
-      <h3>Mouse</h3>
+      <h3>${t("opt.mouse")}</h3>
       <fieldset class="options-section">
-        <legend>Command to perform when double-clicking in a window:</legend>
+        <legend>${t("opt.commandToPerformWhenDoubleClickingInAWindowColon")}</legend>
         ${["status", "query", "channel", "message"].map((id) => row(byId(id))).join("")}
       </fieldset>
       <fieldset class="options-section">
-        <legend>Command to perform when double-clicking on a nickname:</legend>
+        <legend>${t("opt.commandToPerformWhenDoubleClickingOnANicknameColon")}</legend>
         ${["nicklist", "notify"].map((id) => row(byId(id))).join("")}
       </fieldset>
       <p class="options-page-empty">Ferric supports query, whois, join and part with one argument: $nick, $chan or $network. Script identifiers such as $$1 are not supported here yet.</p>`;
   }
   if (state.optionsPage === "mouse-drop") {
     return `
-      <h3>Drop</h3>
+      <h3>${escapeHtml(optionsPageLabel("mouse-drop"))}</h3>
       <fieldset class="options-section">
-        <legend>Drop command rules</legend>
-        <label class="options-toggle"><input type="radio" name="drop-mode" value="normal" ${selectedDropRules === "normal" ? "checked" : ""} /> No modifier</label>
-        <label class="options-toggle"><input type="radio" name="drop-mode" value="shift" ${selectedDropRules === "shift" ? "checked" : ""} /> Shift</label>
-        <textarea id="options-drop-rules" class="form-input" rows="6" spellcheck="false" aria-label="Drop command rules">${escapeHtml(readDropRules(selectedDropRules))}</textarea>
+        <legend>${t("opt.dropCommandRules")}</legend>
+        <label class="options-toggle"><input type="radio" name="drop-mode" value="normal" ${selectedDropRules === "normal" ? "checked" : ""} /> ${t("opt.noModifier")}</label>
+        <label class="options-toggle"><input type="radio" name="drop-mode" value="shift" ${selectedDropRules === "shift" ? "checked" : ""} /> ${t("opt.shift")}</label>
+        <textarea id="options-drop-rules" class="form-input" rows="6" spellcheck="false" aria-label="${escapeHtml(t("opt.dropCommandRules"))}">${escapeHtml(readDropRules(selectedDropRules))}</textarea>
       </fieldset>
-      <p class="options-page-empty">Rules are saved, but file-drop commands are not supported yet.</p>`;
+      <p class="options-page-empty">${t("opt.rulesAreSavedButFileDropCommandsAreNotSupportedY")}</p>`;
   }
-  return `<h3>${escapeHtml(optionsPageLabel(state.optionsPage))}</h3><p class="options-page-empty">Not available in Ferric yet.</p>`;
+  return `<h3>${escapeHtml(optionsPageLabel(state.optionsPage))}</h3><p class="options-page-empty">${t("opt.notAvailableInFerricYet")}</p>`;
 }
 
 function openOptionsModal(initialPage = null) {
@@ -5632,17 +5671,17 @@ function renderOptionsSubmodal() {
     return `
       <div class="options-submodal-overlay" id="options-submodal-backdrop">
         <div class="options-submodal-card" role="dialog" aria-modal="true" aria-labelledby="submodal-title">
-          <div class="options-submodal-header" id="submodal-title">Perform On Connect</div>
+          <div class="options-submodal-header" id="submodal-title">${t("opt.performOnConnect")}</div>
           <div class="options-submodal-body">
             <div style="margin-bottom:8px;">
-              <label class="options-toggle"><input type="checkbox" id="sub-performEnabled" ${p.performEnabled !== false ? "checked" : ""} /> Enable perform on connect</label>
+              <label class="options-toggle"><input type="checkbox" id="sub-performEnabled" ${p.performEnabled !== false ? "checked" : ""} /> ${t("opt.enablePerformOnConnect")}</label>
             </div>
-            <div style="margin-bottom:4px; font-size:11px; color:var(--dim);">Commands to execute when connected:</div>
+            <div style="margin-bottom:4px; font-size:11px; color:var(--dim);">${t("opt.commandsToExecuteWhenConnectedColon")}</div>
             <textarea id="sub-performCommands" class="form-input" rows="6" style="width:100%; box-sizing:border-box;">${escapeHtml(p.performCommands || "")}</textarea>
           </div>
           <div class="options-submodal-actions">
-            <button type="button" class="btn btn-primary" id="submodal-ok">OK</button>
-            <button type="button" class="btn btn-secondary" id="submodal-cancel">Cancel</button>
+            <button type="button" class="btn btn-primary" id="submodal-ok">${t("common.ok")}</button>
+            <button type="button" class="btn btn-secondary" id="submodal-cancel">${t("common.cancel")}</button>
           </div>
         </div>
       </div>`;
@@ -5651,18 +5690,18 @@ function renderOptionsSubmodal() {
     return `
       <div class="options-submodal-overlay" id="options-submodal-backdrop">
         <div class="options-submodal-card" role="dialog" aria-modal="true" aria-labelledby="submodal-title">
-          <div class="options-submodal-header" id="submodal-title">Connection Retry</div>
+          <div class="options-submodal-header" id="submodal-title">${t("opt.connectionRetry")}</div>
           <div class="options-submodal-body">
             <div class="options-form-grid" style="grid-template-columns: 100px 1fr;">
-              <label for="sub-retryCount">Retry count:</label>
+              <label for="sub-retryCount">${t("opt.retryCountColon")}</label>
               <input id="sub-retryCount" class="form-input form-input-sm" type="text" value="${escapeHtml(p.retryCount || "10")}" />
-              <label for="sub-retryDelay">Delay (seconds):</label>
+              <label for="sub-retryDelay">${t("opt.delaySecondsColon")}</label>
               <input id="sub-retryDelay" class="form-input form-input-sm" type="text" value="${escapeHtml(p.retryDelay || "30")}" />
             </div>
           </div>
           <div class="options-submodal-actions">
-            <button type="button" class="btn btn-primary" id="submodal-ok">OK</button>
-            <button type="button" class="btn btn-secondary" id="submodal-cancel">Cancel</button>
+            <button type="button" class="btn btn-primary" id="submodal-ok">${t("common.ok")}</button>
+            <button type="button" class="btn btn-secondary" id="submodal-cancel">${t("common.cancel")}</button>
           </div>
         </div>
       </div>`;
@@ -5671,16 +5710,16 @@ function renderOptionsSubmodal() {
     return `
       <div class="options-submodal-overlay" id="options-submodal-backdrop">
         <div class="options-submodal-card" role="dialog" aria-modal="true" aria-labelledby="submodal-title">
-          <div class="options-submodal-header" id="submodal-title">SSL Configuration</div>
+          <div class="options-submodal-header" id="submodal-title">${t("opt.sslConfiguration")}</div>
           <div class="options-submodal-body">
             <div class="options-group-plain">
-              <label class="options-toggle"><input type="checkbox" id="sub-sslRejectInvalid" ${p.sslRejectInvalid ? "checked" : ""} /> Reject invalid certificates</label>
-              <label class="options-toggle"><input type="checkbox" id="sub-sslAllowSelfSigned" ${p.sslAllowSelfSigned !== false ? "checked" : ""} /> Allow self-signed certificates</label><div style="font-size:12px; opacity:0.7; margin-top:4px;">On: the certificate is still checked (validity period, host name, structure), but a self-signed one is accepted instead of requiring a public authority. Its SHA-256 is shown in the status window; pin the fingerprint in the connect dialog to refuse any other certificate. Expired certificates are still refused. Off: only a pinned fingerprint is accepted, or a certificate from a public authority.</div>
+              <label class="options-toggle"><input type="checkbox" id="sub-sslRejectInvalid" ${p.sslRejectInvalid ? "checked" : ""} /> ${t("opt.rejectInvalidCertificates")}</label>
+              <label class="options-toggle"><input type="checkbox" id="sub-sslAllowSelfSigned" ${p.sslAllowSelfSigned !== false ? "checked" : ""} /> ${t("opt.allowSelfSignedCertificates")}</label><div style="font-size:12px; opacity:0.7; margin-top:4px;">${t("opt.onTheCertificateIsStillCheckedValidityPeriodHost")}</div>
             </div>
           </div>
           <div class="options-submodal-actions">
-            <button type="button" class="btn btn-primary" id="submodal-ok">OK</button>
-            <button type="button" class="btn btn-secondary" id="submodal-cancel">Cancel</button>
+            <button type="button" class="btn btn-primary" id="submodal-ok">${t("common.ok")}</button>
+            <button type="button" class="btn btn-secondary" id="submodal-cancel">${t("common.cancel")}</button>
           </div>
         </div>
       </div>`;
@@ -5689,15 +5728,15 @@ function renderOptionsSubmodal() {
     return `
       <div class="options-submodal-overlay" id="options-submodal-backdrop">
         <div class="options-submodal-card" role="dialog" aria-modal="true" aria-labelledby="submodal-title">
-          <div class="options-submodal-header" id="submodal-title">Port Configuration</div>
+          <div class="options-submodal-header" id="submodal-title">${t("opt.portConfiguration")}</div>
           <div class="options-submodal-body">
-            <div style="font-size:12px; margin-bottom:4px;">Default Port:</div>
+            <div style="font-size:12px; margin-bottom:4px;">${t("opt.defaultPortColon")}</div>
             <input id="sub-defaultPort" class="form-input" type="text" value="${escapeHtml(p.defaultPort || "6667")}" />
-            <div style="font-size:11px; color:var(--dim); margin-top:6px;">Standard ports: 6667 (plain text), 6697 (SSL).</div>
+            <div style="font-size:11px; color:var(--dim); margin-top:6px;">${t("opt.standardPorts6667PlainText6697SSL")}</div>
           </div>
           <div class="options-submodal-actions">
-            <button type="button" class="btn btn-primary" id="submodal-ok">OK</button>
-            <button type="button" class="btn btn-secondary" id="submodal-cancel">Cancel</button>
+            <button type="button" class="btn btn-primary" id="submodal-ok">${t("common.ok")}</button>
+            <button type="button" class="btn btn-secondary" id="submodal-cancel">${t("common.cancel")}</button>
           </div>
         </div>
       </div>`;
@@ -5706,16 +5745,16 @@ function renderOptionsSubmodal() {
     return `
       <div class="options-submodal-overlay" id="options-submodal-backdrop">
         <div class="options-submodal-card" role="dialog" aria-modal="true" aria-labelledby="submodal-title">
-          <div class="options-submodal-header" id="submodal-title">IRC Events</div>
+          <div class="options-submodal-header" id="submodal-title">${t("opt.ircEvents")}</div>
           <div class="options-submodal-body">
             <div class="options-group-plain">
-              <label class="options-toggle"><input type="checkbox" id="sub-eventsSound" ${p.eventsSound ? "checked" : ""} /> Play sound for query messages</label>
-              <label class="options-toggle"><input type="checkbox" id="sub-eventsFlash" ${p.eventsFlash ? "checked" : ""} /> Flash icon on activity</label>
+              <label class="options-toggle"><input type="checkbox" id="sub-eventsSound" ${p.eventsSound ? "checked" : ""} /> ${t("opt.playSoundForQueryMessages")}</label>
+              <label class="options-toggle"><input type="checkbox" id="sub-eventsFlash" ${p.eventsFlash ? "checked" : ""} /> ${t("opt.flashIconOnActivity")}</label>
             </div>
           </div>
           <div class="options-submodal-actions">
-            <button type="button" class="btn btn-primary" id="submodal-ok">OK</button>
-            <button type="button" class="btn btn-secondary" id="submodal-cancel">Cancel</button>
+            <button type="button" class="btn btn-primary" id="submodal-ok">${t("common.ok")}</button>
+            <button type="button" class="btn btn-secondary" id="submodal-cancel">${t("common.cancel")}</button>
           </div>
         </div>
       </div>`;
@@ -5724,24 +5763,24 @@ function renderOptionsSubmodal() {
     return `
       <div class="options-submodal-overlay" id="options-submodal-backdrop">
         <div class="options-submodal-card" role="dialog" aria-modal="true" aria-labelledby="submodal-title">
-          <div class="options-submodal-header" id="submodal-title">Automatic Log / Reload Options</div>
+          <div class="options-submodal-header" id="submodal-title">${t("opt.automaticLogReloadOptions")}</div>
           <div class="options-submodal-body">
-            <div style="font-weight:600; margin-bottom:6px;">Log:</div>
+            <div style="font-weight:600; margin-bottom:6px;">${t("opt.logColon")}</div>
             <div class="options-group-plain">
-              <label class="options-toggle"><input type="checkbox" id="sub-logChannel" ${p.logChannel !== false ? "checked" : ""} /> Channel</label>
-              <label class="options-toggle"><input type="checkbox" id="sub-logQuery" ${p.logQuery !== false ? "checked" : ""} /> Chat (private messages)</label>
-              <label class="options-toggle"><input type="checkbox" id="sub-logStatus" ${p.logStatus !== false ? "checked" : ""} /> Status</label>
+              <label class="options-toggle"><input type="checkbox" id="sub-logChannel" ${p.logChannel !== false ? "checked" : ""} /> ${t("opt.channel")}</label>
+              <label class="options-toggle"><input type="checkbox" id="sub-logQuery" ${p.logQuery !== false ? "checked" : ""} /> ${t("opt.chatPrivateMessages")}</label>
+              <label class="options-toggle"><input type="checkbox" id="sub-logStatus" ${p.logStatus !== false ? "checked" : ""} /> ${t("opt.status")}</label>
             </div>
-            <div style="font-weight:600; margin: 10px 0 6px;">Reload:</div>
-            <label class="options-toggle"><input type="checkbox" id="sub-reloadLogsOnOpen" ${p.reloadLogsOnOpen ? "checked" : ""} /> Reload log files on buffer open</label>
+            <div style="font-weight:600; margin: 10px 0 6px;">${t("opt.reloadColon")}</div>
+            <label class="options-toggle"><input type="checkbox" id="sub-reloadLogsOnOpen" ${p.reloadLogsOnOpen ? "checked" : ""} /> ${t("opt.reloadLogFilesOnBufferOpen")}</label>
             <div class="options-inline-field" style="margin-top:6px;">
-              <span>Lines to reload:</span>
+              <span>${t("opt.linesToReloadColon")}</span>
               <input id="sub-reloadLines" class="form-input form-input-sm" type="text" value="${escapeHtml(p.reloadLines || "100")}" />
             </div>
           </div>
           <div class="options-submodal-actions">
-            <button type="button" class="btn btn-primary" id="submodal-ok">OK</button>
-            <button type="button" class="btn btn-secondary" id="submodal-cancel">Cancel</button>
+            <button type="button" class="btn btn-primary" id="submodal-ok">${t("common.ok")}</button>
+            <button type="button" class="btn btn-secondary" id="submodal-cancel">${t("common.cancel")}</button>
           </div>
         </div>
       </div>`;
@@ -5756,18 +5795,18 @@ function renderOptionsModal() {
   container.innerHTML = `
     <div class="modal-overlay" id="options-modal-backdrop">
       <div class="modal-card options-dialog" role="dialog" aria-modal="true" aria-labelledby="options-title">
-        <div class="modal-title" id="options-title">Options</div>
+        <div class="modal-title" id="options-title">${t("opt.options")}</div>
         <div class="options-body">
           <aside class="options-sidebar">
-            <div class="options-tree-heading">Category:</div>
-            <nav class="options-tree" aria-label="Option categories">${renderOptionsTree()}</nav>
+            <div class="options-tree-heading">${t("opt.categoryColon")}</div>
+            <nav class="options-tree" aria-label="${escapeHtml(t("opt.optionCategories"))}">${renderOptionsTree()}</nav>
           </aside>
           <div class="options-page">${renderOptionsPage()}</div>
         </div>
         <div class="options-dialog-actions">
-          <button id="options-ok" class="btn btn-primary" type="button">OK</button>
-          <button id="options-cancel" class="btn btn-secondary" type="button">Cancel</button>
-          <button id="options-help" class="btn btn-secondary" type="button">Help</button>
+          <button id="options-ok" class="btn btn-primary" type="button">${t("common.ok")}</button>
+          <button id="options-cancel" class="btn btn-secondary" type="button">${t("common.cancel")}</button>
+          <button id="options-help" class="btn btn-secondary" type="button">${t("opt.help")}</button>
         </div>
       </div>
       ${renderOptionsSubmodal()}
@@ -5834,7 +5873,7 @@ function renderOptionsModal() {
   document.getElementById("options-help")?.addEventListener("click", () => {
     // Show brief help note in the dialog or status
     const pageName = optionsPageLabel(state.optionsPage);
-    window.alert(`Options: ${pageName}\nSettings configured here match the built-in defaults and persist across sessions.`);
+    window.alert(t("opt.helpText", { page: pageName }));
   });
 
   // Bind all data-opt inputs to pendingOptions
@@ -5884,6 +5923,10 @@ function renderOptionsModal() {
       applyTheme(mode);
       renderOptionsModal();
     });
+  });
+  // The language applies at once: setLanguage redraws the whole interface, this dialog included.
+  document.getElementById("options-language")?.addEventListener("change", (event) => {
+    setLanguage(event.target.value);
   });
   document.getElementById("options-themes-follow-system")?.addEventListener("change", (event) => {
     followSystemTheme = event.target.checked;
@@ -5997,7 +6040,7 @@ function filteredFishKeys() {
 
 function fishRowsHtml(filtered) {
   if (filtered.length === 0) {
-    return `<tr><td colspan="5" style="text-align:center; padding:20px; color:var(--text-dim);">No keys match search filter</td></tr>`;
+    return `<tr><td colspan="5" style="text-align:center; padding:20px; color:var(--text-dim);">${t("fishm.noMatch")}</td></tr>`;
   }
   return filtered.map((item) => `
     <tr data-target="${escapeHtml(item.target)}" data-section="${escapeHtml(item.section)}">
@@ -6006,13 +6049,13 @@ function fishRowsHtml(filtered) {
       </td>
       <td><span class="fish-mode-badge">${fishKeyMode(item.key)}</span></td>
       <td>
-        <span class="key-code" data-key="${escapeHtml(item.key)}" title="Click to reveal / copy">••••••••••••</span>
+        <span class="key-code" data-key="${escapeHtml(item.key)}" title="${escapeHtml(t("fishm.reveal"))}">••••••••••••</span>
       </td>
       <td style="color:var(--text-muted); font-size:11px;">${escapeHtml(item.date || "-")}</td>
       <td style="text-align:right; white-space:nowrap;">
-        <button class="btn-icon-sm btn-edit-entry" data-target="${escapeHtml(item.target)}" data-key="${escapeHtml(item.key)}" title="Edit in form">Edit</button>
-        <button class="btn-icon-sm btn-copy-entry" data-key="${escapeHtml(item.key)}" title="Copy key">Copy</button>
-        <button class="btn-icon-sm btn-icon-danger btn-del-entry" data-target="${escapeHtml(item.section)}" title="Delete key">Delete</button>
+        <button class="btn-icon-sm btn-edit-entry" data-target="${escapeHtml(item.target)}" data-key="${escapeHtml(item.key)}" title="${escapeHtml(t("fishm.editInForm"))}">${t("fishm.edit")}</button>
+        <button class="btn-icon-sm btn-copy-entry" data-key="${escapeHtml(item.key)}" title="${escapeHtml(t("fishm.copyKey"))}">${t("fishm.copy")}</button>
+        <button class="btn-icon-sm btn-icon-danger btn-del-entry" data-target="${escapeHtml(item.section)}" title="${escapeHtml(t("fishm.deleteKey"))}">${t("fishm.delete")}</button>
       </td>
     </tr>`).join("");
 }
@@ -6022,29 +6065,28 @@ function fishRowsHtml(filtered) {
 async function importBlowIni() {
   try {
     const own = await invoke("import_blow_ini", { path: null, apply: false, overwrite: false, remove: false }).catch(() => null);
-    const path = await askText("blow.ini to import:", { value: own?.path || "" });
+    const path = await askText(t("fishm.importAsk"), { value: own?.path || "" });
     if (!path) return;
     const report = await invoke("import_blow_ini", { path, apply: false, overwrite: false, remove: false });
     if (report.total === 0) {
-      window.alert(`${report.path} has no FiSH keys.`);
+      window.alert(t("fishm.importEmpty", { path: report.path }));
       return;
     }
-    const summary = `${report.total} keys in ${report.path} (${report.cbc} CBC, ${report.ecb} ECB):\n`
-      + `${report.added} new, ${report.same} already stored, ${report.different} with a different key.`;
-    if (!window.confirm(`${summary}\n\nImport them?`)) return;
+    const summary = t("fishm.importSummary", report);
+    if (!window.confirm(`${summary}\n\n${t("fishm.importQuestion")}`)) return;
     const overwrite = report.different > 0
-      && window.confirm(`Replace the ${report.different} stored keys that differ with the ones from the file?`);
+      && window.confirm(t("fishm.importOverwrite", { count: report.different }));
     let done = await invoke("import_blow_ini", { path, apply: true, overwrite, remove: false });
     const allStored = overwrite || done.different === 0;
-    if (allStored && window.confirm(`Delete ${done.path}? It holds the keys in plain text.`)) {
+    if (allStored && window.confirm(t("fishm.importDelete", { path: done.path }))) {
       done = await invoke("import_blow_ini", { path, apply: true, overwrite, remove: true });
     }
     state.fishKeysList = await invoke("get_fish_keys", {});
     renderFishModal();
     const statusEl = document.getElementById("fish-quick-status");
-    if (statusEl) statusEl.textContent = `Imported ${done.added} new key(s)${done.removed ? "; file deleted" : ""}.`;
+    if (statusEl) statusEl.textContent = t(done.removed ? "fishm.importedDeleted" : "fishm.imported", { count: done.added });
   } catch (e) {
-    window.alert(`Import failed: ${e?.message || e}`);
+    window.alert(t("fishm.importFailed", { error: translateBackend(e) }));
   }
 }
 
@@ -6064,9 +6106,9 @@ function renderFishModal() {
           <div style="display:flex; align-items:center; gap:10px;">
             <span class="fish-modal-mark">FiSH</span>
             <div>
-              <div class="fish-modal-title">FiSH Blowfish Key Manager</div>
+              <div class="fish-modal-title">${t("fishm.title")}</div>
               <div class="fish-modal-path">
-                Loaded from the app's portable or user configuration folder.
+                ${t("fishm.path")}
               </div>
             </div>
           </div>
@@ -6077,37 +6119,37 @@ function renderFishModal() {
           <!-- Quick Set Section -->
           <div class="fish-section">
             <div class="fish-section-title">
-              <span>Set / Update Channel or User Key</span>
+              <span>${t("fishm.quickTitle")}</span>
               <span id="fish-quick-status" style="font-size:11px; font-weight:600; text-transform:none; color:${state.quickKey ? 'var(--accent)' : 'var(--text-muted)'};">
-                ${state.quickTarget ? (state.quickKey ? `Key configured · ${state.quickFishMode.toUpperCase()}` : 'No key set') : ''}
+                ${state.quickTarget ? (state.quickKey ? t("fishm.keyConfigured", { mode: state.quickFishMode.toUpperCase() }) : t("fishm.noKey")) : ''}
               </span>
             </div>
 
             <div class="fish-quick-form">
               <div>
-                <label class="form-label">Target (#channel or nick)</label>
-                <input id="quick-target-input" class="form-input" style="font-family:var(--font-mono);" placeholder="#channel or nick" value="${escapeHtml(state.quickTarget)}" />
+                <label class="form-label">${t("fishm.target")}</label>
+                <input id="quick-target-input" class="form-input" style="font-family:var(--font-mono);" placeholder="${escapeHtml(t("fishm.targetPh"))}" value="${escapeHtml(state.quickTarget)}" />
               </div>
 
               <div>
                 <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
-                  <label class="form-label" style="margin-bottom:0;">Blowfish Key</label>
+                  <label class="form-label" style="margin-bottom:0;">${t("fishm.blowfishKey")}</label>
                   <div style="display:flex; gap:6px;">
-                    <button id="btn-toggle-key-vis" class="btn-icon-sm" title="Show or hide key">Show</button>
-                    <button id="btn-gen-key" class="btn-icon-sm" title="Generate random 16-character key">Random</button>
+                    <button id="btn-toggle-key-vis" class="btn-icon-sm" title="${escapeHtml(t("fishm.showHideKey"))}">${t("fishm.show")}</button>
+                    <button id="btn-gen-key" class="btn-icon-sm" title="${escapeHtml(t("fishm.genKey"))}">${t("fishm.random")}</button>
                   </div>
                 </div>
-                <input id="quick-key-input" type="password" class="form-input" style="font-family:var(--font-mono);" placeholder="Enter secret key..." value="${escapeHtml(state.quickKey)}" />
-                <label class="form-label" for="quick-fish-mode" style="margin-top:10px;">Encryption mode</label>
+                <input id="quick-key-input" type="password" class="form-input" style="font-family:var(--font-mono);" placeholder="${escapeHtml(t("fishm.keyPh"))}" value="${escapeHtml(state.quickKey)}" />
+                <label class="form-label" for="quick-fish-mode" style="margin-top:10px;">${t("fishm.mode")}</label>
                 <select id="quick-fish-mode" class="form-input">
-                  <option value="cbc" ${state.quickFishMode === "cbc" ? "selected" : ""}>CBC — required by some bots</option>
-                  <option value="ecb" ${state.quickFishMode === "ecb" ? "selected" : ""}>ECB — legacy</option>
+                  <option value="cbc" ${state.quickFishMode === "cbc" ? "selected" : ""}>${t("fishm.cbc")}</option>
+                  <option value="ecb" ${state.quickFishMode === "ecb" ? "selected" : ""}>${t("fishm.ecb")}</option>
                 </select>
               </div>
 
               <div style="display:flex; gap:6px;">
-                <button id="btn-save-quick-key" class="btn btn-primary" style="white-space:nowrap; padding:8px 14px;">Save key</button>
-                ${state.quickKey ? `<button id="btn-del-quick-key" class="btn btn-danger" style="white-space:nowrap; padding:8px 10px;" title="Delete key">Delete</button>` : ''}
+                <button id="btn-save-quick-key" class="btn btn-primary" style="white-space:nowrap; padding:8px 14px;">${t("fishm.saveKey")}</button>
+                ${state.quickKey ? `<button id="btn-del-quick-key" class="btn btn-danger" style="white-space:nowrap; padding:8px 10px;" title="${escapeHtml(t("fishm.deleteKey"))}">${t("fishm.delete")}</button>` : ''}
               </div>
             </div>
           </div>
@@ -6115,19 +6157,19 @@ function renderFishModal() {
           <!-- All Keys Browser -->
           <div class="fish-section" style="flex:1; display:flex; flex-direction:column; min-height:0;">
             <div class="fish-section-title">
-              <span>All Configured Keys (${totalCount}: ${cbcCount} CBC, ${totalCount - cbcCount} ECB)</span>
+              <span>${t("fishm.allKeysModes", { count: totalCount, cbc: cbcCount, ecb: totalCount - cbcCount })}</span>
               <span style="font-size:11px; color:var(--text-muted); text-transform:none; display:flex; align-items:center; gap:8px;">
-                Showing ${filtered.length} of ${totalCount}
-                <button id="btn-fish-import" class="btn-icon-sm" type="button" title="Import the keys of a blow.ini">Import blow.ini…</button>
+                ${t("fishm.showing", { shown: filtered.length, total: totalCount })}
+                <button id="btn-fish-import" class="btn-icon-sm" type="button" title="${escapeHtml(t("fishm.importTitle"))}">${t("fishm.importButton")}</button>
               </span>
             </div>
 
             <div style="margin-bottom: 10px; display:flex; gap:8px;">
-              <input id="fish-search-input" class="form-input" placeholder="Search keys by #channel, network or nick..." value="${escapeHtml(state.fishSearchQuery)}" style="font-family:var(--font-mono); font-size:12px; flex:1;" />
-              <select id="fish-mode-filter" class="form-input" style="width:auto;" title="Show keys of one mode">
-                <option value="" ${!state.fishModeFilter ? "selected" : ""}>All modes</option>
-                <option value="CBC" ${state.fishModeFilter === "CBC" ? "selected" : ""}>CBC only</option>
-                <option value="ECB" ${state.fishModeFilter === "ECB" ? "selected" : ""}>ECB only</option>
+              <input id="fish-search-input" class="form-input" placeholder="${escapeHtml(t("fishm.searchPh"))}" value="${escapeHtml(state.fishSearchQuery)}" style="font-family:var(--font-mono); font-size:12px; flex:1;" />
+              <select id="fish-mode-filter" class="form-input" style="width:auto;" title="${escapeHtml(t("fishm.modeTitle"))}">
+                <option value="" ${!state.fishModeFilter ? "selected" : ""}>${t("fishm.modeAll")}</option>
+                <option value="CBC" ${state.fishModeFilter === "CBC" ? "selected" : ""}>${t("fishm.modeCbc")}</option>
+                <option value="ECB" ${state.fishModeFilter === "ECB" ? "selected" : ""}>${t("fishm.modeEcb")}</option>
               </select>
             </div>
 
@@ -6135,11 +6177,11 @@ function renderFishModal() {
               <table class="fish-table">
                 <thead>
                   <tr>
-                    <th style="width:34%;">Section / Target</th>
-                    <th style="width:8%;">Mode</th>
-                    <th style="width:32%;">Decrypted Key</th>
-                    <th style="width:14%;">Date</th>
-                    <th style="width:12%; text-align:right;">Actions</th>
+                    <th style="width:34%;">${t("fishm.colTarget")}</th>
+                    <th style="width:8%;">${t("fishm.colMode")}</th>
+                    <th style="width:32%;">${t("fishm.colKey")}</th>
+                    <th style="width:14%;">${t("fishm.colDate")}</th>
+                    <th style="width:12%; text-align:right;">${t("fishm.colActions")}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -6194,7 +6236,7 @@ function attachFishModalHandlers() {
       state.quickFishMode = e.target.value === "ecb" ? "ecb" : "cbc";
       const statusEl = document.getElementById("fish-quick-status");
       if (statusEl && state.quickTarget && state.quickKey) {
-        statusEl.textContent = `Key configured · ${state.quickFishMode.toUpperCase()}`;
+        statusEl.textContent = t("fishm.keyConfigured", { mode: state.quickFishMode.toUpperCase() });
       }
     });
   }
@@ -6205,10 +6247,10 @@ function attachFishModalHandlers() {
     btnToggleVis.addEventListener("click", () => {
       if (keyInput.type === "password") {
         keyInput.type = "text";
-        btnToggleVis.textContent = "Hide";
+        btnToggleVis.textContent = t("fishm.hide");
       } else {
         keyInput.type = "password";
-        btnToggleVis.textContent = "Show";
+        btnToggleVis.textContent = t("fishm.show");
       }
     });
   }
@@ -6221,7 +6263,7 @@ function attachFishModalHandlers() {
       keyInput.value = generated;
       keyInput.type = "text";
       state.quickKey = generated;
-      if (btnToggleVis) btnToggleVis.textContent = "Hide";
+      if (btnToggleVis) btnToggleVis.textContent = t("fishm.hide");
     });
   }
 
@@ -6234,7 +6276,7 @@ function attachFishModalHandlers() {
       if (!target || !key) return;
       const storedKey = formatFishKey(key, state.quickFishMode);
 
-      btnSave.textContent = "Saving...";
+      btnSave.textContent = t("fishm.saving");
       if (isTauri) {
         try {
           await invoke("save_fish_key_entry", { network: state.quickNetwork || state.active_network, target, key: storedKey });
@@ -6321,13 +6363,13 @@ function attachTableEntryHandlers() {
         keyInput.value = parsedKey.key;
         keyInput.type = "text";
         const btnToggleVis = document.getElementById("btn-toggle-key-vis");
-        if (btnToggleVis) btnToggleVis.textContent = "Hide";
+        if (btnToggleVis) btnToggleVis.textContent = t("fishm.hide");
         keyInput.focus();
       }
       if (modeInput) modeInput.value = parsedKey.mode;
       const statusEl = document.getElementById("fish-quick-status");
       if (statusEl) {
-        statusEl.textContent = `Key loaded · ${parsedKey.mode.toUpperCase()}`;
+        statusEl.textContent = t("fishm.keyLoaded", { mode: parsedKey.mode.toUpperCase() });
         statusEl.style.color = "var(--accent)";
       }
     });
@@ -6358,7 +6400,7 @@ function attachTableEntryHandlers() {
         try {
           await navigator.clipboard.writeText(k);
           const orig = span.textContent;
-          span.textContent = "COPIED!";
+          span.textContent = t("fishm.copied");
           setTimeout(() => { span.textContent = orig; }, 1000);
         } catch (e) {
           span.textContent = "••••••••••••";
@@ -6394,43 +6436,43 @@ function renderConnectModal() {
   container.innerHTML = `
     <div class="modal-overlay">
       <div class="modal-card">
-        <h2 class="modal-title">Connect to IRC Network</h2>
+        <h2 class="modal-title">${t("conn.title")}</h2>
         <div id="modal-connect-error" class="form-error" role="alert" hidden></div>
         <div class="form-group">
-          <label class="form-label">Network Name</label>
+          <label class="form-label">${t("conn.network")}</label>
           <input id="modal-network" class="form-input" value="net-one" />
         </div>
         <div class="form-group">
-          <label class="form-label">Server Host</label>
+          <label class="form-label">${t("conn.host")}</label>
           <input id="modal-host" class="form-input" value="irc.example.invalid" />
         </div>
         <div class="form-group">
-          <label class="form-label">Port</label>
+          <label class="form-label">${t("conn.port")}</label>
           <input id="modal-port" type="number" class="form-input" value="59000" />
         </div>
         <div class="form-group">
-          <label class="form-label">Nickname</label>
+          <label class="form-label">${t("conn.nick")}</label>
           <input id="modal-nick" class="form-input" value="Ferric" />
         </div>
         <div class="form-group">
-          <label class="form-label">Password</label>
+          <label class="form-label">${t("conn.password")}</label>
           <input id="modal-pass" type="password" class="form-input" value="" />
         </div>
         <div class="form-group" style="display:flex; align-items:center; gap:8px;">
           <input id="modal-tls" type="checkbox" checked />
-          <label for="modal-tls" class="form-label" style="margin:0;">Use TLS / SSL</label>
+          <label for="modal-tls" class="form-label" style="margin:0;">${t("conn.tls")}</label>
         </div>
         <div class="form-group">
-          <label class="form-label" for="modal-tls-fp">Certificate fingerprint (only for a self-signed certificate)</label>
+          <label class="form-label" for="modal-tls-fp">${t("conn.fpLabel")}</label>
           <div style="display:flex; gap:8px;">
-            <input id="modal-tls-fp" type="text" class="form-input" placeholder="SHA-256, 64 hex digits" autocomplete="off" spellcheck="false" />
-            <button id="modal-tls-fetch" type="button" class="btn btn-secondary">Fetch</button>
+            <input id="modal-tls-fp" type="text" class="form-input" placeholder="${escapeHtml(t("conn.fpPh"))}" autocomplete="off" spellcheck="false" />
+            <button id="modal-tls-fetch" type="button" class="btn btn-secondary">${t("conn.fetch")}</button>
           </div>
-          <div style="font-size:12px; opacity:0.7; margin-top:4px;">Fetch reads the fingerprint the server shows. Compare it with the value from the server admin before you connect: a fetched value is not verified.</div>
+          <div style="font-size:12px; opacity:0.7; margin-top:4px;">${t("conn.fpHint")}</div>
         </div>
         <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:20px;">
-          <button id="modal-cancel" class="btn btn-secondary">Cancel</button>
-          <button id="modal-connect" class="btn btn-primary">Connect</button>
+          <button id="modal-cancel" class="btn btn-secondary">${t("common.cancel")}</button>
+          <button id="modal-connect" class="btn btn-primary">${t("conn.connect")}</button>
         </div>
       </div>
     </div>
@@ -6444,14 +6486,14 @@ function renderConnectModal() {
   document.getElementById("modal-tls-fetch").addEventListener("click", async () => {
     const error = document.getElementById("modal-connect-error");
     if (!isTauri) {
-      error.textContent = "Certificate fingerprints are available in the desktop app.";
+      error.textContent = t("conn.fpDesktopOnly");
       error.hidden = false;
       return;
     }
     const host = document.getElementById("modal-host").value.trim();
     const port = parseInt(document.getElementById("modal-port").value, 10);
     if (!host || !Number.isInteger(port) || port < 1 || port > 65535) {
-      error.textContent = "Enter a host and a port first.";
+      error.textContent = t("conn.needHostPort");
       error.hidden = false;
       return;
     }
@@ -6463,7 +6505,7 @@ function renderConnectModal() {
       const fingerprint = await invoke("tls_fingerprint", { host, port, ...proxy.args });
       document.getElementById("modal-tls-fp").value = fingerprint;
     } catch (err) {
-      error.textContent = `Could not read the certificate: ${String(err)}`;
+      error.textContent = t("conn.certFailed", { error: translateBackend(err) });
       error.hidden = false;
     }
   });
@@ -6480,13 +6522,13 @@ function renderConnectModal() {
     const connectButton = document.getElementById("modal-connect");
 
     if (!netName || !host || !nick || !Number.isInteger(port) || port < 1 || port > 65535) {
-      error.textContent = "Enter a network name, server, nickname, and a port from 1 to 65535.";
+      error.textContent = t("conn.needFields");
       error.hidden = false;
       return;
     }
 
     if (!isTauri) {
-      error.textContent = "Server connections are available in the desktop app.";
+      error.textContent = t("conn.desktopOnly");
       error.hidden = false;
       return;
     }
@@ -6500,7 +6542,7 @@ function renderConnectModal() {
 
     error.hidden = true;
     connectButton.disabled = true;
-    connectButton.textContent = "Connecting…";
+    connectButton.textContent = t("conn.connecting");
     try {
       await invoke("connect_network", {
         ...proxy.args,
@@ -6520,12 +6562,12 @@ function renderConnectModal() {
       renderModal();
       await syncFromBackend();
     } catch (err) {
-      error.textContent = `Connection failed: ${String(err)}`;
+      error.textContent = t("conn.failed", { error: translateBackend(err) });
       error.hidden = false;
     } finally {
       if (connectButton.isConnected) {
         connectButton.disabled = false;
-        connectButton.textContent = "Connect";
+        connectButton.textContent = t("conn.connect");
       }
     }
   });
@@ -6533,6 +6575,17 @@ function renderConnectModal() {
 
 // App Initialization
 mountAppShell();
+
+// A language change redraws everything that carries text: the static shell, every cached
+// region, the message rows, and the dialog that is open.
+onLanguageChange(() => {
+  applyI18n(document);
+  for (const key of Object.keys(rendered)) rendered[key] = null;
+  rowHtmlCache.clear();
+  render();
+  renderModal();
+  redrawChannelCentral();
+});
 
 async function initTauri() {
   if (isTauri) {
@@ -6610,7 +6663,7 @@ async function initTauri() {
         loadActiveHistory();
       } catch (err) {
         console.warn("Auto load_connectd error:", err);
-        pushStatusNotice(state.active_network, String(err?.message || err));
+        pushStatusNotice(state.active_network, translateBackend(err));
       }
     } catch (e) {
       console.warn("Tauri API init failed:", e);

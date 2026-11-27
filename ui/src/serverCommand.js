@@ -56,11 +56,9 @@ export function parseServerArgs(args) {
   }
 
   // host, optionally followed by :port and :password in one word.
-  if (positional[0].startsWith("::")) {
-    return { ok: false, error: "IPv6 addresses are not supported in /server yet." };
-  }
+  if (positional[0].startsWith("::")) return failure("ipv6", "IPv6 addresses are not supported in /server yet.");
   const pieces = positional[0].split(":");
-  if (pieces.length > 3) return { ok: false, error: "IPv6 addresses are not supported in /server yet." };
+  if (pieces.length > 3) return failure("ipv6", "IPv6 addresses are not supported in /server yet.");
   const host = pieces[0];
   let portToken = pieces[1] || null;
   let password = pieces[2] || null;
@@ -74,18 +72,19 @@ export function parseServerArgs(args) {
     next += 1;
   }
   if (positional.length > next) {
-    return { ok: false, error: `Too many arguments for /server: ${positional.slice(next).join(" ")}` };
+    const extra = positional.slice(next).join(" ");
+    return failure("tooMany", `Too many arguments for /server: ${extra}`, { args: extra });
   }
-  if (!host) return { ok: false, error: "Use /server <host> [port] [password]." };
+  if (!host) return failure("usage", "Use /server <host> [port] [password].");
 
   let port = null;
   if (portToken !== null) {
     const match = PORT_TOKEN.exec(portToken);
-    if (!match) return { ok: false, error: `Not a port: ${portToken}` };
+    if (!match) return failure("notPort", `Not a port: ${portToken}`, { port: portToken });
     if (match[1] === "*") return refuse("the * port prefix (STARTTLS)");
     if (match[1] === "+") tls = true;
     port = Number(match[2]);
-    if (port < 1 || port > 65535) return { ok: false, error: `Port out of range: ${port}` };
+    if (port < 1 || port > 65535) return failure("portRange", `Port out of range: ${port}`, { port });
   }
 
   return {
@@ -99,8 +98,14 @@ export function parseServerArgs(args) {
   };
 }
 
+// `error` is the English text; `errorKey` and `errorParams` let the interface translate it
+// (message key `server.err.<errorKey>`).
+function failure(errorKey, error, errorParams = {}) {
+  return { ok: false, error, errorKey, errorParams };
+}
+
 function refuse(what) {
-  return { ok: false, error: `/server ${what} is not supported in Ferric yet.` };
+  return failure("unsupported", `/server ${what} is not supported in Ferric yet.`, { what });
 }
 
 // Connection settings for one server. -i sets the nick and the ident (the part of the e-mail

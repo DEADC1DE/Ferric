@@ -667,6 +667,7 @@ export default {
     "opt.languageHint": "Takes effect immediately.",
     "opt.help": "Help",
     "opt.helpText": "Options: {page}\nSettings configured here match the built-in defaults and persist across sessions.",
+    "opt.minimizeToTray": "Minimize to system tray",
 
     // optTree
     "optTree.connect": "Connect",
