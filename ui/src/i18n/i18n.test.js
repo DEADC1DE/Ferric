@@ -1,12 +1,25 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import en from "./locales/en.js";
-import de from "./locales/de.js";
 import { BACKEND_ERRORS } from "./backendErrors.js";
 import { t, tp, has, setLanguage, getLanguage, matchLanguage, translateBackend, getAvailableLanguages } from "./index.js";
 
-const LOCALES = { en, de };
+// Every file in locales/ is checked, so a new language is covered without editing this test.
+const localesDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "locales");
+const LOCALES = {};
+for (const file of fs.readdirSync(localesDir).filter((f) => f.endsWith(".js"))) {
+  LOCALES[file.replace(/\.js$/, "")] = (await import(path.join(localesDir, file))).default;
+}
 const placeholders = (text) => [...String(text).matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort();
+
+test("every file in locales/ is registered and named after its code", () => {
+  const registered = getAvailableLanguages().map((l) => l.code).sort();
+  assert.deepEqual(Object.keys(LOCALES).sort(), registered, "add the new file to LOCALES in index.js");
+  for (const [name, locale] of Object.entries(LOCALES)) assert.equal(locale.code, name);
+});
 
 test("every language has the keys of English and no others", () => {
   const base = Object.keys(en.messages);
@@ -57,7 +70,6 @@ test("language matching follows the system list, then the base language", () => 
   assert.equal(matchLanguage(["fr", "de-CH"]), "de");
   assert.equal(matchLanguage(["fr"]), "en");
   assert.equal(matchLanguage([]), "en");
-  assert.deepEqual(getAvailableLanguages().map((l) => l.code).sort(), ["de", "en"]);
 });
 
 test("backend errors are translated by their English wording", () => {

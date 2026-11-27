@@ -4723,7 +4723,11 @@ async function applyQueryAutoKeyxSetting() {
 async function applyMinimizeToTraySetting() {
   if (!isTauri) return;
   try {
-    await invoke("set_minimize_to_tray", { value: !!appOptions.minimizeToTray });
+    await invoke("set_minimize_to_tray", {
+      value: !!appOptions.minimizeToTray,
+      showLabel: t("tray.show"),
+      quitLabel: t("tray.quit"),
+    });
   } catch (err) {
     console.warn("set_minimize_to_tray failed:", err);
   }
@@ -6585,6 +6589,8 @@ onLanguageChange(() => {
   render();
   renderModal();
   redrawChannelCentral();
+  // The tray menu belongs to the backend, so it gets its new labels from here.
+  void applyMinimizeToTraySetting();
 });
 
 async function initTauri() {
