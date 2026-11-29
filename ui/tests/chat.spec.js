@@ -69,3 +69,10 @@ test("color dialog can be cancelled", async ({ page }) => {
   await page.locator("#btn-colors-cancel").click();
   await expect(page.locator("#colors-modal-backdrop")).toHaveCount(0);
 });
+
+test("the light theme shows chat text in a dark color until a scheme is picked", async ({ page }) => {
+  await page.evaluate(() => localStorage.setItem("ferric-theme", "light"));
+  await page.reload();
+  const text = page.locator(".msg-row.kind-chat .msg-content").first();
+  await expect(text).toHaveCSS("color", "rgb(0, 0, 0)");
+});

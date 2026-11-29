@@ -175,6 +175,17 @@ export function initColorSchemes() {
   applyActiveColorScheme();
 }
 
+/** Until the user saves a scheme, the light theme uses Classic (dark text) and the dark theme 4400. */
+export function followThemeScheme(theme) {
+  try {
+    if (localStorage.getItem(STORAGE_ACTIVE_SCHEME_KEY)) return;
+  } catch { }
+  const name = theme === "light" ? "Classic" : "4400";
+  if (!colorSchemes[name] || activeSchemeName === name) return;
+  activeSchemeName = name;
+  applyActiveColorScheme();
+}
+
 export function getActiveSchemeName() {
   return activeSchemeName;
 }
