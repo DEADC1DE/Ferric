@@ -83,6 +83,7 @@ Rust core · Tauri 2 shell · Windows and Linux
 | **Python scripts** | `.py` scripts run in a Python runtime. Ferric uses a `python` folder next to `ferric-app.exe` if it exists, otherwise the Python found on your `PATH`. |
 | **Server manager** | **Tools → Server manager…** is the one place for your servers: add, edit, reorder, name, enable, disable, or delete them. **Master password…** sets, changes, or removes the master password. A save is refused when the list changed since it was opened. |
 | **RSS ticker** | Optional headline ticker in the toolbar: a fixed set of headlines (default, three at a time) or a scrolling ticker. Feeds go through your proxy settings. |
+| **Languages** | English and German built in. **Options → Display → Language** follows the system language or a fixed one, imports a language file (JSON) after checking it, exports an English template for translators, and removes an imported language. The picker shows how much of each language is translated; missing texts fall back to English. |
 | **Interface** | Per-area fonts (**View → Font…**), an optional nick list, a Switchbar toggle, a notes window, and minimize to tray. |
 
 <details>
@@ -231,6 +232,8 @@ Ferric keeps your servers and FiSH keys in one file:
 3. The app configuration folder of your Windows user account.
 
 Ferric never searches the working directory or parent folders. `ferric.db` is created in `Scripts\` of the project folder on the first start.
+
+Imported languages live in the `languages` folder next to `ferric-app.exe`, one `<code>.json` file each.
 
 Next to `ferric.db` Ferric keeps two small files: `ferric-tls-pins.txt` (pinned certificate fingerprints) and `loaded-scripts.txt` (scripts to load at start).
 
