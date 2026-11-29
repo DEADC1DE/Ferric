@@ -18,7 +18,10 @@ use aes_gcm::{Aes256Gcm, Nonce};
 use rusqlite::{params, Connection, OptionalExtension};
 use zeroize::Zeroizing;
 
-use crate::config_loader::{load_server_meta, server_meta_key, ConfigServerEntry, ServerMeta};
+use crate::config_loader::{
+    blow_key_map, current_date_str, list_blow_ini_entries, load_server_meta, server_meta_key, BlowEntry,
+    ConfigServerEntry, ServerMeta,
+};
 use crate::server_list::{check_row, rows_from_text, ServerRow};
 
 const CHECK_TEXT: &[u8] = b"ferric master password check";
@@ -65,7 +68,9 @@ impl ServerStore {
                 position INTEGER NOT NULL, host TEXT NOT NULL, port INTEGER NOT NULL,
                 use_tls INTEGER NOT NULL, password BLOB, nick TEXT NOT NULL, altnick TEXT NOT NULL,
                 username TEXT NOT NULL, realname TEXT NOT NULL, name TEXT NOT NULL DEFAULT '',
-                enabled INTEGER NOT NULL DEFAULT 1);",
+                enabled INTEGER NOT NULL DEFAULT 1);
+             CREATE TABLE IF NOT EXISTS fish_keys (
+                section TEXT PRIMARY KEY COLLATE NOCASE, key BLOB NOT NULL, date TEXT NOT NULL);",
         )?;
         Ok(ServerStore { conn, key: None })
     }
@@ -123,6 +128,7 @@ impl ServerStore {
         }
         let new = new.filter(|p| !p.is_empty());
         let rows = self.rows()?;
+        let fish = self.fish_entries()?;
         let tx_key = match new {
             Some(master) => {
                 let mut salt = [0u8; 16];
@@ -144,6 +150,10 @@ impl ServerStore {
                 let stored = self.seal(row.password.as_deref())?;
                 self.conn.execute("UPDATE servers SET password = ?1 WHERE position = ?2", params![stored, i as i64])?;
             }
+            for e in &fish {
+                let stored = self.seal(Some(&e.key))?;
+                self.conn.execute("UPDATE fish_keys SET key = ?1 WHERE section = ?2", params![stored, e.section])?;
+            }
             self.bump()?;
             Ok(())
         })();
@@ -151,9 +161,13 @@ impl ServerStore {
         result
     }
 
-    /// For a forgotten master password: removes it and every stored password. The servers stay.
+    /// For a forgotten master password: removes it, every stored server password and every FiSH
+    /// key, which cannot be read without it. The servers stay.
     pub fn forget_master(&mut self) -> R<()> {
-        self.conn.execute_batch("BEGIN; DELETE FROM meta WHERE key IN ('salt', 'check'); UPDATE servers SET password = NULL; COMMIT;")?;
+        self.conn.execute_batch(
+            "BEGIN; DELETE FROM meta WHERE key IN ('salt', 'check'); UPDATE servers SET password = NULL;
+             DELETE FROM fish_keys; COMMIT;",
+        )?;
         self.key = None;
         self.bump()?;
         Ok(())
@@ -334,6 +348,102 @@ impl ServerStore {
     }
 }
 
+/// What a blow.ini import found, or did. `added`, `same` and `different` count the file's keys
+/// against the stored ones; `cbc` and `ecb` count the file's keys by mode.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
+pub struct FishImport {
+    pub path: String,
+    pub total: usize,
+    pub added: usize,
+    pub same: usize,
+    pub different: usize,
+    pub cbc: usize,
+    pub ecb: usize,
+    /// True when the file was deleted after the import.
+    pub removed: bool,
+}
+
+impl ServerStore {
+    /// The FiSH keys, decrypted, in section order. A CBC key keeps its `cbc:` prefix.
+    pub fn fish_entries(&self) -> R<Vec<BlowEntry>> {
+        if self.is_locked()? {
+            return Err(StoreError::Locked);
+        }
+        let mut stmt = self.conn.prepare("SELECT section, key, date FROM fish_keys ORDER BY section COLLATE NOCASE")?;
+        let raw = stmt
+            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?, r.get::<_, String>(2)?)))?
+            .collect::<Result<Vec<_>, _>>()?;
+        raw.into_iter()
+            .map(|(section, key, date)| {
+                let target = section.split_once(':').map_or(section.as_str(), |(_, t)| t).to_string();
+                Ok(BlowEntry { target, key: self.open_secret(Some(key))?.unwrap_or_default(), section, date })
+            })
+            .collect()
+    }
+
+    /// The keys for the connections, as `parse_blow_ini` gives them.
+    pub fn fish_key_map(&self) -> R<HashMap<String, String>> {
+        Ok(blow_key_map(self.fish_entries()?.into_iter().map(|e| (e.section, e.key))))
+    }
+
+    /// Stores or replaces one key; `section` is "network:target" or a bare target.
+    pub fn set_fish_key(&mut self, section: &str, key: &str) -> R<()> {
+        let section = section.trim();
+        if section.is_empty() || key.is_empty() {
+            return Err(StoreError::Other("A FiSH key needs a target and a key.".into()));
+        }
+        let sealed = self.seal(Some(key))?;
+        self.conn.execute(
+            "INSERT OR REPLACE INTO fish_keys (section, key, date) VALUES (?1, ?2, ?3)",
+            params![section, sealed, current_date_str()],
+        )?;
+        Ok(())
+    }
+
+    /// Removes one key. False when there was none.
+    pub fn delete_fish_key(&mut self, section: &str) -> R<bool> {
+        Ok(self.conn.execute("DELETE FROM fish_keys WHERE section = ?1", [section.trim()])? > 0)
+    }
+
+    /// Reads a blow.ini and counts its keys against the stored ones. With `apply` the new keys
+    /// are stored, and with `overwrite` also the ones that differ. With `remove`, the file is
+    /// deleted afterwards when every key of it is stored with the same value.
+    pub fn import_blow_ini(&mut self, path: &Path, apply: bool, overwrite: bool, remove: bool) -> R<FishImport> {
+        let file = list_blow_ini_entries(path).map_err(StoreError::Other)?;
+        let stored: HashMap<String, String> =
+            self.fish_entries()?.into_iter().map(|e| (e.section.to_lowercase(), e.key)).collect();
+        let mut report = FishImport { path: path.display().to_string(), total: file.len(), ..Default::default() };
+        for e in &file {
+            if e.key.starts_with("cbc:") {
+                report.cbc += 1;
+            } else {
+                report.ecb += 1;
+            }
+            let (store, count) = match stored.get(&e.section.to_lowercase()) {
+                None => (true, &mut report.added),
+                Some(k) if *k == e.key => (false, &mut report.same),
+                Some(_) => (overwrite, &mut report.different),
+            };
+            *count += 1;
+            if apply && store {
+                self.set_fish_key(&e.section, &e.key)?;
+                if !e.date.is_empty() {
+                    self.conn.execute("UPDATE fish_keys SET date = ?1 WHERE section = ?2", params![e.date, e.section])?;
+                }
+            }
+        }
+        if apply && remove {
+            let now: HashMap<String, String> =
+                self.fish_entries()?.into_iter().map(|e| (e.section.to_lowercase(), e.key)).collect();
+            if file.iter().all(|e| now.get(&e.section.to_lowercase()) == Some(&e.key)) {
+                fs::remove_file(path).map_err(|e| StoreError::Other(format!("cannot remove {}: {e}", path.display())))?;
+                report.removed = true;
+            }
+        }
+        Ok(report)
+    }
+}
+
 /// The old order file next to `connectd.mrc`.
 pub fn order_file_of(connectd: &Path) -> PathBuf {
     connectd.with_file_name("ferric-servers.txt")
@@ -450,6 +560,51 @@ mod tests {
         let rows = s.rows().unwrap();
         s.save_rows(&rows, Some(s.revision().unwrap())).unwrap();
         assert_eq!(s.order().unwrap()[0].name, "Bee");
+    }
+
+    #[test]
+    fn fish_keys_import_encrypt_and_forget() {
+        let dir = temp_dir("fish");
+        let ini = dir.join("blow.ini");
+        let enc = crate::crypto::fish::encrypt_ini_key;
+        fs::write(
+            &ini,
+            format!(
+                "[FiSH]\r\nprocess_incoming=1\r\n[net:#a]\r\nkey={}\r\ncbc=1\r\ndate=01.01.2026\r\n[net:#b]\r\nkey={}\r\n[Nick]\r\nkey={}\r\n",
+                enc("one"),
+                enc("two"),
+                enc("cbc:three")
+            ),
+        )
+        .unwrap();
+        let db = dir.join("ferric.db");
+        let mut s = ServerStore::open(&db).unwrap();
+        s.set_fish_key("net:#b", "old").unwrap();
+
+        let preview = s.import_blow_ini(&ini, false, false, true).unwrap();
+        assert_eq!((preview.total, preview.added, preview.same, preview.different, preview.cbc, preview.ecb, preview.removed), (3, 2, 0, 1, 2, 1, false));
+        assert_eq!(s.fish_entries().unwrap().len(), 1, "a preview stores nothing");
+
+        let kept = s.import_blow_ini(&ini, true, false, true).unwrap();
+        assert!(!kept.removed, "a differing key keeps the file");
+        assert_eq!(s.fish_key_map().unwrap()["net:#b"], "old");
+        let done = s.import_blow_ini(&ini, true, true, true).unwrap();
+        assert!(done.removed && !ini.exists());
+        let map = s.fish_key_map().unwrap();
+        assert_eq!((map["net:#a"].as_str(), map["net:#b"].as_str(), map["nick"].as_str()), ("cbc:one", "two", "cbc:three"));
+        assert_eq!(s.fish_entries().unwrap()[0].date, "01.01.2026");
+
+        s.set_master(None, Some("pw")).unwrap();
+        let c = Connection::open(&db).unwrap();
+        let raw: Vec<u8> = c.query_row("SELECT key FROM fish_keys WHERE section = 'net:#b'", [], |r| r.get(0)).unwrap();
+        assert!(!raw.windows(3).any(|w| w == b"two"));
+        let mut locked = ServerStore::open(&db).unwrap();
+        assert_eq!(locked.fish_key_map(), Err(StoreError::Locked));
+        locked.unlock("pw").unwrap();
+        assert_eq!(locked.fish_key_map().unwrap()["net:#b"], "two");
+        assert!(locked.delete_fish_key("NET:#B").unwrap());
+        locked.forget_master().unwrap();
+        assert!(locked.fish_entries().unwrap().is_empty());
     }
 
     #[test]

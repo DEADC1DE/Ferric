@@ -267,10 +267,16 @@ fn blow_sections(content: &str) -> Vec<BlowSection> {
 pub fn parse_blow_ini<P: AsRef<Path>>(path: P) -> Result<HashMap<String, String>, String> {
     let _read = BLOW_INI_LOCK.read().unwrap_or_else(|e| e.into_inner());
     let content = read_blow_ini_text(path.as_ref())?;
+    Ok(blow_key_map(blow_sections(&content).into_iter().map(|s| (s.name, s.key))))
+}
+
+/// The keys by lowercase section name, plus a bare-target fallback when every bare `[target]`
+/// section of that target has the same key. Lookups try "network:target" before "target".
+pub fn blow_key_map(sections: impl IntoIterator<Item = (String, String)>) -> HashMap<String, String> {
     let mut keys = HashMap::new();
     let mut unscoped_candidates: HashMap<String, Option<String>> = HashMap::new();
 
-    for BlowSection { name, key, .. } in blow_sections(&content) {
+    for (name, key) in sections {
         // Format can be [Network:#channel] or [#channel] or [Nick]
         let section = name.to_lowercase();
         let target = section.split_once(':').map_or(section.as_str(), |(_, t)| t).to_string();
@@ -299,8 +305,7 @@ pub fn parse_blow_ini<P: AsRef<Path>>(path: P) -> Result<HashMap<String, String>
             keys.insert(target, key);
         }
     }
-
-    Ok(keys)
+    keys
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]

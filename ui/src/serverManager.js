@@ -269,7 +269,7 @@ async function submitForm() {
 async function onAction(action, index) {
   if (action === "reload") return reload();
   if (action === "forget") {
-    if (!window.confirm("Remove the master password and all stored server passwords? The servers stay; you enter their passwords again.")) return;
+    if (!window.confirm("Remove the master password, all stored server passwords and all FiSH keys? The servers stay; you enter their passwords and keys again.")) return;
     try {
       await call("forget_server_master");
       await reload();

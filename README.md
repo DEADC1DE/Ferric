@@ -38,7 +38,7 @@ Rust core · Tauri 2 shell · Windows and Linux
 
 ## Why Ferric
 
-- **Your setup, imported once.** Drop your `connectd.mrc` into `Scripts`: Ferric moves its servers into its own database and deletes the file. FiSH keys come from `blow.ini` as they are.
+- **Your setup, imported once.** Drop your `connectd.mrc` into `Scripts` and keep your `blow.ini`: Ferric moves servers and FiSH keys into its own database, CBC and ECB modes included, and deletes the plain-text files.
 - **Passwords under lock, if you want.** Set a master password and server passwords are stored encrypted; leave it unset and they are stored as they are. Your choice, on Windows and Linux alike.
 - **Encrypted by key.** Messages to a target with a stored FiSH key go out encrypted (ECB or CBC); incoming ones are decrypted. DH1080 key exchange for queries.
 - **Four looks, one switch.** Fluent Dark, Fluent Light, Classic Dark and Classic Light, or follow the system's dark mode.
@@ -74,7 +74,7 @@ Rust core · Tauri 2 shell · Windows and Linux
 | **Themes** | **Options → Themes**: Fluent Dark, Fluent Light, Classic Dark, and Classic Light, or follow the system's dark mode. The chat colors follow the theme until you pick a color scheme in **Colors…** (Alt+K). |
 | **Channel Central** | Double-click the topic bar or an empty part of the chat: topic with history, channel modes, and the ban, exception and invite lists. |
 | **TLS** | Options → Connect: **Allow self-signed certificates** (on by default) and **Reject invalid certificates** (off by default; it also refuses self-signed ones). A self-signed certificate is trusted on the first connect and its fingerprint is stored. Later connects are refused if the certificate changed. See [Security](#security). |
-| **FiSH** | ECB by default. A key stored with the `cbc:` prefix sends in CBC. Incoming CBC messages are recognized by their `+OK *` or `mcps *` prefix, independent of the key. Key exchange via DH1080 for private queries. Manage keys in **Tools → FiSH key manager…** or with `/fish`, `/keys`, and `/delkey`. |
+| **FiSH** | ECB by default. A key stored with the `cbc:` prefix sends in CBC. Incoming CBC messages are recognized by their `+OK *` or `mcps *` prefix, independent of the key. Key exchange via DH1080 for private queries. Manage keys in **Tools → FiSH key manager…** or with `/fish`, `/keys`, and `/delkey`. The key manager shows the mode of every key, filters by CBC or ECB, and imports any `blow.ini` with **Import blow.ini…**. |
 | **Context menus** | Right-click menus for the sidebar, the status window, channels, queries, the nick list, chat senders, and the menu bar. |
 | **Nick colors** | Nick list and chat names follow the channel mode (`~`, `&`, `@`, `%`, `+`), first match wins. |
 | **Queries** | Double-click a nick or use `/query <nick> [message]` to open a private conversation. `/close` or the close button ends it. |
@@ -100,8 +100,8 @@ Rust core · Tauri 2 shell · Windows and Linux
 | `/scriptload file` | Load a `.mrc` or `.py` file from the `Scripts` folder for this session. Invoke a loaded `.mrc` alias with `/name arguments`. Requires an active network and buffer. |
 | `/scriptunload file` | Unload a script loaded from that file in this session. |
 | `/connectd` (`/load`) | Connect the servers of the server list (imports a new `connectd.mrc` first). |
-| `/fish [target] key` (`/key`, `/keys`, `/blowfish`) | Store a FiSH key in `blow.ini`. Without arguments, opens the key manager. |
-| `/delkey [target]` | Delete a FiSH key from `blow.ini`. |
+| `/fish [target] key` (`/key`, `/keys`, `/blowfish`) | Store a FiSH key. Without arguments, opens the key manager. |
+| `/delkey [target]` | Delete a FiSH key. |
 
 Any other line that starts with `/` is sent to the server as a raw IRC command.
 
@@ -218,45 +218,50 @@ Then open the address Vite prints. Connecting, scripts and the key manager need 
 
 ## Configuration
 
-Ferric uses two files:
+Ferric keeps your servers and FiSH keys in one file:
 
 | File | Contents |
 |---|---|
-| `blow.ini` | FiSH keys. |
-| `Scripts\ferric.db` | The server list: servers, order, network names, start flags, and passwords. A SQLite database, written by the Server manager. |
+| `Scripts\ferric.db` | Servers, order, network names, start flags, server passwords, and FiSH keys. A SQLite database, written by the Server manager and the FiSH key manager. |
 
-Both files are looked up in the same places, in this order, and the first match wins:
+`ferric.db` sits next to where `connectd.mrc` used to be. An old `blow.ini` is looked up in these places, in this order, and the first match is imported:
 
 1. The folder in the `FERRIC_CONFIG_DIR` environment variable, if set.
 2. The Ferric project folder: the folder of `ferric-app.exe`, or two levels up when the executable runs from `target\release` (the repository root).
 3. The app configuration folder of your Windows user account.
 
-Ferric never searches the working directory or parent folders. `ferric.db` is created in `Scripts\` of the project folder on the first start; a missing `blow.ini` is created there on the first saved FiSH key.
+Ferric never searches the working directory or parent folders. `ferric.db` is created in `Scripts\` of the project folder on the first start.
 
 Next to `ferric.db` Ferric keeps two small files: `ferric-tls-pins.txt` (pinned certificate fingerprints) and `loaded-scripts.txt` (scripts to load at start).
 
-### Server passwords and the master password
+### Passwords, FiSH keys and the master password
 
 | | Without a master password | With a master password |
 |---|---|---|
-| Storage | Passwords are stored in `ferric.db` as they are. | Each password is encrypted with AES-256-GCM. The key is derived from your master password with Argon2id and kept in memory only. |
-| Start | Nothing to type. | Ferric asks for the master password before it connects or opens the Server manager. |
-| Forgotten | — | **Forgot master password…** in the Server manager removes it together with the stored passwords. The servers stay; enter their passwords again. |
+| Storage | Server passwords and FiSH keys are stored in `ferric.db` as they are. | Each server password and FiSH key is encrypted with AES-256-GCM. The key is derived from your master password with Argon2id and kept in memory only. |
+| Start | Nothing to type. | Ferric asks for the master password before it connects or opens the Server manager or the FiSH key manager. |
+| Forgotten | — | **Forgot master password…** in the Server manager removes it together with the stored server passwords and FiSH keys. The servers stay; enter their passwords and keys again. |
 
-Set, change, or remove it in **Tools → Server manager… → Master password…**. Removing it decrypts the passwords and stores them as they are again.
+Set, change, or remove it in **Tools → Server manager… → Master password…**. Removing it decrypts the passwords and keys and stores them as they are again.
 
 ### Moving from connectd.mrc
 
 Put a `connectd.mrc` into the `Scripts` folder and start Ferric or open the Server manager. Every `server -m` line is imported into `ferric.db`, with the order and names from an old `ferric-servers.txt`. When all lines are in the database, `connectd.mrc` and `ferric-servers.txt` are deleted, so no password stays behind in plain text. Servers that are in the list already are skipped.
+
+### Moving from blow.ini
+
+Ferric's own `blow.ini` (found as described above) is imported on the next start or when the FiSH key manager opens: new keys go into `ferric.db`, and the file is deleted once every key of it is stored. A key marked as CBC, with a `cbc:` prefix or a `cbc=1` line, stays CBC.
+
+To bring in keys from another `blow.ini`, use **Import blow.ini…** in the FiSH key manager. It first shows how many keys are new, already stored, or different, and how many are CBC and ECB. You then choose whether differing keys replace the stored ones and whether the file is deleted afterwards.
 
 > [!IMPORTANT]
 > These files can hold passwords and keys. Keep them out of the repository and never share them.
 
 ### Example files
 
-The `examples` folder has templates for both files. Copy them to the locations above and remove the `.example` ending:
+The `examples` folder has templates for both files. Copy them to the locations above and remove the `.example` ending; Ferric imports them on the next start:
 
-- `examples\connectd.mrc.example` becomes `Scripts\connectd.mrc` (imported on the next start)
+- `examples\connectd.mrc.example` becomes `Scripts\connectd.mrc`
 - `examples\blow.ini.example` becomes `blow.ini`
 
 Then edit the copies with your own servers and keys.
@@ -268,8 +273,8 @@ Then edit the copies with your own servers and keys.
 - **Certificates.** With **Allow self-signed certificates** on, a self-signed certificate is trusted on the first connect and its fingerprint is stored in `ferric-tls-pins.txt`. If that certificate changes later, the connect is refused until you remove the old pin. With **Reject invalid certificates** on, self-signed certificates are refused.
 - **Only keyed targets are encrypted.** A message is encrypted only when a FiSH key is stored for its target; everything else is plain IRC text.
 - **A failed encryption sends nothing.** If FiSH encryption fails, Ferric reports `FiSH encryption failed; message was not sent`.
-- **Server passwords.** With a master password they are encrypted in `ferric.db` (Argon2id and AES-256-GCM); without one they are stored as they are. An imported `connectd.mrc` is deleted after the import. See [Configuration](#configuration).
-- **Your files stay private.** `blow.ini`, `ferric.db`, and `ferric-tls-pins.txt` are local to your machine.
+- **Server passwords and FiSH keys.** With a master password they are encrypted in `ferric.db` (Argon2id and AES-256-GCM); without one they are stored as they are. An imported `connectd.mrc` or `blow.ini` is deleted after the import, so no key stays behind in plain text. See [Configuration](#configuration).
+- **Your files stay private.** `ferric.db` and `ferric-tls-pins.txt` are local to your machine.
 
 ---
 
@@ -278,8 +283,8 @@ Then edit the copies with your own servers and keys.
 ```mermaid
 flowchart LR
     subgraph files["Config and script files"]
-        blow["blow.ini<br/>FiSH keys"]
-        conn["Scripts/ferric.db<br/>server list"]
+        blow["blow.ini<br/>imported once"]
+        conn["Scripts/ferric.db<br/>servers and FiSH keys"]
         scripts["Scripts/*.mrc, *.py<br/>scripts"]
     end
     ui["ui/<br/>JavaScript + Vite"]
@@ -290,7 +295,7 @@ flowchart LR
     ui <-->|Tauri commands| app
     app --> core
     app -->|resolve paths| files
-    core -->|read and write| blow
+    core -->|import once| blow
     core -->|read and write| conn
     core -->|Scripts Editor| scripts
     core <-->|TCP or TLS| net
@@ -298,7 +303,7 @@ flowchart LR
 
 | Part | Role |
 |---|---|
-| `crates/ferric-core` | Connections, IRC protocol and formatting, TLS, FiSH, `blow.ini` parsing, the server database, script files. No Tauri dependency. |
+| `crates/ferric-core` | Connections, IRC protocol and formatting, TLS, FiSH, the database for servers and FiSH keys, `blow.ini` import, script files. No Tauri dependency. |
 | `crates/ferric-app` | The Tauri 2 desktop shell: finds the config files, runs the Python scripts, and exposes the core to the UI. |
 | `ui/` | The JavaScript interface, built with Vite. |
 

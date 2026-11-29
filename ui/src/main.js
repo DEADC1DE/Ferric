@@ -1,4 +1,5 @@
 import { unlockServers } from "./serverStore.js";
+import { askText } from "./textPrompt.js";
 import { renderSpansToHtml, parseIrcToHtml, sliceRawIrcText, sliceSpansToRawIrc, escapeHtml, IRC_COLORS } from "./utils/ircColors.js";
 import { fetchScriptMenuNodes, renderScriptMenuNodes, bindScriptMenuItems, runScriptMenuNode } from "./scriptMenus.js";
 import { icons } from "./icons.js";
@@ -453,6 +454,8 @@ const state = {
   optionsPage: "connect-options",
   optionsOpen: { connect: true, irc: true, sounds: true, mouse: true, dcc: true },
   fishKeysList: [],
+  // "", "CBC" or "ECB": the key manager shows keys of that mode only.
+  fishModeFilter: "",
   fishSearchQuery: "",
   currentBufferKey: null,
   fishStatusTarget: null,
@@ -4301,7 +4304,7 @@ async function openFishModal(initialTarget = null) {
 
   if (isTauri) {
     try {
-      state.fishKeysList = await invoke("get_fish_keys", {});
+      if (await unlockServers(invoke)) state.fishKeysList = await invoke("get_fish_keys", {});
     } catch (e) {
       console.error("Failed to load fish keys:", e);
     }
@@ -5979,18 +5982,80 @@ function renderOptionsModal() {
   });
 }
 
+// "CBC" for a key with the cbc: prefix, else "ECB".
+function fishKeyMode(key) {
+  return /^cbc:/i.test(key || "") ? "CBC" : "ECB";
+}
+
+// The keys the search text and the mode filter let through.
+function filteredFishKeys() {
+  const q = (state.fishSearchQuery || "").toLowerCase().trim();
+  return state.fishKeysList.filter((item) =>
+    (!q || item.target.toLowerCase().includes(q) || item.section.toLowerCase().includes(q))
+    && (!state.fishModeFilter || fishKeyMode(item.key) === state.fishModeFilter));
+}
+
+function fishRowsHtml(filtered) {
+  if (filtered.length === 0) {
+    return `<tr><td colspan="5" style="text-align:center; padding:20px; color:var(--text-dim);">No keys match search filter</td></tr>`;
+  }
+  return filtered.map((item) => `
+    <tr data-target="${escapeHtml(item.target)}" data-section="${escapeHtml(item.section)}">
+      <td>
+        <span style="color:var(--accent); font-weight:700;">${escapeHtml(item.section)}</span>
+      </td>
+      <td><span class="fish-mode-badge">${fishKeyMode(item.key)}</span></td>
+      <td>
+        <span class="key-code" data-key="${escapeHtml(item.key)}" title="Click to reveal / copy">••••••••••••</span>
+      </td>
+      <td style="color:var(--text-muted); font-size:11px;">${escapeHtml(item.date || "-")}</td>
+      <td style="text-align:right; white-space:nowrap;">
+        <button class="btn-icon-sm btn-edit-entry" data-target="${escapeHtml(item.target)}" data-key="${escapeHtml(item.key)}" title="Edit in form">Edit</button>
+        <button class="btn-icon-sm btn-copy-entry" data-key="${escapeHtml(item.key)}" title="Copy key">Copy</button>
+        <button class="btn-icon-sm btn-icon-danger btn-del-entry" data-target="${escapeHtml(item.section)}" title="Delete key">Delete</button>
+      </td>
+    </tr>`).join("");
+}
+
+// Import blow.ini…: counts the file's keys first, then stores them in ferric.db and offers to delete
+// the file, which holds the keys in plain text.
+async function importBlowIni() {
+  try {
+    const own = await invoke("import_blow_ini", { path: null, apply: false, overwrite: false, remove: false }).catch(() => null);
+    const path = await askText("blow.ini to import:", { value: own?.path || "" });
+    if (!path) return;
+    const report = await invoke("import_blow_ini", { path, apply: false, overwrite: false, remove: false });
+    if (report.total === 0) {
+      window.alert(`${report.path} has no FiSH keys.`);
+      return;
+    }
+    const summary = `${report.total} keys in ${report.path} (${report.cbc} CBC, ${report.ecb} ECB):\n`
+      + `${report.added} new, ${report.same} already stored, ${report.different} with a different key.`;
+    if (!window.confirm(`${summary}\n\nImport them?`)) return;
+    const overwrite = report.different > 0
+      && window.confirm(`Replace the ${report.different} stored keys that differ with the ones from the file?`);
+    let done = await invoke("import_blow_ini", { path, apply: true, overwrite, remove: false });
+    const allStored = overwrite || done.different === 0;
+    if (allStored && window.confirm(`Delete ${done.path}? It holds the keys in plain text.`)) {
+      done = await invoke("import_blow_ini", { path, apply: true, overwrite, remove: true });
+    }
+    state.fishKeysList = await invoke("get_fish_keys", {});
+    renderFishModal();
+    const statusEl = document.getElementById("fish-quick-status");
+    if (statusEl) statusEl.textContent = `Imported ${done.added} new key(s)${done.removed ? "; file deleted" : ""}.`;
+  } catch (e) {
+    window.alert(`Import failed: ${e?.message || e}`);
+  }
+}
+
 function renderFishModal() {
   if (!state.showFishModal) return;
   const container = document.getElementById("modal-container");
   if (!container) return;
 
-  const q = (state.fishSearchQuery || "").toLowerCase().trim();
-  const filtered = state.fishKeysList.filter(item => {
-    if (!q) return true;
-    return item.target.toLowerCase().includes(q) || item.section.toLowerCase().includes(q);
-  });
-
+  const filtered = filteredFishKeys();
   const totalCount = state.fishKeysList.length;
+  const cbcCount = state.fishKeysList.filter((item) => fishKeyMode(item.key) === "CBC").length;
 
   container.innerHTML = `
     <div class="modal-overlay" id="fish-modal-backdrop">
@@ -6050,45 +6115,35 @@ function renderFishModal() {
           <!-- All Keys Browser -->
           <div class="fish-section" style="flex:1; display:flex; flex-direction:column; min-height:0;">
             <div class="fish-section-title">
-              <span>All Configured Keys (${totalCount} in blow.ini)</span>
-              <span style="font-size:11px; color:var(--text-muted); text-transform:none;">
+              <span>All Configured Keys (${totalCount}: ${cbcCount} CBC, ${totalCount - cbcCount} ECB)</span>
+              <span style="font-size:11px; color:var(--text-muted); text-transform:none; display:flex; align-items:center; gap:8px;">
                 Showing ${filtered.length} of ${totalCount}
+                <button id="btn-fish-import" class="btn-icon-sm" type="button" title="Import the keys of a blow.ini">Import blow.ini…</button>
               </span>
             </div>
 
-            <div style="margin-bottom: 10px;">
-              <input id="fish-search-input" class="form-input" placeholder="Search keys by #channel, network or nick..." value="${escapeHtml(state.fishSearchQuery)}" style="font-family:var(--font-mono); font-size:12px;" />
+            <div style="margin-bottom: 10px; display:flex; gap:8px;">
+              <input id="fish-search-input" class="form-input" placeholder="Search keys by #channel, network or nick..." value="${escapeHtml(state.fishSearchQuery)}" style="font-family:var(--font-mono); font-size:12px; flex:1;" />
+              <select id="fish-mode-filter" class="form-input" style="width:auto;" title="Show keys of one mode">
+                <option value="" ${!state.fishModeFilter ? "selected" : ""}>All modes</option>
+                <option value="CBC" ${state.fishModeFilter === "CBC" ? "selected" : ""}>CBC only</option>
+                <option value="ECB" ${state.fishModeFilter === "ECB" ? "selected" : ""}>ECB only</option>
+              </select>
             </div>
 
             <div class="fish-table-container">
               <table class="fish-table">
                 <thead>
                   <tr>
-                    <th style="width:38%;">Section / Target</th>
-                    <th style="width:36%;">Decrypted Key</th>
+                    <th style="width:34%;">Section / Target</th>
+                    <th style="width:8%;">Mode</th>
+                    <th style="width:32%;">Decrypted Key</th>
                     <th style="width:14%;">Date</th>
                     <th style="width:12%; text-align:right;">Actions</th>
                   </tr>
                 </thead>
                 <tbody>
-                  ${filtered.length === 0 ? `
-                    <tr><td colspan="4" style="text-align:center; padding:20px; color:var(--text-dim);">No keys match search filter</td></tr>
-                  ` : filtered.map(item => `
-                    <tr data-target="${escapeHtml(item.target)}" data-section="${escapeHtml(item.section)}">
-                      <td>
-                        <span style="color:var(--accent); font-weight:700;">${escapeHtml(item.section)}</span>
-                      </td>
-                      <td>
-                        <span class="key-code" data-key="${escapeHtml(item.key)}" title="Click to reveal / copy">••••••••••••</span>
-                      </td>
-                      <td style="color:var(--text-muted); font-size:11px;">${escapeHtml(item.date || "-")}</td>
-                      <td style="text-align:right; white-space:nowrap;">
-                        <button class="btn-icon-sm btn-edit-entry" data-target="${escapeHtml(item.target)}" data-key="${escapeHtml(item.key)}" title="Edit in form">Edit</button>
-                        <button class="btn-icon-sm btn-copy-entry" data-key="${escapeHtml(item.key)}" title="Copy key">Copy</button>
-                        <button class="btn-icon-sm btn-icon-danger btn-del-entry" data-target="${escapeHtml(item.section)}" title="Delete key">Delete</button>
-                      </td>
-                    </tr>
-                  `).join("")}
+                  ${fishRowsHtml(filtered)}
                 </tbody>
               </table>
             </div>
@@ -6217,38 +6272,23 @@ function attachFishModalHandlers() {
     });
   }
 
+  document.getElementById("btn-fish-import")?.addEventListener("click", importBlowIni);
+  document.getElementById("fish-mode-filter")?.addEventListener("change", (e) => {
+    state.fishModeFilter = e.target.value;
+    renderFishModal();
+  });
+
   // Search filter
   const searchInput = document.getElementById("fish-search-input");
   if (searchInput) {
     searchInput.addEventListener("input", (e) => {
       state.fishSearchQuery = e.target.value;
       // Re-filter table body without re-rendering whole modal to preserve input focus
-      const q = state.fishSearchQuery.toLowerCase().trim();
-      const filtered = state.fishKeysList.filter(item => {
-        if (!q) return true;
-        return item.target.toLowerCase().includes(q) || item.section.toLowerCase().includes(q);
-      });
+      const filtered = filteredFishKeys();
 
       const tbody = container.querySelector(".fish-table tbody");
       if (tbody) {
-        tbody.innerHTML = filtered.length === 0 ? `
-          <tr><td colspan="4" style="text-align:center; padding:20px; color:var(--text-dim);">No keys match search filter</td></tr>
-        ` : filtered.map(item => `
-          <tr data-target="${escapeHtml(item.target)}" data-section="${escapeHtml(item.section)}">
-            <td>
-              <span style="color:var(--accent); font-weight:700;">${escapeHtml(item.section)}</span>
-            </td>
-            <td>
-              <span class="key-code" data-key="${escapeHtml(item.key)}" title="Click to reveal / copy">••••••••••••</span>
-            </td>
-            <td style="color:var(--text-muted); font-size:11px;">${escapeHtml(item.date || "-")}</td>
-            <td style="text-align:right; white-space:nowrap;">
-              <button class="btn-icon-sm btn-edit-entry" data-target="${escapeHtml(item.target)}" data-key="${escapeHtml(item.key)}" title="Edit in form">Edit</button>
-              <button class="btn-icon-sm btn-copy-entry" data-key="${escapeHtml(item.key)}" title="Copy key">Copy</button>
-              <button class="btn-icon-sm btn-icon-danger btn-del-entry" data-target="${escapeHtml(item.section)}" title="Delete key">Delete</button>
-            </td>
-          </tr>
-        `).join("");
+        tbody.innerHTML = fishRowsHtml(filtered);
         attachTableEntryHandlers();
       }
     });

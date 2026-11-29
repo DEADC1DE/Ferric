@@ -53,7 +53,7 @@ async function openTauriUi(page, { locked = false } = {}) {
       next_msg_id: 1,
       revision: 1,
     };
-    const store = { master: "pw", locked };
+    const store = { master: "pw", locked, fish: [{ section: "net:#old", target: "#old", key: "k1", date: "01.01.2026" }] };
     window.__testTauri = { calls: [], state, listeners, store };
     window.__TAURI_INTERNALS__ = {
       callbacks,
@@ -78,6 +78,15 @@ async function openTauriUi(page, { locked = false } = {}) {
         if (cmd === "load_connectd") {
           if (store.locked) throw new Error("LOCKED");
           return [];
+        }
+        if (cmd === "get_fish_keys") return structuredClone(store.fish);
+        if (cmd === "import_blow_ini") {
+          const report = { path: args.path || "C:\Ferric\blow.ini", total: 2, added: 1, same: 1, different: 0, cbc: 1, ecb: 1, removed: false };
+          if (args.apply && !store.fish.some((e) => e.section === "net:#new")) {
+            store.fish.push({ section: "net:#new", target: "#new", key: "cbc:k2", date: "29.11.2026" });
+          }
+          report.removed = Boolean(args.apply && args.remove);
+          return report;
         }
         if (cmd === "plugin:event|listen") {
           listeners.set(args.event, callbacks[args.handler]);
@@ -176,4 +185,23 @@ test("a locked server list asks for the master password before connecting on sta
   await page.locator(".text-prompt-input").press("Enter");
   await expect.poll(() => page.evaluate(() => window.__testTauri.calls.some((c) => c.cmd === "load_connectd"))).toBe(true);
   await expect(page.locator("#topic-title")).toHaveText("#room");
+});
+
+test("the key manager shows the mode of each key and imports a blow.ini", async ({ page }) => {
+  await openTauriUi(page);
+  page.on("dialog", (dialog) => dialog.accept());
+  await page.locator("#btn-open-fish").click();
+  await expect(page.locator(".fish-table tbody tr")).toHaveCount(1);
+  await expect(page.locator(".fish-mode-badge")).toHaveText(["ECB"]);
+
+  await page.locator("#btn-fish-import").click();
+  const input = page.locator(".text-prompt-input");
+  await expect(input).toHaveValue("C:\Ferric\blow.ini");
+  await input.press("Enter");
+  await expect(page.locator(".fish-mode-badge")).toHaveText(["ECB", "CBC"]);
+  const imports = await page.evaluate(() => window.__testTauri.calls.filter((c) => c.cmd === "import_blow_ini").map((c) => c.args));
+  expect(imports.at(-1)).toMatchObject({ apply: true, remove: true });
+
+  await page.locator("#fish-mode-filter").selectOption("CBC");
+  await expect(page.locator(".fish-table tbody tr")).toHaveCount(1);
 });
