@@ -2410,6 +2410,82 @@ async fn create_script_file(
     state.scripts.create(&name)
 }
 
+/// One problem of a script text, for the editor. All values are 1-based; `col` and `end_col`
+/// count characters. `col` 0 means the whole line.
+#[derive(serde::Serialize)]
+pub struct ScriptDiagnostic {
+    pub line: u32,
+    pub col: u32,
+    pub end_line: u32,
+    pub end_col: u32,
+    pub severity: String,
+    pub message: String,
+}
+
+/// The command and identifier names the editor offers for completion.
+#[derive(serde::Serialize)]
+pub struct ScriptWords {
+    pub commands: Vec<&'static str>,
+    pub identifiers: Vec<&'static str>,
+}
+
+/// Checks the text of a script as the editor holds it. Nothing is saved or loaded: a `.py`
+/// script is compiled by the interpreter that runs the scripts, anything else goes through
+/// the .mrc parser, so the editor reports what loading the script would report.
+#[tauri::command]
+async fn check_script_text(
+    name: String,
+    content: String,
+    state: State<'_, Arc<AppSharedState>>,
+) -> Result<Vec<ScriptDiagnostic>, String> {
+    ferric_core::validate_script_name(&name).map_err(|e| e.message)?;
+    if content.len() as u64 > ferric_core::script_files::MAX_SCRIPT_BYTES {
+        return Err("The text is larger than the 5 MB limit and was not checked.".to_string());
+    }
+    if is_python_script(&name) {
+        let diagnostics = state
+            .python_runtime
+            .lock()
+            .await
+            .check_syntax(&name, &content)
+            .await?;
+        return Ok(diagnostics
+            .into_iter()
+            .map(|d| ScriptDiagnostic {
+                line: d.line as u32,
+                col: d.col as u32,
+                end_line: d.end_line as u32,
+                end_col: d.end_col as u32,
+                severity: "error".to_string(),
+                message: d.message,
+            })
+            .collect());
+    }
+    Ok(ferric_core::mrc::check_script(&content)
+        .into_iter()
+        .map(|p| ScriptDiagnostic {
+            line: p.line as u32,
+            col: 0,
+            end_line: p.line as u32,
+            end_col: 0,
+            severity: match p.severity {
+                ferric_core::mrc::ProblemSeverity::Error => "error",
+                ferric_core::mrc::ProblemSeverity::Warning => "warning",
+            }
+            .to_string(),
+            message: p.message,
+        })
+        .collect())
+}
+
+#[tauri::command]
+fn script_words() -> ScriptWords {
+    ScriptWords {
+        commands: ferric_core::mrc::builtin_commands().to_vec(),
+        identifiers: ferric_core::mrc::builtin_identifiers().to_vec(),
+    }
+}
+
 /// The editor reports unsaved changes so closing the main window can ask first.
 #[tauri::command]
 fn set_scripts_dirty(dirty: bool, state: State<'_, Arc<AppSharedState>>) {
@@ -2964,6 +3040,8 @@ async fn main() {
             run_script_menu_item,
             write_script_file,
             create_script_file,
+            check_script_text,
+            script_words,
             set_scripts_dirty,
             exit_after_script_prompt,
             set_fullscreen,

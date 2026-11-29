@@ -36,3 +36,4 @@ pub use limits::Limits;
 pub use runtime::{
     EchoTarget, Effect, HaltStatus, Notice, RunResult, Runtime, ScriptContext, ScriptEvent,
 };
+pub(crate) use runtime::item_notices;

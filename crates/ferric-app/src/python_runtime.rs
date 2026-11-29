@@ -1,7 +1,7 @@
 // python_runtime.rs - Manages the background Python worker subprocess for Ferric.
 
 use std::collections::{HashSet, VecDeque};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
@@ -12,11 +12,13 @@ use ferric_core::mrc::interp::{
     MAX_LINE_BYTES,
 };
 use serde::{Deserialize, Serialize};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, BufWriter, Lines};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader, BufWriter, Lines};
 use tokio::process::{Child, ChildStdin, ChildStdout, Command};
 
 const HOST_SCRIPT_SRC: &str = include_str!("python_host.py");
+const CHECK_SCRIPT_SRC: &str = include_str!("python_check.py");
 const RPC_TIMEOUT: Duration = Duration::from_millis(1000);
+const CHECK_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PythonMenuSpec {
@@ -36,6 +38,17 @@ pub struct DialogOp {
     pub spec: Option<serde_json::Value>,
 }
 
+/// One syntax problem of a Python script, for the editor. All values are 1-based; `col` and
+/// `end_col` count characters.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PythonDiagnostic {
+    pub line: usize,
+    pub col: usize,
+    pub end_line: usize,
+    pub end_col: usize,
+    pub message: String,
+}
+
 pub struct PythonRuntime {
     child: Option<Child>,
     stdin: Option<BufWriter<ChildStdin>>,
@@ -43,6 +56,8 @@ pub struct PythonRuntime {
     project_dir: PathBuf,
     app_config_dir: PathBuf,
     custom_python_path: Option<String>,
+    /// The interpreter found by the last successful search, so later starts do not search again.
+    python_bin: Option<PathBuf>,
     enabled: bool,
     loaded_scripts: HashSet<String>,
     subscribed_events: HashSet<String>,
@@ -62,6 +77,7 @@ impl PythonRuntime {
             project_dir,
             app_config_dir,
             custom_python_path: None,
+            python_bin: None,
             enabled: true,
             loaded_scripts: HashSet::new(),
             subscribed_events: HashSet::new(),
@@ -92,6 +108,8 @@ impl PythonRuntime {
     pub fn set_custom_python_path(&mut self, path: Option<String>) -> bool {
         if self.custom_python_path != path {
             self.custom_python_path = path;
+            // The remembered interpreter was chosen under the old setting.
+            self.python_bin = None;
             self.shutdown();
             self.clear_registrations();
             true
@@ -158,7 +176,18 @@ impl PythonRuntime {
         Ok(dest)
     }
 
-    fn resolve_python_binary(&self) -> Result<PathBuf, String> {
+    /// The interpreter to start. A successful search is remembered, so repeated syntax checks
+    /// do not probe the candidates in PATH again; `set_custom_python_path` forgets it.
+    fn resolve_python_binary(&mut self) -> Result<PathBuf, String> {
+        if let Some(python_bin) = &self.python_bin {
+            return Ok(python_bin.clone());
+        }
+        let python_bin = self.find_python_binary()?;
+        self.python_bin = Some(python_bin.clone());
+        Ok(python_bin)
+    }
+
+    fn find_python_binary(&self) -> Result<PathBuf, String> {
         // 1. Explicit setting or environment variable
         if let Some(ref p) = self.custom_python_path {
             let trimmed = p.trim();
@@ -239,27 +268,12 @@ impl PythonRuntime {
         let host_script = self.write_host_script()?;
         let python_bin = self.resolve_python_binary()?;
 
-        let mut cmd = Command::new(&python_bin);
-        if python_bin == std::path::Path::new("py")
-            || python_bin.file_name().and_then(|f| f.to_str()) == Some("py")
-            || python_bin.file_name().and_then(|f| f.to_str()) == Some("py.exe")
-        {
-            cmd.arg("-3");
-        }
-        cmd.arg("-u")
-            .arg("-X")
-            .arg("utf8")
-            .arg(&host_script)
+        let mut cmd = python_command(&python_bin);
+        cmd.arg(&host_script)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
-
-        #[cfg(target_os = "windows")]
-        {
-            // CREATE_NO_WINDOW = 0x08000000
-            cmd.creation_flags(0x08000000);
-        }
 
         let mut child = cmd.spawn().map_err(|e| format!("Failed to spawn Python process ({:?}): {e}", python_bin))?;
 
@@ -454,6 +468,69 @@ impl PythonRuntime {
         }
 
         Ok((true, result))
+    }
+
+    /// Compiles `content` with the script interpreter and returns its syntax problems. Nothing
+    /// is run: the check starts its own interpreter, so it needs neither the worker process nor
+    /// the Python option, and it writes nothing to disk.
+    pub async fn check_syntax(&mut self, name: &str, content: &str) -> Result<Vec<PythonDiagnostic>, String> {
+        let python_bin = self.resolve_python_binary()?;
+        let mut cmd = python_command(&python_bin);
+        cmd.arg("-c")
+            .arg(CHECK_SCRIPT_SRC)
+            .arg(name)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
+        let mut child = cmd.spawn().map_err(|e| format!("Failed to spawn Python process ({}): {e}", python_bin.display()))?;
+        let mut stdin = child.stdin.take().ok_or("Failed to capture child stdin")?;
+        let mut stdout = child.stdout.take().ok_or("Failed to capture child stdout")?;
+        let mut stderr = child.stderr.take().ok_or("Failed to capture child stderr")?;
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let run = async {
+            // The source goes in while the output comes out, so a large script cannot block the pipe.
+            // Dropping the pipe is what ends the interpreter's read; `shutdown` does not close it on Windows.
+            let send = async {
+                let _ = stdin.write_all(content.as_bytes()).await;
+                drop(stdin);
+            };
+            let ((), read_out, read_err) = tokio::join!(send, stdout.read_to_end(&mut out), stderr.read_to_end(&mut err));
+            read_out.and(read_err)?;
+            child.wait().await
+        };
+        let status = match tokio::time::timeout(CHECK_TIMEOUT, run).await {
+            Ok(result) => result.map_err(|e| format!("Python syntax check with {} failed: {e}", python_bin.display()))?,
+            Err(_) => {
+                // The timed-out run is gone; the interpreter it started is still there.
+                let _ = child.start_kill();
+                let _ = child.wait().await;
+                return Err(format!(
+                    "Python syntax check with {} timed out (>5s) and was stopped.{}",
+                    python_bin.display(),
+                    stderr_note(&err)
+                ));
+            }
+        };
+        if !status.success() {
+            return Err(format!(
+                "Python syntax check with {} failed ({}).{}",
+                python_bin.display(),
+                status,
+                stderr_note(&err)
+            ));
+        }
+        // The answer is the last line; what an installation prints before it is not read.
+        let stdout = String::from_utf8_lossy(&out);
+        let answer = stdout.trim_end().rsplit('\n').next().unwrap_or_default();
+        serde_json::from_str(answer).map_err(|_| {
+            format!(
+                "Python syntax check with {} gave an unexpected answer: {}",
+                python_bin.display(),
+                safe_truncate_str(answer.trim(), 200)
+            )
+        })
     }
 
     pub async fn dispatch_event(&mut self, event: &ScriptEvent, context: &ScriptContext) -> RunResult {
@@ -688,6 +765,38 @@ impl PythonRuntime {
             return Err(err_msg);
         }
         Ok(convert_json_to_run_result(&resp))
+    }
+}
+
+/// The interpreter as the worker and the syntax check start it: `py` selects Python 3, the
+/// streams are unbuffered UTF-8 and no console window opens.
+fn python_command(python_bin: &Path) -> Command {
+    let mut cmd = Command::new(python_bin);
+    if python_bin == Path::new("py")
+        || python_bin.file_name().and_then(|f| f.to_str()) == Some("py")
+        || python_bin.file_name().and_then(|f| f.to_str()) == Some("py.exe")
+    {
+        cmd.arg("-3");
+    }
+    cmd.arg("-u").arg("-X").arg("utf8");
+
+    #[cfg(target_os = "windows")]
+    {
+        // CREATE_NO_WINDOW = 0x08000000
+        cmd.creation_flags(0x08000000);
+    }
+
+    cmd
+}
+
+/// The end of an error message: the last 500 characters a process wrote to stderr, or nothing.
+fn stderr_note(stderr: &[u8]) -> String {
+    let text = String::from_utf8_lossy(stderr);
+    let text = text.trim_end();
+    match text.char_indices().rev().nth(499) {
+        Some((start, _)) => format!(" stderr: ...{}", &text[start..]),
+        None if text.is_empty() => String::new(),
+        None => format!(" stderr: {text}"),
     }
 }
 
@@ -1594,5 +1703,42 @@ def handle_dlg(ev, ctx):
         assert_eq!(close_ops.len(), 1);
         assert_eq!(close_ops[0].op, "close");
         assert_eq!(close_ops[0].id, "test_dlg");
+    }
+
+    #[test]
+    fn test_stderr_note_keeps_the_end_of_the_text() {
+        assert_eq!(stderr_note(b""), "");
+        assert_eq!(stderr_note(b"Python.exe: error\r\n"), " stderr: Python.exe: error");
+        assert_eq!(stderr_note(b"\xffpy"), " stderr: \u{FFFD}py");
+        // 600 two-byte characters: the note keeps the last 500 and starts between two characters.
+        let long = "é".repeat(600);
+        assert_eq!(stderr_note(long.as_bytes()), format!(" stderr: ...{}", "é".repeat(500)));
+    }
+
+    #[tokio::test]
+    async fn test_check_syntax_reports_the_line_of_a_syntax_error() {
+        let temp_dir = std::env::temp_dir().join(format!("ferric-py-check-{}", std::process::id()));
+        let mut rt = PythonRuntime::new(temp_dir.clone(), temp_dir.clone());
+        // A check runs without the worker process and without the Python option.
+        rt.set_enabled(false);
+        let first = rt.check_syntax("fine.py", "def f():\n    return 1\n").await;
+        if let Err(e) = first {
+            assert!(e.contains("No Python interpreter found"), "{e}");
+            eprintln!("Skipping test: python interpreter not available: {e}");
+            return;
+        }
+        assert!(first.unwrap().is_empty());
+
+        let diagnostics = rt.check_syntax("bad.py", "def f():\n    return 1\n\ndef broken(:\n    pass\n").await.unwrap();
+        assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+        assert_eq!(diagnostics[0].line, 4);
+        assert!(diagnostics.iter().all(|d| d.col >= 1 && d.end_line >= d.line && d.end_col >= 1));
+        assert!(!diagnostics[0].message.is_empty());
+        assert!(!rt.is_running());
+
+        // The interpreter is remembered until the path setting changes.
+        assert!(rt.python_bin.is_some());
+        assert!(rt.set_custom_python_path(Some(temp_dir.join("missing.exe").to_string_lossy().into_owned())));
+        assert!(rt.python_bin.is_none());
     }
 }

@@ -1,11 +1,11 @@
 import { renderSpansToHtml, parseIrcToHtml, sliceRawIrcText, sliceSpansToRawIrc, escapeHtml, IRC_COLORS } from "./utils/ircColors.js";
-import { createScriptEditor } from "./scriptEditor.js";
 import { fetchScriptMenuNodes, renderScriptMenuNodes, bindScriptMenuItems, runScriptMenuNode } from "./scriptMenus.js";
 import { icons } from "./icons.js";
 import { openChannelCentral, closeChannelCentral, refreshChannelCentral, channelCentralTarget } from "./channelCentral.js";
 import { initScriptDialog, isScriptDialogOpen, getOpenScriptDialogTarget, refreshOpenScriptDialog, closeOpenScriptDialog } from "./scriptDialog.js";
 import { openServerManager, closeServerManager, isServerManagerOpen, renderServerManager } from "./serverManager.js";
 import { parseServerArgs, buildServerTarget, applyServerOverrides } from "./serverCommand.js";
+import { completeNick } from "./nickCompletion.js";
 import {
   initColorSchemes,
   openColorsModal as openColorsDialog,
@@ -34,7 +34,10 @@ import {
 const isTauri = window.__TAURI_INTERNALS__ !== undefined;
 let invoke = async () => { };
 let listen = async () => { };
-const scriptEditor = createScriptEditor({
+// The Scripts Editor is created when it is first opened: it brings its own editor library,
+// which the rest of the interface does not need.
+let editorLoading = null;
+const createScriptEditor = (module) => module.createScriptEditor({
   isTauri,
   onStatus: (text) => {
     const net = state.networks[state.active_network];
@@ -42,6 +45,11 @@ const scriptEditor = createScriptEditor({
     else window.alert(text);
   },
 });
+const scriptEditor = {
+  open: () => (editorLoading ||= import("./scriptEditor.js").then(createScriptEditor)).then((editor) => editor.open()),
+};
+// The browser demo starts the editor right away, so its test hook exists from the beginning.
+if (!isTauri) editorLoading = import("./scriptEditor.js").then(createScriptEditor);
 const THEME_STORAGE_KEY = "ferric-theme";
 const UI_STYLE_STORAGE_KEY = "ferric-ui-style";
 
@@ -1247,12 +1255,32 @@ function attachStaticHandlers() {
   // Persistent Input Field Handlers
   const input = document.getElementById("chat-input");
   if (input) {
+    let nickCompletionState = null;
     // Enter sends every line of the input, one command after another; Shift+Enter adds a line.
-    input.addEventListener("input", () => resizeChatInput(input));
+    input.addEventListener("input", () => {
+      nickCompletionState = null;
+      resizeChatInput(input);
+    });
     // IRC control codes on Ctrl+key. Ctrl+K opens the color index instead. Ctrl+R is left out: it reloads the page.
     const CHAT_FORMAT_CODES = { KeyB: String.fromCharCode(2), KeyU: String.fromCharCode(31), KeyI: String.fromCharCode(29), KeyE: String.fromCharCode(30), KeyO: String.fromCharCode(15) };
 
     input.addEventListener("keydown", async (e) => {
+      if (e.key !== "Tab") nickCompletionState = null;
+      if (e.key === "Tab" && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        const net = state.networks[state.active_network];
+        const activeBuf = net?.buffers?.[net.active_buffer];
+        const nicks = Object.values(activeBuf?.users || {}).sort(compareUsers).map((user) => user.nick);
+        const context = `${state.active_network || ""}/${net?.active_buffer || ""}`;
+        const result = completeNick(input.value, input.selectionStart, input.selectionEnd, nicks, nickCompletionState, context);
+        nickCompletionState = result?.state || null;
+        if (result) {
+          e.preventDefault();
+          input.value = result.value;
+          input.setSelectionRange(result.caret, result.caret);
+          resizeChatInput(input);
+          return;
+        }
+      }
       if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.code === "KeyK") {
         e.preventDefault();
         openChatColorPopup(input);

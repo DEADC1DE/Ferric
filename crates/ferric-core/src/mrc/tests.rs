@@ -597,6 +597,94 @@ fn deep_nesting_is_bounded() {
     let _ = s.inventory();
 }
 
+#[test]
+fn load_notices_about_single_items_keep_their_text_and_order() {
+    let mut r = Runtime::new();
+    let src = "alias \u{00fc}ber { echo no }\nalias ok { echo yes }\nmenu @win,status { Hi:echo hi }\nmenu @a,@b { X:echo x }\n";
+    let (accepted, notices) = r.load_accepted("a.mrc", src);
+    assert!(accepted);
+    assert_eq!(
+        notices,
+        [
+            "script 'a.mrc': alias at line 1 skipped, names must be ASCII",
+            "script 'a.mrc': menu for custom window @win at line 3 is not supported",
+            "script 'a.mrc': menu for custom window @a at line 4 is not supported",
+            "script 'a.mrc': menu for custom window @b at line 4 is not supported",
+        ]
+    );
+    assert!(!r.has_alias("\u{00fc}ber"));
+    assert!(r.has_alias("ok"));
+    // A parse error comes first: the script is not taken and says nothing about its items.
+    let (accepted, notices) = r.load_accepted("a.mrc", "alias bad {\nalias \u{00fc}ber { echo no }\n");
+    assert!(!accepted);
+    assert_eq!(notices.len(), 1);
+    assert!(notices[0].starts_with("script 'a.mrc' not loaded: 1 parse problem(s), first 'unterminated-block' at line 1"));
+}
+
+#[test]
+fn check_reports_an_unclosed_block_as_an_error_on_its_line() {
+    let s = "; header\nalias a {\n  echo 1\n";
+    assert_eq!(
+        check_script(s),
+        [ScriptProblem {
+            line: 2,
+            severity: ProblemSeverity::Error,
+            message: "`{` is never closed (script is not loaded)".to_string(),
+        }]
+    );
+}
+
+#[test]
+fn check_reports_an_unterminated_menu_as_a_warning() {
+    let s = "menu status {\n  Hi:echo hi\n";
+    assert_eq!(
+        check_script(s),
+        [ScriptProblem {
+            line: 1,
+            severity: ProblemSeverity::Warning,
+            message: "menu without closing `}`".to_string(),
+        }]
+    );
+}
+
+#[test]
+fn check_reports_nothing_for_a_correct_script() {
+    let s = "alias hi { echo hi $1 }\non *:TEXT:*hello*:#:msg $chan hi\n#g on\nmenu status { Hi:/echo x }\n#g end\n";
+    assert!(check_script(s).is_empty(), "{:?}", check_script(s));
+}
+
+#[test]
+fn check_sorts_its_problems_by_line() {
+    // The parser reports an unterminated group last, at the line where it starts.
+    let s = "#g on\n?? weird\n";
+    let problems: Vec<_> = check_script(s).into_iter().map(|p| (p.line, p.severity, p.message)).collect();
+    assert_eq!(
+        problems,
+        [
+            (1, ProblemSeverity::Warning, "`#group` without `#group end`".to_string()),
+            (2, ProblemSeverity::Warning, "not a command, alias, event or menu header".to_string()),
+        ]
+    );
+}
+
+#[test]
+fn check_shows_the_load_notices_as_warnings() {
+    let src = "alias \u{00fc}ber { echo no }\nalias ok { echo yes }\nmenu @win,status { Hi:echo hi }\nmenu @a,@b { X:echo x }\n";
+    let problems: Vec<_> = check_script(src)
+        .into_iter()
+        .map(|p| (p.line, p.severity, p.message))
+        .collect();
+    assert_eq!(
+        problems,
+        [
+            (1, ProblemSeverity::Warning, "alias at line 1 skipped, names must be ASCII".to_string()),
+            (3, ProblemSeverity::Warning, "menu for custom window @win at line 3 is not supported".to_string()),
+            (4, ProblemSeverity::Warning, "menu for custom window @a at line 4 is not supported".to_string()),
+            (4, ProblemSeverity::Warning, "menu for custom window @b at line 4 is not supported".to_string()),
+        ]
+    );
+}
+
 struct Rng(u64);
 impl Rng {
     fn next(&mut self) -> u64 {

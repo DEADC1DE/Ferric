@@ -14,7 +14,7 @@ use super::eval::Exec;
 use super::irc_effects::IrcEffect;
 use super::limits::Limits;
 use super::value::safe_name;
-use crate::mrc::{parse_str, Event, Item, Statement, UnclassifiedKind};
+use crate::mrc::{parse_str, Event, Item, Statement};
 
 /// Text for the user about the interpreter itself (never script data).
 pub type Notice = String;
@@ -401,7 +401,7 @@ pub struct TimerRun {
 /// does not parse is refused.
 pub(crate) fn parse_timer_body(command: &str) -> Result<Vec<Statement>, String> {
     let script = parse_str(&format!("alias timer {{ {command} }}"));
-    if script.unclassified.iter().any(|u| breaks_aliases(u.kind)) {
+    if script.unclassified.iter().any(|u| u.kind.breaks_aliases()) {
         return Err("the timer command does not parse".into());
     }
     script
@@ -417,18 +417,28 @@ pub(crate) fn parse_timer_body(command: &str) -> Result<Vec<Statement>, String> 
 /// Alias bodies per script, keyed by script name then lowercase alias name.
 pub(crate) type Scripts = BTreeMap<String, HashMap<String, Arc<Vec<Statement>>>>;
 
-/// Parse problems that break statement structure. Anything else the parser
-/// reports concerns events, menus or dialogs, which M1 does not run.
-fn breaks_aliases(kind: UnclassifiedKind) -> bool {
-    matches!(
-        kind,
-        UnclassifiedKind::UnbalancedClose
-            | UnclassifiedKind::StrayOpenBrace
-            | UnclassifiedKind::UnterminatedBlock
-            | UnclassifiedKind::NestingTooDeep
-            | UnclassifiedKind::MalformedAliasHeader
-            | UnclassifiedKind::MalformedEventHeader
-    )
+/// The notices about single items of a script that loads anyway: an alias
+/// name that is not ASCII, and a menu for a custom window. Each is a line
+/// and the text after the script name, in item order. `load_accepted` shows
+/// them as `script '<name>': <message>`; `check_script` as warnings.
+pub(crate) fn item_notices(items: &[Item]) -> Vec<(usize, String)> {
+    let mut out = Vec::new();
+    for item in items {
+        match item {
+            Item::Alias(a) if !a.name.is_ascii() => out.push((
+                a.line,
+                format!("alias at line {} skipped, names must be ASCII", a.line),
+            )),
+            Item::Menu(m) => out.extend(
+                m.windows
+                    .iter()
+                    .filter(|w| w.starts_with('@'))
+                    .map(|w| (m.line, format!("menu for custom window {w} at line {} is not supported", m.line))),
+            ),
+            _ => {}
+        }
+    }
+    out
 }
 
 /// The text that an on TEXT, ACTION or NOTICE matchtext selects, or `None` when it does not match.
@@ -635,7 +645,7 @@ impl Runtime {
         let broken: Vec<_> = script
             .unclassified
             .iter()
-            .filter(|u| breaks_aliases(u.kind))
+            .filter(|u| u.kind.breaks_aliases())
             .collect();
         if let Some(first) = broken.first() {
             return (false, vec![format!(
@@ -645,7 +655,10 @@ impl Runtime {
                 first.line
             )]);
         }
-        let mut notices = Vec::new();
+        let notices: Vec<Notice> = item_notices(&script.items)
+            .into_iter()
+            .map(|(_, message)| format!("script '{who}': {message}"))
+            .collect();
         let mut aliases = HashMap::new();
         let mut events = Vec::new();
         let mut menus = Vec::new();
@@ -657,23 +670,12 @@ impl Runtime {
                         aliases
                             .entry(a.name.to_ascii_lowercase())
                             .or_insert_with(|| Arc::new(a.body.clone()));
-                    } else {
-                        notices.push(format!(
-                            "script '{who}': alias at line {} skipped, names must be ASCII",
-                            a.line
-                        ));
                     }
                 }
                 Item::Event(e) => {
                     events.push(Arc::new(e.clone()));
                 }
                 Item::Menu(m) => {
-                    for window in m.windows.iter().filter(|w| w.starts_with('@')) {
-                        notices.push(format!(
-                            "script '{who}': menu for custom window {window} at line {} is not supported",
-                            m.line
-                        ));
-                    }
                     menus.push(super::menus::RegisteredMenu {
                         script: script_name.to_ascii_lowercase(),
                         menu: Arc::new(m.clone()),

@@ -2477,63 +2477,6 @@ input[type="checkbox"] {
   z-index: 2;
 }
 
-.se-find {
-  display: flex;
-  flex: 0 0 auto;
-  align-items: center;
-  gap: 8px;
-  padding: 4px 8px;
-  background: var(--chrome);
-  border-bottom: 1px solid var(--line);
-}
-
-.se-find[hidden] {
-  display: none;
-}
-
-.se-find-label {
-  color: var(--text);
-}
-
-.se-find-input {
-  width: 240px;
-  font-family: var(--mono);
-}
-
-.se-find-case {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  color: var(--text);
-}
-
-.se-find-info {
-  min-width: 0;
-  flex: 1 1 auto;
-  overflow: hidden;
-  color: var(--muted);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.se-find-info.is-error {
-  color: var(--danger-fg);
-}
-
-.se-find-close {
-  width: 24px;
-  height: 22px;
-  margin-left: auto;
-  color: var(--text);
-  background: transparent;
-  border: 0;
-  cursor: default;
-}
-
-.se-find-close:hover {
-  background: var(--hover);
-}
-
 .se-body {
   display: flex;
   min-height: 0;
@@ -2702,22 +2645,7 @@ input[type="checkbox"] {
   background: var(--paper);
 }
 
-.se-editor,
-.se-ln,
-.se-num,
-.se-input,
-.se-measure {
-  font-family: var(--mono);
-  font-size: 12px;
-  font-kerning: none;
-  font-variant-ligatures: none;
-  letter-spacing: 0;
-  line-height: var(--se-lh);
-  tab-size: 4;
-}
-
 .se-editor {
-  --se-digits: 3;
   display: flex;
   min-width: 0;
   min-height: 0;
@@ -2729,134 +2657,178 @@ input[type="checkbox"] {
   display: none;
 }
 
-.se-measure {
-  position: absolute;
-  visibility: hidden;
-  white-space: pre;
+/* Text editor. The rules of the editor library are added later and have the same weight,
+   so these selectors start with #se-editor. The colours are theme variables. */
+#se-editor .cm-editor {
+  min-width: 0;
+  flex: 1 1 auto;
+  color: var(--text);
+  background: var(--paper);
 }
 
-.se-gutter {
-  position: relative;
-  width: calc(var(--se-digits) * 1ch + 20px);
-  flex: 0 0 auto;
-  overflow: hidden;
-  contain: layout paint;
+#se-editor .cm-scroller {
+  font-family: var(--mono);
+  font-size: 12px;
+  font-kerning: none;
+  font-variant-ligatures: none;
+  letter-spacing: 0;
+  line-height: var(--se-lh);
+  tab-size: 4;
+}
+
+#se-editor .cm-content {
+  padding: 4px 0;
+}
+
+#se-editor .cm-line {
+  padding: 0 8px;
+}
+
+#se-editor .cm-cursor {
+  border-left-color: var(--text);
+}
+
+#se-editor .cm-gutters {
   color: var(--dim);
   background: var(--sidebar);
   border-right: 1px solid var(--line);
-  user-select: none;
 }
 
-.se-window.hide-line-numbers .se-gutter {
-  display: none;
+#se-editor .cm-lineNumbers .cm-gutterElement {
+  min-width: 28px;
+  padding: 0 8px 0 4px;
 }
 
-.se-gutter-inner,
-.se-hl-inner {
-  position: absolute;
-  top: 0;
-  left: 0;
+#se-editor .cm-foldGutter .cm-gutterElement {
+  padding: 0 2px;
 }
 
-/* No will-change on the highlight rows: a composited layer snaps text to whole
-   pixels and would drift by up to 1 px from the textarea text. */
-.se-gutter-inner {
-  will-change: transform;
-}
-
-.se-gutter-inner {
-  right: 0;
-}
-
-.se-num {
-  height: var(--se-lh);
-  padding-right: 8px;
-  text-align: right;
-}
-
-.se-gutter-cur,
-.se-curline {
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  height: var(--se-lh);
+#se-editor .cm-activeLine,
+#se-editor .cm-activeLineGutter {
   background: var(--se-cur-bg);
-  pointer-events: none;
-  will-change: transform;
 }
 
-.se-gutter-cur {
-  z-index: 0;
-}
-
-.se-gutter-inner {
-  z-index: 1;
-}
-
-.se-code {
-  position: relative;
-  min-width: 0;
-  flex: 1 1 auto;
-  overflow: hidden;
-}
-
-.se-hit {
-  position: absolute;
-  top: 0;
-  left: 0;
-  height: var(--se-lh);
-  background: var(--se-hit-bg);
-  pointer-events: none;
-  will-change: transform;
-}
-
-.se-hl {
-  position: absolute;
-  overflow: hidden;
-  color: var(--text);
-  contain: layout paint;
-  inset: 0;
-  pointer-events: none;
-}
-
-.se-ln {
-  height: var(--se-lh);
-  white-space: pre;
-}
-
-.se-input {
-  position: absolute;
-  display: block;
-  width: 100%;
-  height: 100%;
-  margin: 0;
-  padding: 4px 8px;
-  overflow: auto;
-  overscroll-behavior: contain;
-  color: transparent;
-  caret-color: var(--text);
-  background: transparent;
-  border: 0;
-  outline: none;
-  resize: none;
-  white-space: pre;
-  user-select: text;
-  inset: 0;
-}
-
-.se-input::selection {
-  color: transparent;
+#se-editor .cm-selectionBackground,
+#se-editor .cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground {
   background: var(--se-select);
 }
 
-.se-c { color: var(--syn-comment); }
-.se-kw { color: var(--syn-keyword); }
-.se-ev { color: var(--syn-event); }
-.se-id { color: var(--syn-id); }
-.se-var { color: var(--syn-var); }
-.se-grp { color: var(--syn-group); }
-.se-cmd { color: var(--syn-cmd); }
+#se-editor .cm-selectionMatch,
+#se-editor .cm-searchMatch {
+  background: var(--se-hit-bg);
+}
+
+#se-editor .cm-searchMatch-selected {
+  background: var(--dialog-select);
+}
+
+.se-brace-match {
+  outline: 1px solid var(--accent);
+}
+
+/* Problems of the syntax check: wavy lines in the text, marks in the gutter, a list below. */
+#se-editor .cm-lintRange-error {
+  background-image: none;
+  text-decoration: underline wavy var(--danger-fg) 1px;
+}
+
+#se-editor .cm-lintRange-warning {
+  background-image: none;
+  text-decoration: underline wavy var(--warning) 1px;
+}
+
+#se-editor .cm-lintRange-active {
+  background-color: var(--se-hit-bg);
+}
+
+#se-editor .cm-lintMessage-error {
+  color: var(--danger-fg);
+}
+
+#se-editor .cm-lintMessage-warning {
+  color: var(--warning);
+}
+
+/* Search panel, problem list and tooltips take the look of the app's fields and buttons. */
+#se-editor .cm-panels {
+  color: var(--text);
+  background: var(--chrome);
+  font-size: 12px;
+}
+
+#se-editor .cm-panels-top {
+  border-bottom: 1px solid var(--line);
+}
+
+#se-editor .cm-panels-bottom {
+  border-top: 1px solid var(--line);
+}
+
+#se-editor .cm-panel.cm-search {
+  padding: 5px 8px;
+  font-size: 12px;
+}
+
+#se-editor .cm-textfield {
+  padding: 2px 5px;
+  color: var(--text);
+  background: var(--field);
+  border: 1px solid var(--line-dark);
+  border-radius: 0;
+  font-size: 12px;
+  outline: none;
+}
+
+#se-editor .cm-textfield:focus {
+  border-color: var(--dialog-select);
+}
+
+#se-editor .cm-button {
+  min-height: 22px;
+  padding: 2px 10px;
+  color: var(--text);
+  background-color: var(--ctl-bg);
+  background-image: none;
+  border: 1px solid var(--ctl-border);
+  border-radius: 0;
+  font-size: 12px;
+  cursor: default;
+}
+
+#se-editor .cm-button:hover {
+  background-color: var(--ctl-hover);
+}
+
+#se-editor .cm-searchLabel,
+#se-editor .cm-searchMatch-count,
+#se-editor .cm-completionDetail {
+  color: var(--muted);
+  font-size: 12px;
+  font-style: normal;
+}
+
+#se-editor .cm-foldPlaceholder {
+  color: var(--muted);
+  background: var(--hover);
+  border: 0;
+}
+
+#se-editor .cm-tooltip {
+  color: var(--text);
+  background: var(--dialog);
+  border: 1px solid var(--line-dark);
+  font-size: 12px;
+}
+
+#se-editor .cm-tooltip-autocomplete > ul {
+  font-family: var(--mono);
+  font-size: 12px;
+}
+
+#se-editor .cm-tooltip-autocomplete > ul > li[aria-selected] {
+  color: #fff;
+  background: var(--dialog-select);
+}
 
 .se-placeholder {
   max-width: 360px;
@@ -2908,6 +2880,15 @@ input[type="checkbox"] {
 
 .se-st-msg.is-ok { color: var(--green); }
 .se-st-msg.is-error { color: var(--danger-fg); }
+
+.se-status .se-st-lint {
+  min-width: 0;
+  color: var(--muted);
+  cursor: default;
+}
+
+.se-status .se-st-lint.has-errors { color: var(--danger-fg); }
+.se-status .se-st-lint.has-warnings { color: var(--warning); }
 
 /* Prompts inside the editor window */
 .se-dialog-layer {
