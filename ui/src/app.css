@@ -1009,6 +1009,11 @@ summary:focus-visible,
   margin-top: auto;
 }
 
+/* Stands in for the older rows that are not in the DOM; see logSpacerHtmlPx in main.js. */
+.log-spacer {
+  flex: none;
+}
+
 .empty-state {
   max-width: 330px;
   margin: auto;

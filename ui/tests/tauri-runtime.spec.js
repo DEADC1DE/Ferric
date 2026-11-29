@@ -1,7 +1,7 @@
 import { test, expect } from "@playwright/test";
 
-async function openTauriUi(page, { locked = false } = {}) {
-  await page.addInitScript((locked) => {
+async function openTauriUi(page, { locked = false, history = 0 } = {}) {
+  await page.addInitScript(({ locked, history }) => {
     const callbacks = {};
     const listeners = new Map();
     const state = {
@@ -53,7 +53,20 @@ async function openTauriUi(page, { locked = false } = {}) {
       next_msg_id: 1,
       revision: 1,
     };
-    const store = { master: "pw", locked, fish: [{ section: "net:#old", target: "#old", key: "k1", date: "01.01.2026" }] };
+    const store = { history: [], master: "pw", locked, fish: [{ section: "net:#old", target: "#old", key: "k1", date: "01.01.2026" }] };
+    store.history = Array.from({ length: history }, (_, i) => ({
+      id: 1000 + i,
+      sender: "Alice",
+      text: `history line ${i}`,
+      spans: [],
+      is_notice: false,
+      is_action: false,
+      is_encrypted: false,
+      is_highlight: false,
+      timestamp: 1700000000000 + i * 1000,
+    }));
+    // The app shows the newest 200 lines at first; older ones come with get_buffer_history.
+    state.networks.local.buffers["#room"].messages = store.history.slice(-200);
     window.__testTauri = { calls: [], state, listeners, store };
     window.__TAURI_INTERNALS__ = {
       callbacks,
@@ -68,7 +81,7 @@ async function openTauriUi(page, { locked = false } = {}) {
       async invoke(cmd, args = {}) {
         window.__testTauri.calls.push({ cmd, args });
         if (cmd === "get_state") return structuredClone(state);
-        if (cmd === "get_buffer_history") return [];
+        if (cmd === "get_buffer_history") return structuredClone(store.history);
         if (cmd === "server_store_status") return { has_master: true, locked: store.locked };
         if (cmd === "list_language_files") return [];
         if (cmd === "read_language_file") {
@@ -126,7 +139,7 @@ async function openTauriUi(page, { locked = false } = {}) {
         listeners.delete(event);
       },
     };
-  }, locked);
+  }, { locked, history });
   await page.goto("/");
   if (locked) return;
   await expect(page.locator("#chat-input")).toBeVisible();
@@ -222,4 +235,21 @@ test("a language file is imported from Options and offered with its share of tra
   await expect(page.locator(".options-section legend").first()).toHaveText("Langue");
   const saved = await page.evaluate(() => window.__testTauri.calls.find((c) => c.cmd === "save_language_file"));
   expect(saved.args.code).toBe("fr");
+});
+
+test("the scrollbar covers the whole history and holds steady while older lines load", async ({ page }) => {
+  await openTauriUi(page, { history: 1500 });
+  const scroll = () => page.evaluate(() => {
+    const log = document.getElementById("messages-log");
+    return { height: log.scrollHeight, top: log.scrollTop, client: log.clientHeight };
+  });
+  await expect(page.locator(".log-spacer")).toHaveCount(1);
+  const before = await scroll();
+  expect(before.height).toBeGreaterThan(1500 * 8);
+  expect(before.height - before.client - before.top).toBeLessThan(3);
+
+  await page.evaluate(() => { document.getElementById("messages-log").scrollTop = 0; });
+  await expect.poll(() => page.locator(".msg-row").count()).toBeGreaterThan(400);
+  const after = await scroll();
+  expect(Math.abs(after.height - before.height) / before.height).toBeLessThan(0.05);
 });
