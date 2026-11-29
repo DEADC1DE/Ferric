@@ -5,16 +5,22 @@ the fallback; a missing key in another language shows the English text.
 
 ## Adding a language
 
-1. Copy `locales/en.js` to `locales/<code>.js` (for example `fr.js`) and change `code` and `name`
-   (the language's own name, such as `Français`). Add `dir: "rtl"` for a right-to-left language.
-2. Translate the values. Keep the `{placeholders}` exactly as they are; they are filled in at
-   run time. A partial translation works, but `npm test` expects every language to be complete.
-3. Register the file in `LOCALES` at the top of `index.js` (two lines: the `import` and the entry).
-4. Run `npm test` and `npm run check:i18n`. The tests pick up every file in `locales/` by themselves
-   and fail if a file is not registered or misses keys.
+Without building Ferric:
 
-The language picker is in **Options > Display > Language**. "System default" follows the
-operating system language.
+1. In Ferric, **Options > Display > Language > Export template** writes `languages/template.json`
+   next to the app: the English texts.
+2. Change `code` (for example `fr` or `pt-br`) and `name` (the language's own name, such as
+   `Français`), and translate the values. Keep the `{placeholders}` exactly as they are. Add
+   `"dir": "rtl"` for a right-to-left language. Leave out what you have not translated yet;
+   English fills the gaps.
+3. **Import language file…** checks the file and copies it to `languages/<code>.json`.
+
+A file is refused when it is larger than 1 MB, is not valid JSON, uses a built-in code (`en`,
+`de`), changes a placeholder, or uses `<`, `>`, `"` or a backtick where the English text does
+not. Keys English does not know are left out.
+
+To ship a language with Ferric, put the file into `locales/`, import it in `index.js` and add it to
+`LOCALES`; `npm test` then checks it like English and German.
 
 ## Using messages in code
 
