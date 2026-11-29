@@ -13,7 +13,8 @@ import {
   isColorsModalOpen,
   renderColorsModal,
   getActiveSchemeName,
-  setOnColorsChanged
+  setOnColorsChanged,
+  followThemeScheme
 } from "./colorsModal.js";
 import {
   initAddressBook,
@@ -400,6 +401,7 @@ function applyTheme(theme, persist = true) {
       localStorage.setItem(THEME_STORAGE_KEY, activeTheme);
     } catch { }
   }
+  followThemeScheme(activeTheme);
   syncViewMenu();
 }
 
@@ -691,6 +693,7 @@ function mountAppShell() {
 
   applyTheme(activeTheme, false);
   initColorSchemes();
+  followThemeScheme(activeTheme);
   initAddressBook();
   setAddressBookCallbacks(
     (cmd) => {

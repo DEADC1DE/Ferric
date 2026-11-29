@@ -2,23 +2,35 @@
 
 # Ferric
 
-**A fast, native IRC client with a classic look, built-in FiSH encryption and scripting.**
+**A fast, native IRC client with a classic feel, a modern look, built-in FiSH encryption and scripting.**
 
 Rust core · Tauri 2 shell · Windows and Linux
 
 ![Rust](https://img.shields.io/badge/Rust-2021%20edition-orange?logo=rust)
 ![Tauri](https://img.shields.io/badge/Tauri-2-24C8DB?logo=tauri&logoColor=white)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux-blue)
+![Version](https://img.shields.io/badge/version-0.1.5-8A2BE2)
 ![License](https://img.shields.io/badge/license-MIT-green)
 ![Status](https://img.shields.io/badge/status-early%20development-yellow)
 
-[Features](#features) · [Quick start](#quick-start) · [Configuration](#configuration) · [Security](#security) · [How it fits together](#how-it-fits-together) · [License](#license)
+[Features](#features) · [Scripting](#scripting) · [Quick start](#quick-start) · [Configuration](#configuration) · [Security](#security) · [How it fits together](#how-it-fits-together) · [License](#license)
 
 <br>
 
-<img src="assets/screenshots/main-dark.png" alt="Ferric main window: server tree, chat with colors, nick list with channel modes, RSS ticker" width="100%">
+<img src="assets/screenshots/main-dark.png" alt="Ferric in Fluent Dark: server tree, chat with IRC colors, nick list with channel modes, RSS ticker" width="100%">
 
-<sub>Screenshots use demo data only: fake nicks and the reserved domain <code>example.invalid</code>.</sub>
+<table>
+  <tr>
+    <td width="50%"><img src="assets/screenshots/main-light.png" alt="Ferric in Fluent Light"></td>
+    <td width="50%"><img src="assets/screenshots/classic-dark.png" alt="Ferric in Classic Dark"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub><b>Fluent Light</b> · modern and layered</sub></td>
+    <td align="center"><sub><b>Classic Dark</b> · the traditional IRC look</sub></td>
+  </tr>
+</table>
+
+<sub>Screenshots use demo data only: fake nicks, demo headlines and the reserved domain <code>example.invalid</code>.</sub>
 
 </div>
 
@@ -28,18 +40,27 @@ Rust core · Tauri 2 shell · Windows and Linux
 
 - **Your setup, no import.** Server entries come from `connectd.mrc`, FiSH keys from `blow.ini`. Ferric reads them as they are.
 - **Encrypted by key.** Messages to a target with a stored FiSH key go out encrypted (ECB or CBC); incoming ones are decrypted. DH1080 key exchange for queries.
-- **Classic habits.** Right-click menus, nick colors by channel mode, a tree of options, and the shortcuts you know: **Alt+O** for Options, **Alt+R** for the Scripts Editor.
-- **Scripts.** Load `.mrc` script files (a subset of the classic script language) or `.py` Python scripts.
+- **Four looks, one switch.** Fluent Dark, Fluent Light, Classic Dark and Classic Light, or follow the system's dark mode.
+- **Classic habits.** Right-click menus, nick colors by channel mode, a tree of options, Tab completion for nicks, and the shortcuts you know: **Alt+O** for Options, **Alt+R** for the Scripts Editor.
+- **Scripts that do real work.** `.mrc` scripts with aliases, events, timers, menus, custom `@windows` and text files, or `.py` Python scripts.
 - **Native core.** Connections, IRC parsing, TLS, FiSH, and config handling are plain Rust in the `ferric-core` crate. The interface is a light Vite app, no heavy framework.
 
 <table>
   <tr>
-    <td width="50%"><img src="assets/screenshots/nick-menu.png" alt="Right-click menu on a nick: Infos, Status, Kicks and bans, Ignore, Invite, CTCP, FiSH"></td>
-    <td width="50%"><img src="assets/screenshots/options.png" alt="Options dialog with a category tree: Connect, IRC, Sounds, Mouse, DCC, Display"></td>
+    <td width="50%"><img src="assets/screenshots/nick-menu.png" alt="Right-click menu on a nick: Infos, Status, Kicks and bans, Ignore, Invite, CTCP, FiSH, Fun"></td>
+    <td width="50%"><img src="assets/screenshots/options.png" alt="Options dialog on the Themes page: Fluent Dark, Fluent Light, Classic Dark, Classic Light"></td>
   </tr>
   <tr>
     <td align="center"><sub>Context menus for nicks, channels, queries and the status window</sub></td>
-    <td align="center"><sub>Options with a category tree (Alt+O)</sub></td>
+    <td align="center"><sub>Options with a category tree and the Theme Switcher (Alt+O)</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="assets/screenshots/script-editor.png" alt="Scripts Editor with a script list, line numbers, folding and syntax colors"></td>
+    <td width="50%"><img src="assets/screenshots/channel-central.png" alt="Channel Central with the tabs Topic, Channel modes, Bans, Excepts and Invites"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Scripts Editor with syntax check, folding and completion (Alt+R)</sub></td>
+    <td align="center"><sub>Channel Central: topic, modes and lists (double-click the topic bar)</sub></td>
   </tr>
 </table>
 
@@ -47,7 +68,10 @@ Rust core · Tauri 2 shell · Windows and Linux
 
 | Area | What you get |
 |---|---|
-| **IRC** | Multiple networks, channels, private conversations, nick lists, unread counts, and highlights. IRC color and formatting codes (bold, underline, colors) are rendered. |
+| **IRC** | Multiple networks, channels, private conversations, nick lists, unread counts, and highlights. IRC color and formatting codes (bold, underline, colors) are rendered; ANSI color sequences are converted to IRC colors, also in decrypted FiSH text. |
+| **Chat input** | **Tab** completes nicks of the active window. **Ctrl+B**, **Ctrl+U**, **Ctrl+I** and **Ctrl+O** insert formatting codes; **Ctrl+K** opens the color index. Selecting chat text copies it right away; hold **Ctrl** to keep the IRC formatting. |
+| **Themes** | **Options → Themes**: Fluent Dark, Fluent Light, Classic Dark, and Classic Light, or follow the system's dark mode. The chat colors follow the theme until you pick a color scheme in **Colors…** (Alt+K). |
+| **Channel Central** | Double-click the topic bar or an empty part of the chat: topic with history, channel modes, and the ban, exception and invite lists. |
 | **TLS** | Options → Connect: **Allow self-signed certificates** (on by default) and **Reject invalid certificates** (off by default; it also refuses self-signed ones). A self-signed certificate is trusted on the first connect and its fingerprint is stored. Later connects are refused if the certificate changed. See [Security](#security). |
 | **FiSH** | ECB by default. A key stored with the `cbc:` prefix sends in CBC. Incoming CBC messages are recognized by their `+OK *` or `mcps *` prefix, independent of the key. Key exchange via DH1080 for private queries. Manage keys in **Tools → FiSH key manager…** or with `/fish`, `/keys`, and `/delkey`. |
 | **Context menus** | Right-click menus for the sidebar, the status window, channels, queries, the nick list, chat senders, and the menu bar. |
@@ -58,7 +82,7 @@ Rust core · Tauri 2 shell · Windows and Linux
 | **Python scripts** | `.py` scripts run in a Python runtime. Ferric uses a `python` folder next to `ferric-app.exe` if it exists, otherwise the Python found on your `PATH`. |
 | **Server manager** | **Tools → Server manager…** lists the `server` lines of `connectd.mrc`. Add, edit, enable, disable, or delete servers; comments and other lines stay as they are. A save is refused when the file changed on disk. |
 | **RSS ticker** | Optional headline ticker in the toolbar: a fixed set of headlines (default, three at a time) or a scrolling ticker. Feeds go through your proxy settings. |
-| **Interface** | Light and dark themes, per-area fonts (**View → Font…**), an optional nick list, a Switchbar toggle, and a notes window. |
+| **Interface** | Per-area fonts (**View → Font…**), an optional nick list, a Switchbar toggle, a notes window, and minimize to tray. |
 
 <details>
 <summary><b>Commands</b></summary>
@@ -70,6 +94,7 @@ Rust core · Tauri 2 shell · Windows and Linux
 | `/query nick [message]` (`/q`) | Open a private conversation, optionally with a first message. |
 | `/close [target]` | Close the given or the active window. |
 | `/clear` | Clear the active window. |
+| `/server [-switches] [host[:port[:password]]]` | Connect to a server. `/server` alone reconnects, `/server N` connects to entry N of the server list. |
 | `/raw line` | Send a raw IRC line. |
 | `/scriptload file` | Load a `.mrc` or `.py` file from the `Scripts` folder for this session. Invoke a loaded `.mrc` alias with `/name arguments`. Requires an active network and buffer. |
 | `/scriptunload file` | Unload a script loaded from that file in this session. |
@@ -83,7 +108,31 @@ Any other line that starts with `/` is sent to the server as a raw IRC command.
 
 ---
 
+## Scripting
+
+Ferric runs `.mrc` scripts in its own Rust interpreter and `.py` scripts in Python. Load them with **Alt+R** or `/scriptload`; loaded scripts come back at the next start.
+
+| Area | What a `.mrc` script can use |
+|---|---|
+| **Structure** | `alias`, `on` events (text, join, part, kick, nick, op, ban, connect, start, …), `menu` popups, `if`/`elseif`/`while`, `goto`, `%variables`, `[ ]` evaluation, and a variable as a command (`%cmd`). |
+| **IRC** | `msg`, `notice`, `me`, `describe`, `join`, `part`, `kick`, `ban`, `mode`, `topic`, `query`, `raw`, `amsg`, `ame`, and `scon -a <command>` for every network. |
+| **Timers** | `/timer` with names, repetitions, intervals in seconds or milliseconds, and offline timers (`-o`). |
+| **Custom windows** | `/window` (`-c` to close, `-h` hidden), `/aline`, `echo @window`, `/clearall`, `$window`, and `$line`. A shown window appears in the server tree. |
+| **Files** | `/write` (`-c -i -d -a -l -s -w`), `/remove`, `/loadbuf`, `$read` with `$readn`, `$readini`, `$isfile`, and `$envvar`. |
+| **Filter** | `/filter` from a window (channel, query, status or `@window`) or a file, to a window, a file, or an alias (`-k`); `-x` excludes matches. |
+| **Data** | Hash tables (`hmake`, `hadd`, `$hget`, …), regular expressions (`$regex`, `$regsub`, …), tokens, text, math, and time identifiers. |
+
+Anything the interpreter does not know stops the script with a clear message in the status window, instead of guessing. DLL calls are not supported.
+
+> [!NOTE]
+> Like any script host, `/write`, `/remove` and `$read` work on any path your user account can reach. Only load scripts you trust.
+
+---
+
 ## Quick start
+
+> [!TIP]
+> Ready-made builds for Windows and Linux are attached to the tagged releases on GitHub. Build from source as below if you want the latest `main`.
 
 ### Windows
 
@@ -254,7 +303,7 @@ flowchart LR
 
 - The Windows build via `build-exe.ps1` and the Linux build via `build-linux.sh` are available.
 - Display, Mouse, Logging, Identd, and Proxy pages in Options are functional.
-- The `.mrc` interpreter covers a subset of the classic script language; see the Scripts Editor row in [Features](#features).
+- The `.mrc` interpreter covers a large part of the classic script language; see [Scripting](#scripting).
 
 ## License
 
