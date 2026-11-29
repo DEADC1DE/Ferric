@@ -2,8 +2,9 @@ import { escapeHtml } from "./utils/ircColors.js";
 
 // A one-line question in the app's own dialog. The script menus ask their $$? prompts through it,
 // because window.prompt does not reliably answer in the desktop window. Resolves with the text,
-// or with null when the question is cancelled. `secret` hides what is typed.
-export function askText(question, { secret = false } = {}) {
+// or with null when the question is cancelled. `secret` hides what is typed; `value` is the
+// text the field starts with.
+export function askText(question, { secret = false, value = "" } = {}) {
   return new Promise((resolve) => {
     const backdrop = document.createElement("div");
     backdrop.className = "modal-overlay text-prompt-backdrop";
@@ -18,6 +19,7 @@ export function askText(question, { secret = false } = {}) {
       </form>`;
     const form = backdrop.querySelector("form");
     const input = backdrop.querySelector("input");
+    input.value = value;
     const finish = (value) => {
       backdrop.remove();
       resolve(value);

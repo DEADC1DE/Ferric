@@ -14,8 +14,7 @@ use tokio::sync::{mpsc, Mutex};
 use ferric_core::server_list::ServerRow;
 use ferric_core::server_store::ServerStore;
 use ferric_core::{
-    delete_blow_ini_key, is_python_script, list_blow_ini_entries, parse_blow_ini,
-    save_blow_ini_key, AppState, BlowEntry, BufferState, ConnectConfig,
+    is_python_script, AppState, BlowEntry, BufferState, ConnectConfig,
     IrcClient, IrcEvent, NetworkState, ScriptContent, ScriptError, ScriptFileInfo, ScriptStore,
 };
 use ferric_core::crypto::dh1080::{self, Dh1080Keypair, Dh1080Kind};
@@ -138,22 +137,24 @@ fn resolve_config_paths(
 /// Status line shown when blow.ini exists but cannot be parsed.
 const BLOW_UNREADABLE_NOTICE: &str = "blow.ini could not be read; FiSH keys not loaded";
 
-/// Reads the app's own blow.ini. A missing file gives no keys. A read or parse error also
-/// gives no keys, with `false` so the caller can show a status line; it never aborts a connect.
-fn load_blow_keys(path: &Path) -> (HashMap<String, String>, bool) {
-    if !path.is_file() {
-        return (HashMap::new(), true);
-    }
-    match parse_blow_ini(path) {
+/// The FiSH keys from ferric.db. The app's own blow.ini is imported first (new keys only) and
+/// deleted when all its keys are stored. An error or a locked store gives no keys, with `false`
+/// so the caller can show a status line; it never aborts a connect.
+fn load_fish_keys(state: &AppSharedState) -> (HashMap<String, String>, bool) {
+    match with_store(state, |s| {
+        import_own_blow_ini(state, s)?;
+        s.fish_key_map()
+    }) {
         Ok(keys) => (keys, true),
         Err(_) => (HashMap::new(), false),
     }
 }
 
-fn ensure_parent_dir(path: &Path) -> Result<(), String> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)
-            .map_err(|error| format!("Failed to create configuration directory: {}", error))?;
+/// Imports the app's own blow.ini, if there is one: new keys only, then deletes the file when
+/// every key of it is stored.
+fn import_own_blow_ini(state: &AppSharedState, store: &mut ServerStore) -> Result<(), ferric_core::server_store::StoreError> {
+    if state.paths.blow_ini.is_file() {
+        store.import_blow_ini(&state.paths.blow_ini, true, false, true)?;
     }
     Ok(())
 }
@@ -506,7 +507,7 @@ async fn connect_network(
         run_lifecycle_event(state.inner().as_ref(), Some(&app_handle), Some(&network_id), "connectfail", error.clone()).await;
         return Err(error);
     }
-    let (blow_keys, blow_ok) = load_blow_keys(&state.paths.blow_ini);
+    let (blow_keys, blow_ok) = load_fish_keys(&state);
     let Some(conn_token) = reserve_connection(state.inner().as_ref(), &network_id).await else {
         return Err(format!("Network '{}' is already connected or connecting", network_id));
     };
@@ -574,7 +575,7 @@ async fn load_connectd(
         store.import_connectd(&state.paths.connectd_mrc)?;
         store.entries()
     })?;
-    let (blow_keys, blow_ok) = load_blow_keys(&state.paths.blow_ini);
+    let (blow_keys, blow_ok) = load_fish_keys(&state);
     let blow_keys = Arc::new(blow_keys);
 
     let mut net_ids = Vec::new();
@@ -1067,19 +1068,35 @@ async fn set_fish_key(
     key: String,
     state: State<'_, Arc<AppSharedState>>,
 ) -> Result<(), String> {
-    let path = state.paths.blow_ini.clone();
     let net = if network.is_empty() { None } else { Some(network.as_str()) };
-    store_fish_key(state.inner().as_ref(), &path, net, &target, &key).await
+    store_fish_key(state.inner().as_ref(), net, &target, &key).await
 }
 
 #[tauri::command]
 async fn get_fish_keys(state: State<'_, Arc<AppSharedState>>) -> Result<Vec<BlowEntry>, String> {
-    let path = state.paths.blow_ini.clone();
-    if path.is_file() {
-        list_blow_ini_entries(path)
-    } else {
-        Ok(Vec::new())
+    with_store(&state, |s| {
+        import_own_blow_ini(&state, s)?;
+        s.fish_entries()
+    })
+}
+
+/// Counts (`apply` false) or imports the keys of a blow.ini into ferric.db; `path` defaults to the
+/// app's own blow.ini. `overwrite` replaces keys that differ; `remove` deletes the file when every
+/// key of it is stored.
+#[tauri::command]
+async fn import_blow_ini(
+    path: Option<String>,
+    apply: bool,
+    overwrite: bool,
+    remove: bool,
+    state: State<'_, Arc<AppSharedState>>,
+) -> Result<ferric_core::server_store::FishImport, String> {
+    let path = path.filter(|p| !p.trim().is_empty()).map_or_else(|| state.paths.blow_ini.clone(), |p| PathBuf::from(p.trim()));
+    let report = with_store(&state, |s| s.import_blow_ini(&path, apply, overwrite, remove))?;
+    if apply {
+        sync_fish_keys(state.inner().as_ref()).await;
     }
+    Ok(report)
 }
 
 #[tauri::command]
@@ -1103,8 +1120,7 @@ async fn save_fish_key_entry(
     key: String,
     state: State<'_, Arc<AppSharedState>>,
 ) -> Result<(), String> {
-    let path = state.paths.blow_ini.clone();
-    store_fish_key(state.inner().as_ref(), &path, network.as_deref(), &target, &key).await
+    store_fish_key(state.inner().as_ref(), network.as_deref(), &target, &key).await
 }
 
 /// The blow.ini section for a key, and whether it is scoped to one network.
@@ -1115,29 +1131,24 @@ fn fish_section(network: Option<&str>, target: &str) -> (String, bool) {
     }
 }
 
-/// Gives every connection the keys blow.ini holds now, as a connect loads them. A key that was
-/// deleted or changed then stops working in the running session too. An unreadable file changes nothing.
-async fn sync_fish_keys_from_file(state: &AppSharedState, path: &Path) {
+/// Gives every connection the keys ferric.db holds now, as a connect loads them. A key that was
+/// deleted or changed then stops working in the running session too. A locked store changes nothing.
+async fn sync_fish_keys(state: &AppSharedState) {
     static FISH_SYNC_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
     let _sync_guard = FISH_SYNC_LOCK.lock().await;
-    let path = path.to_path_buf();
-    let (keys, readable) = tokio::task::spawn_blocking(move || load_blow_keys(&path))
-        .await
-        .unwrap_or_else(|_| (HashMap::new(), false));
-    if !readable {
+    let Ok(keys) = with_store(state, |s| s.fish_key_map()) else {
         return;
-    }
+    };
     let clients: Vec<Arc<IrcClient>> = state.clients.lock().await.values().cloned().collect();
     for client in &clients {
         client.replace_fish_keys(keys.clone()).await;
     }
 }
 
-/// Saves a key to blow.ini and sets it in memory. Shared by the key manager, the UI and
+/// Saves a key to ferric.db and sets it in memory. Shared by the key manager, the UI and
 /// the DH1080 exchange.
 async fn store_fish_key(
     state: &AppSharedState,
-    path: &Path,
     network: Option<&str>,
     target: &str,
     key: &str,
@@ -1159,17 +1170,8 @@ async fn store_fish_key(
             }
         }
     }
-    // The file write runs on a blocking thread, not on the task that holds the IRC state.
-    let blow_path = path.to_path_buf();
-    let path = path.to_path_buf();
-    let key = key.to_string();
-    tokio::task::spawn_blocking(move || {
-        ensure_parent_dir(&path)?;
-        save_blow_ini_key(&path, &section, &key)
-    })
-    .await
-    .map_err(|e| e.to_string())??;
-    sync_fish_keys_from_file(state, &blow_path).await;
+    with_store(state, |s| s.set_fish_key(&section, key))?;
+    sync_fish_keys(state).await;
     Ok(())
 }
 
@@ -1368,8 +1370,7 @@ async fn intercept_dh1080(
         _ => return fail_dh1080(state, app, network, sender).await,
     };
     let stored = if msg.cbc { format!("cbc:{key}") } else { key };
-    let blow_ini = state.paths.blow_ini.clone();
-    if store_fish_key(state, &blow_ini, Some(network), sender, &stored).await.is_err() {
+    if store_fish_key(state, Some(network), sender, &stored).await.is_err() {
         return fail_dh1080(state, app, network, sender).await;
     }
     if msg.kind == Dh1080Kind::Init
@@ -1533,16 +1534,13 @@ async fn delete_fish_key_entry(
     if section.is_empty() {
         return Err("No key section given".to_string());
     }
-    let path = state.paths.blow_ini.clone();
-    // The map lock covers the copy of the client handles only, never the file write.
+    // The map lock covers the copy of the client handles only, never the store write.
     let clients: Vec<Arc<IrcClient>> = state.clients.lock().await.values().cloned().collect();
     for client in &clients {
         client.remove_fish_key(&section).await;
     }
-    let removed = tokio::task::spawn_blocking(move || delete_blow_ini_key(&path, &section))
-        .await
-        .map_err(|e| e.to_string())??;
-    sync_fish_keys_from_file(state.inner().as_ref(), &state.paths.blow_ini).await;
+    let removed = with_store(&state, |s| s.delete_fish_key(&section))?;
+    sync_fish_keys(state.inner().as_ref()).await;
     Ok(removed)
 }
 
@@ -3111,6 +3109,7 @@ async fn main() {
             unlock_server_store,
             set_server_master_password,
             forget_server_master,
+            import_blow_ini,
             get_server_order,
             save_server_order,
             start_dh1080,
