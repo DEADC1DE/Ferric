@@ -1,270 +1,21 @@
 import { escapeHtml } from "./utils/ircColors.js";
+import { EditorState, Prec, Compartment } from "@codemirror/state";
+import { EditorView, keymap, lineNumbers } from "@codemirror/view";
+import { basicSetup } from "codemirror";
+import { indentUnit } from "@codemirror/language";
+import { indentMore, indentLess, undo, redo } from "@codemirror/commands";
+import { openSearchPanel } from "@codemirror/search";
+import { closeLintPanel, forEachDiagnostic, forceLinting, lintGutter, linter, openLintPanel } from "@codemirror/lint";
+import { mrcSupport, pythonSupport, scriptHighlight } from "./scriptLang.js";
 
-// Script editor window: file list, text editor with a synchronized highlight
-// layer, toolbar and status line. The textarea owns the text and the caret.
-// A transparent-text textarea sits above a layer that only contains the rows
-// that are visible (plus a small buffer), so a 5000 line file costs the same
-// per keystroke as a 50 line one. All listeners are delegated on the root.
+// Script editor window: file list, text editor, toolbar and status line. This file
+// owns the documents, saving and the dialogs; the editor owns the text and the caret.
+// Languages and syntax colours live in scriptLang.js. All listeners that are not the
+// editor's own are delegated on the root.
 
-const LH = 16; // row height in px, must match --se-lh in app.css
-const PAD_Y = 4;
-const PAD_X = 8;
-const OVERSCAN = 24;
-const TAB_SIZE = 4;
-const MAX_HL_LINE = 4000; // longer lines are shown without highlighting
-const MAX_RENDER_LINE = 20000;
 const LAST_FILE_KEY = "ferric-script-last";
 const LINE_NUMBERS_KEY = "ferric-script-line-numbers";
 const BACKUP_KEY = "ferric-script-backup";
-
-// ---------------------------------------------------------------------------
-// Highlighting
-
-const KEYWORDS = new Set([
-  "alias", "on", "raw", "ctcp", "menu", "dialog", "if", "elseif", "else", "while",
-  "return", "goto", "var", "set", "halt", "break", "continue", "unset",
-]);
-
-const RE_CMD = /\/{1,2}[A-Za-z_.][\w.]*/y;
-const RE_ID = /\$\$?(?:\+|\d+-?\d*|[A-Za-z_]\w*(?:\.\w+)*|(?=\())/y;
-const RE_VAR = /%{1,2}\.?[A-Za-z_]\w*(?:\.\w+)*/y;
-const RE_GROUP = /#[^\s:,()|{}]*/y;
-const RE_WORD = /[A-Za-z_]\w*/y;
-const RE_ON_LEVEL = /\s+[^\s:]*:/y;
-const RE_EVENT = /[A-Za-z]+/y;
-const RE_RAW_NUM = /\s+(?:\d+|\*)/y;
-const RE_PY_WORD = /[a-zA-Z_][a-zA-Z0-9_]*/y;
-const RE_PY_DECORATOR = /@[a-zA-Z_][a-zA-Z0-9_.]*/y;
-const PY_KEYWORDS = new Set([
-  "def", "class", "if", "elif", "else", "for", "while", "return",
-  "import", "from", "as", "try", "except", "finally", "with", "in",
-  "is", "not", "and", "or", "None", "True", "False", "lambda",
-  "pass", "break", "continue", "raise", "yield", "async", "await",
-  "global", "nonlocal", "del", "assert"
-]);
-
-const ESC_MAP = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#039;" };
-function esc(s) {
-  return s.replace(/[&<>"']/g, (c) => ESC_MAP[c]);
-}
-
-function matchAt(re, text, pos) {
-  re.lastIndex = pos;
-  const m = re.exec(text);
-  return m ? m[0] : null;
-}
-
-export function highlightPythonLine(text) {
-  const n = text.length;
-  if (n === 0) return "";
-  if (n > MAX_HL_LINE) return esc(text.slice(0, MAX_RENDER_LINE));
-
-  let out = "";
-  let plain = 0;
-  let i = 0;
-
-  const emit = (cls, from, to) => {
-    if (from > plain) out += esc(text.slice(plain, from));
-    out += `<span class="${cls}">${esc(text.slice(from, to))}</span>`;
-    plain = to;
-  };
-
-  while (i < n) {
-    const ch = text.charCodeAt(i);
-
-    if (ch === 32 || ch === 9) {
-      i++;
-      continue;
-    }
-
-    if (ch === 35) {
-      emit("se-c", i, n);
-      i = n;
-      break;
-    }
-
-    if (ch === 64) {
-      const m = matchAt(RE_PY_DECORATOR, text, i);
-      if (m) {
-        emit("se-cmd", i, i + m.length);
-        i += m.length;
-        continue;
-      }
-    }
-
-    let strPrefixLen = 0;
-    if (ch === 34 || ch === 39) {
-      strPrefixLen = 0;
-    } else if (
-      (ch === 114 || ch === 82 || ch === 102 || ch === 70 || ch === 98 || ch === 66 || ch === 117 || ch === 85) &&
-      i + 1 < n && (text.charCodeAt(i + 1) === 34 || text.charCodeAt(i + 1) === 39)
-    ) {
-      strPrefixLen = 1;
-    } else if (
-      i + 2 < n &&
-      ((ch === 114 || ch === 82) && (text.charCodeAt(i + 1) === 102 || text.charCodeAt(i + 1) === 70) ||
-       (ch === 102 || ch === 70) && (text.charCodeAt(i + 1) === 114 || text.charCodeAt(i + 1) === 82)) &&
-      (text.charCodeAt(i + 2) === 34 || text.charCodeAt(i + 2) === 39)
-    ) {
-      strPrefixLen = 2;
-    }
-
-    const quoteIdx = i + strPrefixLen;
-    if (quoteIdx < n && (text.charCodeAt(quoteIdx) === 34 || text.charCodeAt(quoteIdx) === 39)) {
-      const q = text.charAt(quoteIdx);
-      const isTriple = (quoteIdx + 2 < n && text.charAt(quoteIdx + 1) === q && text.charAt(quoteIdx + 2) === q);
-      const qDelim = isTriple ? q + q + q : q;
-      let end = quoteIdx + qDelim.length;
-      let escaped = false;
-      while (end < n) {
-        if (!escaped && text.startsWith(qDelim, end)) {
-          end += qDelim.length;
-          break;
-        }
-        if (text.charCodeAt(end) === 92) {
-          escaped = !escaped;
-        } else {
-          escaped = false;
-        }
-        end++;
-      }
-      emit("se-id", i, end);
-      i = end;
-      continue;
-    }
-
-    if ((ch >= 65 && ch <= 90) || (ch >= 97 && ch <= 122) || ch === 95) {
-      const word = matchAt(RE_PY_WORD, text, i);
-      const end = i + word.length;
-      if (PY_KEYWORDS.has(word)) {
-        emit("se-kw", i, end);
-      } else if (word === "ferric") {
-        emit("se-cmd", i, end);
-      }
-      i = end;
-      continue;
-    }
-
-    i++;
-  }
-
-  if (plain < n) out += esc(text.slice(plain));
-  return out;
-}
-
-/** Returns HTML for one script line. `inBlock` marks a line inside a block comment. `lang` is "mrc" or "py". */
-export function highlightLine(text, inBlock, lang = "mrc") {
-  if (lang === "py") {
-    return highlightPythonLine(text);
-  }
-  const n = text.length;
-  if (n === 0) return "";
-  if (n > MAX_HL_LINE) return esc(text.slice(0, MAX_RENDER_LINE));
-  if (inBlock) return `<span class="se-c">${esc(text)}</span>`;
-
-  let out = "";
-  let plain = 0; // start of the pending unstyled run
-  let i = 0;
-  let kwOk = true; // a keyword or /command may start here
-  let cmtOk = true; // a ; comment may start here
-
-  const emit = (cls, from, to) => {
-    if (from > plain) out += esc(text.slice(plain, from));
-    out += `<span class="${cls}">${esc(text.slice(from, to))}</span>`;
-    plain = to;
-  };
-
-  while (i < n) {
-    const ch = text.charCodeAt(i);
-
-    if (ch === 32 || ch === 9) { i++; continue; }
-
-    if (ch === 59 && cmtOk) { // ;
-      emit("se-c", i, n);
-      i = n;
-      break;
-    }
-
-    if (ch === 123 || ch === 125 || ch === 124) { // { } |
-      i++; kwOk = true; cmtOk = true; continue;
-    }
-    if (ch === 41) { // )
-      i++; kwOk = true; cmtOk = false; continue;
-    }
-
-    if (ch === 47 && kwOk) { // /command
-      const m = matchAt(RE_CMD, text, i);
-      if (m) {
-        emit("se-cmd", i, i + m.length);
-        i += m.length; kwOk = false; cmtOk = false; continue;
-      }
-    }
-
-    if (ch === 36) { // $identifier
-      const m = matchAt(RE_ID, text, i);
-      if (m) {
-        emit("se-id", i, i + m.length);
-        i += m.length; kwOk = false; cmtOk = false; continue;
-      }
-    }
-
-    if (ch === 37) { // %variable
-      const m = matchAt(RE_VAR, text, i);
-      if (m) {
-        emit("se-var", i, i + m.length);
-        i += m.length; kwOk = false; cmtOk = false; continue;
-      }
-    }
-
-    if (ch === 35) { // #group or channel
-      const prev = i === 0 ? 32 : text.charCodeAt(i - 1);
-      if (prev === 32 || prev === 9 || prev === 58 || prev === 44 || prev === 40) {
-        const m = matchAt(RE_GROUP, text, i);
-        if (m) {
-          emit("se-grp", i, i + m.length);
-          i += m.length; kwOk = false; cmtOk = false; continue;
-        }
-      }
-    }
-
-    if ((ch >= 65 && ch <= 90) || (ch >= 97 && ch <= 122) || ch === 95) {
-      const word = matchAt(RE_WORD, text, i);
-      const end = i + word.length;
-      if (kwOk && KEYWORDS.has(word.toLowerCase())) {
-        const lower = word.toLowerCase();
-        emit("se-kw", i, end);
-        i = end;
-        if (lower === "on") {
-          const lvl = matchAt(RE_ON_LEVEL, text, i);
-          if (lvl) {
-            const ev = matchAt(RE_EVENT, text, i + lvl.length);
-            if (ev) {
-              emit("se-ev", i + lvl.length, i + lvl.length + ev.length);
-              i += lvl.length + ev.length;
-            }
-          }
-        } else if (lower === "raw") {
-          const num = matchAt(RE_RAW_NUM, text, i);
-          if (num) {
-            const start = i + num.length - num.trimStart().length;
-            emit("se-ev", start, i + num.length);
-            i += num.length;
-          }
-        }
-        kwOk = lower === "else";
-        cmtOk = false;
-        continue;
-      }
-      i = end; kwOk = false; cmtOk = false;
-      continue;
-    }
-
-    i++; kwOk = false; cmtOk = false;
-  }
-
-  if (plain < n) out += esc(text.slice(plain));
-  return out;
-}
 
 // ---------------------------------------------------------------------------
 // In-memory backend for the browser (outside Tauri)
@@ -295,21 +46,34 @@ menu channel,nicklist {
 
 const DEMO_ALIASES = `; demo-aliases.mrc - sample aliases, indented with tabs
 alias -l countdown {
-\tvar %i = $1
-\twhile (%i > 0) {
-\t\techo -a %i
-\t\tdec %i
-\t}
-\treturn done
+	var %i = $1
+	while (%i > 0) {
+		echo -a %i
+		dec %i
+	}
+	return done
 }
 
 alias greet {
-\tif ($0 < 1) { echo -a Usage: /greet <nick> | return }
-\t/msg $1 Hello $1, this is $me $+ .
-\tgoto end
-\t:end
+	if ($0 < 1) { echo -a Usage: /greet <nick> | return }
+	/msg $1 Hello $1, this is $me $+ .
+	goto end
+	:end
 }
 `;
+
+// The words the browser demo offers. The app asks the interpreter for its lists.
+const DEMO_WORDS = {
+  commands: [
+    "echo", "msg", "notice", "me", "join", "part", "quit", "mode", "kick", "topic", "query", "say",
+    "invite", "ban", "timer", "set", "unset", "var", "inc", "dec", "ctcpreply", "away", "raw",
+  ],
+  identifiers: [
+    "me", "nick", "chan", "channel", "network", "time", "date", "duration", "len", "upper", "lower",
+    "left", "right", "mid", "strip", "replace", "calc", "rand", "address", "host", "version",
+    "ticks", "eval", "iif", "1", "2",
+  ],
+};
 
 function createDemoBackend() {
   let clock = Date.now();
@@ -358,6 +122,13 @@ function createDemoBackend() {
       const f = { content: "", mtime: tick() };
       files.set(name, f);
       return { name, size: 0, mtime: f.mtime };
+    },
+    // The browser has no interpreter, so the demo does not check scripts.
+    async check() {
+      return [];
+    },
+    async words() {
+      return DEMO_WORDS;
     },
   };
 
@@ -417,6 +188,22 @@ function pad2(n) {
   return String(n).padStart(2, "0");
 }
 
+/** The files the syntax check reads. `connectd.mrc` is the server list, not a script. */
+function isScript(name) {
+  return /\.(mrc|py)$/i.test(name) && name.toLowerCase() !== "connectd.mrc";
+}
+
+/** One answer of the check as the editor shows it. `content` is the text the answer was made for. */
+export function diagnostic(d, content) {
+  if (!(d.line >= 1) || d.line > content.lines) return null;
+  const line = content.line(d.line);
+  if (!d.col) return { from: line.from, to: line.to, severity: d.severity, message: d.message };
+  const last = content.line(Math.min(Math.max(d.end_line || d.line, 1), content.lines));
+  const from = Math.min(line.from + d.col - 1, line.to);
+  const to = Math.max(from, Math.min(last.from + (d.end_col || d.col + 1) - 1, last.to));
+  return { from, to, severity: d.severity, message: d.message };
+}
+
 export function createScriptEditor({ isTauri, onStatus = null }) {
   // Messages about loading and unloading go to the main window's status when a callback is given.
   const reportStatus = (text) => {
@@ -428,6 +215,7 @@ export function createScriptEditor({ isTauri, onStatus = null }) {
   let api = null;
   let root = null;
   let els = null;
+  let view = null;
   let isOpen = false;
   let appWasInert = false;
   let returnFocus = null;
@@ -437,21 +225,15 @@ export function createScriptEditor({ isTauri, onStatus = null }) {
   let treeSig = null;
   let listError = "";
 
-  // Open document. `text` mirrors the textarea so only input events refresh it.
+  // Open document. `text` mirrors the editor so only input events refresh it.
   let doc = null; // { name, saved, mtime, encoding, eol, mixed, indent }
   let text = "";
-  let lineStarts = [0];
-  let blk = null; // Uint8Array, 1 for lines inside a block comment; null when none
   let dirty = false;
   let loadToken = 0;
   let busy = false;
+  let checkNote = ""; // why the syntax check is off, or ""
 
-  let rows = []; // { line, hl, num, sig }
-  let charW = 7.2;
-  let renderQueued = false;
-  let statusQueued = false;
   let dialogState = null;
-  let hit = null; // { start, end } current find match
 
   const getApi = () => {
     if (api) return api;
@@ -466,12 +248,19 @@ export function createScriptEditor({ isTauri, onStatus = null }) {
         write: (name, content, expectedMtime) =>
           call("write_script_file", { name, content, expectedMtime, backup: backupOnSave }),
         create: (name) => call("create_script_file", { name }),
+        check: (name, content) => call("check_script_text", { name, content }),
+        words: () => call("script_words"),
       };
     } else {
       api = createDemoBackend();
     }
     return api;
   };
+
+  let words = null;
+  // The interpreter's built-in command and identifier names, asked for once.
+  const getWords = () =>
+    (words ||= getApi().words().catch(() => ({ commands: [], identifiers: [] })));
 
   // ---- DOM ---------------------------------------------------------------
 
@@ -505,6 +294,7 @@ export function createScriptEditor({ isTauri, onStatus = null }) {
             <div class="menu-popover" role="menu">
               <button type="button" role="menuitem" class="has-key" data-se-action="find"><span>Find…</span><kbd class="menu-key">Ctrl+F</kbd></button>
               <button type="button" role="menuitem" class="has-key" data-se-action="goto"><span>Go to line…</span><kbd class="menu-key">Ctrl+G</kbd></button>
+              <button type="button" role="menuitem" class="has-key" data-se-action="problems"><span>Problems</span><kbd class="menu-key">Ctrl+Shift+M</kbd></button>
             </div>
           </details>
           <details class="menu-dropdown">
@@ -533,17 +323,8 @@ export function createScriptEditor({ isTauri, onStatus = null }) {
           <div class="toolbar-group">
             <button type="button" class="toolbar-button" data-se-action="find">Find</button>
             <button type="button" class="toolbar-button" data-se-action="goto">Go to line</button>
+            <button type="button" class="toolbar-button" data-se-action="problems" title="Problems of the syntax check (Ctrl+Shift+M)">Problems</button>
           </div>
-        </div>
-
-        <div id="se-find" class="se-find" hidden>
-          <label class="se-find-label" for="se-find-input">Find</label>
-          <input id="se-find-input" class="form-input se-find-input" autocomplete="off" spellcheck="false" />
-          <button type="button" class="btn-icon-sm" data-se-action="find-prev">Previous</button>
-          <button type="button" class="btn-icon-sm" data-se-action="find-next">Next</button>
-          <label class="se-find-case"><input id="se-find-case" type="checkbox" /> Match case</label>
-          <span id="se-find-info" class="se-find-info" aria-live="polite"></span>
-          <button type="button" class="se-find-close" data-se-action="find-close" aria-label="Close find" title="Close find">✕</button>
         </div>
 
         <div class="se-body">
@@ -551,24 +332,14 @@ export function createScriptEditor({ isTauri, onStatus = null }) {
             <div id="se-tree" class="se-tree-list" role="tree"></div>
           </nav>
           <section class="se-main">
-            <div id="se-editor" class="se-editor" hidden>
-              <div class="se-gutter" aria-hidden="true">
-                <div id="se-gutter-cur" class="se-gutter-cur"></div>
-                <div id="se-gutter-inner" class="se-gutter-inner"></div>
-              </div>
-              <div class="se-code">
-                <div id="se-curline" class="se-curline"></div>
-                <div id="se-hit" class="se-hit" hidden></div>
-                <div class="se-hl" aria-hidden="true"><div id="se-hl-inner" class="se-hl-inner"></div></div>
-                <textarea id="se-input" class="se-input" wrap="off" spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off" aria-label="Script text"></textarea>
-              </div>
-            </div>
+            <div id="se-editor" class="se-editor" hidden></div>
             <div id="se-placeholder" class="se-placeholder"></div>
           </section>
         </div>
 
         <footer class="se-status">
           <span id="se-st-pos" class="se-st-pos">Ln 1, Col 1</span>
+          <span id="se-st-lint" class="se-st-lint" role="button" tabindex="0" data-se-action="problems" hidden></span>
           <span id="se-st-enc">UTF-8</span>
           <span id="se-st-eol">CRLF</span>
           <span id="se-st-mod" class="se-st-mod">Modified</span>
@@ -588,20 +359,11 @@ export function createScriptEditor({ isTauri, onStatus = null }) {
       reloadBtn: q("se-btn-reload"),
       loadBtn: q("se-btn-load"),
       unloadBtn: q("se-btn-unload"),
-      find: q("se-find"),
-      findInput: q("se-find-input"),
-      findCase: q("se-find-case"),
-      findInfo: q("se-find-info"),
       tree: q("se-tree"),
       editor: q("se-editor"),
       placeholder: q("se-placeholder"),
-      gutterInner: q("se-gutter-inner"),
-      gutterCur: q("se-gutter-cur"),
-      curline: q("se-curline"),
-      hit: q("se-hit"),
-      hlInner: q("se-hl-inner"),
-      ta: q("se-input"),
       stPos: q("se-st-pos"),
+      stLint: q("se-st-lint"),
       stEnc: q("se-st-enc"),
       stEol: q("se-st-eol"),
       stMod: q("se-st-mod"),
@@ -612,258 +374,117 @@ export function createScriptEditor({ isTauri, onStatus = null }) {
     attachEvents();
     applyLineNumbers();
     applyBackupOption();
-    if (typeof ResizeObserver !== "undefined") {
-      new ResizeObserver(() => { if (isOpen) scheduleRender(); }).observe(els.ta);
+  }
+
+  // ---- Text editor --------------------------------------------------------
+
+  // Tab inserts the indent unit at the caret. With a selection it indents the selected
+  // lines, like Shift+Tab indents them less.
+  function tabKey(v) {
+    const { state } = v;
+    if (state.selection.ranges.some((r) => !r.empty)) return indentMore(v);
+    v.dispatch({ ...state.replaceSelection(state.facet(indentUnit)[0]), scrollIntoView: true, userEvent: "input.type" });
+    return true;
+  }
+
+  // The keys the editor handles itself while it has the caret. The root listener handles
+  // the same keys for the rest of the window, and Esc.
+  const editorKeys = Prec.high(keymap.of([
+    { key: "Mod-s", run: () => { save(); return true; } },
+    { key: "Mod-g", run: () => { gotoLine(); return true; } },
+    { key: "Tab", run: tabKey, shift: indentLess },
+  ]));
+
+  const lineNumbersComp = new Compartment();
+
+  // Checks the open script after a pause. The editor drops an answer that comes late.
+  const syntaxCheck = linter(async (v) => {
+    if (!doc || !isScript(doc.name)) return [];
+    const content = v.state.doc;
+    try {
+      const found = await getApi().check(doc.name, content.toString());
+      setCheckNote("");
+      return found.map((d) => diagnostic(d, content)).filter(Boolean);
+    } catch (err) {
+      setCheckNote(normalizeError(err).message);
+      return [];
     }
-  }
+  }, { delay: 500 });
 
-  let charMeasured = false;
-  function measureChar() {
-    charMeasured = true;
-    const probe = document.createElement("span");
-    probe.className = "se-measure";
-    probe.textContent = "0".repeat(100);
-    els.editor.hidden = false;
-    els.editor.appendChild(probe);
-    const w = probe.getBoundingClientRect().width / 100;
-    probe.remove();
-    els.editor.hidden = true;
-    if (w > 0) charW = w;
-  }
+  const editorExtensions = () => [
+    basicSetup,
+    scriptHighlight,
+    lintGutter(),
+    lineNumbersComp.of(showLineNumbers ? lineNumbers() : []),
+    syntaxCheck,
+    editorKeys,
+    EditorView.updateListener.of(onEditorUpdate),
+  ];
 
-  // ---- Text index and rendering -----------------------------------------
-
-  function indexText(t) {
-    const starts = [0];
-    let pos = 0;
-    while ((pos = t.indexOf("\n", pos)) !== -1) {
-      pos++;
-      starts.push(pos);
-    }
-    lineStarts = starts;
-
-    if (t.indexOf("/*") === -1) {
-      blk = null;
-      return;
-    }
-    const n = starts.length;
-    const flags = new Uint8Array(n);
-    let inBlock = false;
-    for (let i = 0; i < n; i++) {
-      let p = starts[i];
-      const end = i + 1 < n ? starts[i + 1] - 1 : t.length;
-      while (p < end) {
-        const c = t.charCodeAt(p);
-        if (c !== 32 && c !== 9) break;
-        p++;
-      }
-      const c1 = p < end ? t.charCodeAt(p) : 0;
-      const c2 = p + 1 < end ? t.charCodeAt(p + 1) : 0;
-      // A block ends at the first "*/" on the line that closes it; the next line is code again.
-      if (!inBlock) {
-        if (c1 === 47 && c2 === 42) {
-          inBlock = true;
-          flags[i] = 1;
-          if (t.slice(p + 2, end).indexOf("*/") !== -1) inBlock = false;
-        }
-      } else {
-        flags[i] = 1;
-        if (t.slice(p, end).indexOf("*/") !== -1) inBlock = false;
-      }
-    }
-    blk = flags;
-  }
-
-  function lineText(i) {
-    const n = lineStarts.length;
-    return text.slice(lineStarts[i], i + 1 < n ? lineStarts[i + 1] - 1 : text.length);
-  }
-
-  function lineOfOffset(off) {
-    let lo = 0;
-    let hi = lineStarts.length - 1;
-    while (lo < hi) {
-      const mid = (lo + hi + 1) >> 1;
-      if (lineStarts[mid] <= off) lo = mid;
-      else hi = mid - 1;
-    }
-    return lo;
-  }
-
-  function makeRow(line) {
-    const hl = document.createElement("div");
-    hl.className = "se-ln";
-    const num = document.createElement("div");
-    num.className = "se-num";
-    num.textContent = String(line + 1);
-    return { line, hl, num, sig: null };
-  }
-
-  function dropRow(r) {
-    r.hl.remove();
-    r.num.remove();
-  }
-
-  function syncRows(first, last) {
-    while (rows.length && rows[rows.length - 1].line >= last) dropRow(rows.pop());
-    while (rows.length && rows[0].line < first) dropRow(rows.shift());
-
-    if (!rows.length) {
-      const hlFrag = document.createDocumentFragment();
-      const numFrag = document.createDocumentFragment();
-      for (let l = first; l < last; l++) {
-        const r = makeRow(l);
-        rows.push(r);
-        hlFrag.appendChild(r.hl);
-        numFrag.appendChild(r.num);
-      }
-      els.hlInner.appendChild(hlFrag);
-      els.gutterInner.appendChild(numFrag);
-      return;
-    }
-
-    if (rows[0].line > first) {
-      const hlFrag = document.createDocumentFragment();
-      const numFrag = document.createDocumentFragment();
-      const added = [];
-      for (let l = first; l < rows[0].line; l++) {
-        const r = makeRow(l);
-        added.push(r);
-        hlFrag.appendChild(r.hl);
-        numFrag.appendChild(r.num);
-      }
-      els.hlInner.insertBefore(hlFrag, els.hlInner.firstChild);
-      els.gutterInner.insertBefore(numFrag, els.gutterInner.firstChild);
-      rows = added.concat(rows);
-    }
-
-    const tail = rows[rows.length - 1].line + 1;
-    if (tail < last) {
-      const hlFrag = document.createDocumentFragment();
-      const numFrag = document.createDocumentFragment();
-      for (let l = tail; l < last; l++) {
-        const r = makeRow(l);
-        rows.push(r);
-        hlFrag.appendChild(r.hl);
-        numFrag.appendChild(r.num);
-      }
-      els.hlInner.appendChild(hlFrag);
-      els.gutterInner.appendChild(numFrag);
-    }
-  }
-
-  function updateRows() {
-    const lang = doc && /\.py$/i.test(doc.name) ? "py" : "mrc";
-    for (const r of rows) {
-      const t = lineText(r.line);
-      const inBlock = blk ? blk[r.line] : 0;
-      const sig = `${lang}:${inBlock ? "1" : "0"}${t}`;
-      if (r.sig !== sig) {
-        r.sig = sig;
-        r.hl.innerHTML = highlightLine(t, inBlock, lang);
-      }
-    }
-  }
-
-  function renderViewport() {
-    renderQueued = false;
-    if (!doc || !isOpen) return;
-    const ta = els.ta;
-    const st = ta.scrollTop;
-    const vh = ta.clientHeight || 400;
-    const total = lineStarts.length;
-    const first = Math.max(0, Math.floor((st - PAD_Y) / LH) - OVERSCAN);
-    const last = Math.min(total, Math.ceil((st + vh - PAD_Y) / LH) + OVERSCAN);
-    syncRows(first, last);
-    updateRows();
-    applyScroll();
-  }
-
-  function scheduleRender() {
-    if (renderQueued) return;
-    renderQueued = true;
-    requestAnimationFrame(renderViewport);
-  }
-
-  function applyScroll() {
-    const ta = els.ta;
-    const st = ta.scrollTop;
-    const sl = ta.scrollLeft;
-    const top = rows.length ? rows[0].line * LH + PAD_Y - st : 0;
-    els.hlInner.style.transform = `translate(${PAD_X - sl}px, ${top}px)`;
-    els.gutterInner.style.transform = `translateY(${top}px)`;
-    positionBars();
-  }
-
-  function positionBars() {
-    if (!doc) return;
-    const ta = els.ta;
-    const st = ta.scrollTop;
-    const sl = ta.scrollLeft;
-    const single = ta.selectionStart === ta.selectionEnd;
-    if (single) {
-      const y = PAD_Y + lineOfOffset(ta.selectionStart) * LH - st;
-      els.curline.style.transform = `translateY(${y}px)`;
-      els.gutterCur.style.transform = `translateY(${y}px)`;
-    }
-    els.curline.hidden = !single;
-    els.gutterCur.hidden = !single;
-
-    if (hit) {
-      const line = lineOfOffset(hit.start);
-      const ls = lineStarts[line];
-      const vx = (s) => {
-        let v = 0;
-        for (let k = 0; k < s.length; k++) v += s.charCodeAt(k) === 9 ? TAB_SIZE - (v % TAB_SIZE) : 1;
-        return v;
-      };
-      const before = text.slice(ls, hit.start);
-      const startCol = vx(before);
-      const width = vx(before + text.slice(hit.start, hit.end)) - startCol;
-      els.hit.hidden = false;
-      els.hit.style.width = `${Math.max(1, width * charW)}px`;
-      els.hit.style.transform = `translate(${PAD_X + startCol * charW - sl}px, ${PAD_Y + line * LH - st}px)`;
-    } else {
-      els.hit.hidden = true;
-    }
-  }
-
-  function onScroll() {
-    applyScroll();
-    if (!rows.length) return;
-    const ta = els.ta;
-    const vf = Math.floor((ta.scrollTop - PAD_Y) / LH);
-    const vl = Math.ceil((ta.scrollTop + ta.clientHeight - PAD_Y) / LH);
-    const r0 = rows[0].line;
-    const r1 = rows[rows.length - 1].line + 1;
-    if ((vf < r0 + 3 && r0 > 0) || (vl > r1 - 3 && r1 < lineStarts.length)) scheduleRender();
-  }
-
-  function scheduleStatus() {
-    if (statusQueued) return;
-    statusQueued = true;
-    requestAnimationFrame(() => {
-      statusQueued = false;
-      updateStatus();
-      positionBars();
+  function documentState(content, name) {
+    return EditorState.create({
+      doc: content,
+      extensions: editorExtensions().concat([
+        /\.py$/i.test(name) ? pythonSupport() : mrcSupport(getWords()),
+        indentUnit.of(doc.indent),
+      ]),
     });
   }
 
+  function ensureView() {
+    if (view) return;
+    view = new EditorView({ parent: els.editor, state: EditorState.create({ extensions: editorExtensions() }) });
+  }
+
+  function focusEditor() {
+    if (view) view.focus();
+  }
+
+  function onEditorUpdate(update) {
+    if (update.docChanged) {
+      text = update.state.doc.toString();
+      checkDirty();
+    }
+    if (update.selectionSet) updateStatus();
+    if (update.docChanged || update.diagnosticsChanged) updateLintStatus(update.state);
+  }
+
   function updateStatus() {
-    if (!doc) return;
-    const ta = els.ta;
-    const s = ta.selectionStart;
-    const e = ta.selectionEnd;
-    const line = lineOfOffset(s);
-    const col = s - lineStarts[line] + 1;
-    let label = `Ln ${line + 1}, Col ${col}`;
-    if (e > s) label += ` (${e - s} selected)`;
+    if (!doc || !view) return;
+    const { from, to } = view.state.selection.main;
+    const line = view.state.doc.lineAt(from);
+    let label = `Ln ${line.number}, Col ${from - line.from + 1}`;
+    if (to > from) label += ` (${to - from} selected)`;
     if (els.stPos.textContent !== label) els.stPos.textContent = label;
   }
 
-  function setDigits() {
-    const digits = Math.max(3, String(lineStarts.length).length);
-    els.editor.style.setProperty("--se-digits", String(digits));
+  function setCheckNote(note) {
+    if (note === checkNote) return;
+    checkNote = note;
+    if (note) setMessage(`Syntax check off: ${note}`, "error");
+  }
+
+  function updateLintStatus(state) {
+    if (!doc) return;
+    const checked = isScript(doc.name);
+    let errors = 0;
+    let warnings = 0;
+    forEachDiagnostic(state, (d) => { if (d.severity === "error") errors++; else warnings++; });
+    const label = checkNote ? "Syntax check off"
+      : !checked ? ""
+        : errors || warnings ? `${errors} error${errors === 1 ? "" : "s"}, ${warnings} warning${warnings === 1 ? "" : "s"}`
+          : "No problems";
+    els.stLint.hidden = !label;
+    if (els.stLint.textContent !== label) els.stLint.textContent = label;
+    els.stLint.title = checkNote || (checked ? "Problems (Ctrl+Shift+M). F8 goes to the next one." : "");
+    els.stLint.classList.toggle("has-errors", errors > 0);
+    els.stLint.classList.toggle("has-warnings", errors === 0 && warnings > 0);
+  }
+
+  function toggleProblems() {
+    if (!doc || !view) return;
+    if (view.dom.querySelector(".cm-lintPanel")) closeLintPanel(view);
+    else openLintPanel(view);
   }
 
   // ---- Document state ---------------------------------------------------
@@ -935,31 +556,13 @@ export function createScriptEditor({ isTauri, onStatus = null }) {
     applyDirtyUI();
   }
 
-  function onInput() {
-    text = els.ta.value;
-    hit = null;
-    indexText(text);
-    setDigits();
-    renderViewport();
-    checkDirty();
-    updateStatus();
-  }
-
   function showDocument(next) {
     doc = next;
     text = next.saved;
-    els.ta.value = text;
-    els.ta.scrollTop = 0;
-    els.ta.scrollLeft = 0;
-    els.ta.setSelectionRange(0, 0);
-    hit = null;
-    indexText(text);
-    setDigits();
-    for (const r of rows) dropRow(r);
-    rows = [];
+    ensureView();
     els.editor.hidden = false;
+    view.setState(documentState(text, next.name));
     els.placeholder.hidden = true;
-    els.ta.disabled = false;
     els.stEnc.textContent = encodingLabel(next.encoding);
     els.stEol.textContent = `${next.eol === "lf" ? "LF" : "CRLF"}${next.mixed ? " (mixed)" : ""}`;
     els.stEol.title = next.mixed
@@ -967,27 +570,24 @@ export function createScriptEditor({ isTauri, onStatus = null }) {
       : "";
     els.reloadBtn.disabled = false;
     dirty = false;
-    renderViewport();
+    setCheckNote("");
     updateStatus();
+    updateLintStatus(view.state);
     applyDirtyUI();
+    forceLinting(view);
     try { localStorage.setItem(LAST_FILE_KEY, next.name); } catch { }
   }
 
   function showNoDocument(message) {
     doc = null;
     text = "";
-    lineStarts = [0];
-    blk = null;
     dirty = false;
-    for (const r of rows) dropRow(r);
-    rows = [];
-    hit = null;
     els.editor.hidden = true;
     els.placeholder.hidden = false;
     els.placeholder.textContent = message;
-    els.ta.value = "";
     els.reloadBtn.disabled = true;
     els.stPos.textContent = "";
+    els.stLint.hidden = true;
     els.stEnc.textContent = "";
     els.stEol.textContent = "";
     applyDirtyUI();
@@ -1090,7 +690,7 @@ export function createScriptEditor({ isTauri, onStatus = null }) {
     els.dialogLayer.hidden = true;
     els.dialogLayer.innerHTML = "";
     if (d.opener && d.opener.isConnected && root.contains(d.opener)) d.opener.focus();
-    else if (doc) els.ta.focus();
+    else if (doc) focusEditor();
     d.resolve({ id, value });
   }
 
@@ -1138,6 +738,7 @@ export function createScriptEditor({ isTauri, onStatus = null }) {
       return true;
     } catch (err) {
       if (token !== loadToken) return false;
+      console.error(`Cannot open ${name}:`, err);
       const e = normalizeError(err);
       setMessage(e.message, "error");
       await notice("Cannot open file", e.message);
@@ -1154,7 +755,7 @@ export function createScriptEditor({ isTauri, onStatus = null }) {
     const savingDoc = doc;
     busy = true;
     try {
-      const content = els.ta.value;
+      const content = view ? view.state.doc.toString() : text;
       try {
         const mtime = await getApi().write(savingDoc.name, content, savingDoc.mtime);
         if (!isOpen || doc !== savingDoc) return false;
@@ -1235,12 +836,12 @@ export function createScriptEditor({ isTauri, onStatus = null }) {
 
   async function selectFile(name) {
     if (doc && doc.name === name) {
-      els.ta.focus();
+      focusEditor();
       return;
     }
     if (!(await guardUnsaved())) return;
     await loadFile(name);
-    if (doc) els.ta.focus();
+    if (doc) focusEditor();
   }
 
   async function reloadFromDisk() {
@@ -1285,7 +886,7 @@ export function createScriptEditor({ isTauri, onStatus = null }) {
         const info = await getApi().create(name);
         await refreshList();
         await loadFile(info.name || name);
-        if (doc) els.ta.focus();
+        if (doc) focusEditor();
         return;
       } catch (err) {
         const e = normalizeError(err);
@@ -1309,7 +910,6 @@ export function createScriptEditor({ isTauri, onStatus = null }) {
     const app = document.getElementById("app");
     if (app) app.inert = appWasInert;
     showNoDocument("");
-    hideFind();
     if (returnFocus && returnFocus.isConnected) returnFocus.focus({ preventScroll: true });
     returnFocus = null;
   }
@@ -1317,7 +917,7 @@ export function createScriptEditor({ isTauri, onStatus = null }) {
   async function open() {
     if (!root) buildDom();
     if (isOpen) {
-      if (doc && !dialogState) els.ta.focus();
+      if (doc && !dialogState) focusEditor();
       return;
     }
     returnFocus = document.activeElement;
@@ -1326,7 +926,7 @@ export function createScriptEditor({ isTauri, onStatus = null }) {
     appWasInert = app ? app.inert : false;
     if (app) app.inert = true;
     root.hidden = false;
-    if (!charMeasured) measureChar();
+    if (view) view.requestMeasure();
     for (const menu of root.querySelectorAll("details[open]")) menu.open = false;
     setMessage("");
     showNoDocument("Loading…");
@@ -1338,7 +938,7 @@ export function createScriptEditor({ isTauri, onStatus = null }) {
     const target = files.find((f) => f.name === last) || files[0];
     if (target) {
       await loadFile(target.name);
-      if (doc) els.ta.focus();
+      if (doc) focusEditor();
     } else {
       showNoDocument(listError ? "The script folder cannot be read." : "No script files yet. Use File > New to create one.");
       root.querySelector(".se-window").focus();
@@ -1347,106 +947,20 @@ export function createScriptEditor({ isTauri, onStatus = null }) {
 
   // ---- Editing commands -------------------------------------------------
 
-  function replaceText(start, end, value) {
-    const ta = els.ta;
-    ta.focus();
-    ta.setSelectionRange(start, end);
-    // execCommand keeps the native undo stack; setRangeText is the fallback.
-    if (!document.execCommand("insertText", false, value)) {
-      ta.setRangeText(value, start, end, "end");
-      ta.dispatchEvent(new Event("input", { bubbles: true }));
-    }
-  }
-
-  function handleTab(shift) {
-    const ta = els.ta;
-    const v = ta.value;
-    const unit = doc ? doc.indent : "\t";
-    const s = ta.selectionStart;
-    const e = ta.selectionEnd;
-
-    if (s === e && !shift) {
-      replaceText(s, e, unit);
-      return;
-    }
-
-    const lineStart = s === 0 ? 0 : v.lastIndexOf("\n", s - 1) + 1;
-    const endRef = e > s && v[e - 1] === "\n" ? e - 1 : e;
-    let lineEnd = v.indexOf("\n", endRef);
-    if (lineEnd === -1) lineEnd = v.length;
-    const lines = v.slice(lineStart, lineEnd).split("\n");
-
-    let firstDelta = 0;
-    let total = 0;
-    const changed = lines.map((l, idx) => {
-      let out = l;
-      if (!shift) {
-        if (l.length) out = unit + l;
-      } else if (l.startsWith("\t")) {
-        out = l.slice(1);
-      } else {
-        const maxSpaces = doc && doc.indent && doc.indent.startsWith(" ") ? doc.indent.length : 2;
-        const re = new RegExp(`^ {1,${maxSpaces}}`);
-        const m = re.exec(l);
-        if (m) out = l.slice(m[0].length);
-      }
-      const d = out.length - l.length;
-      if (idx === 0) firstDelta = d;
-      total += d;
-      return out;
-    });
-
-    const newStart = s === lineStart ? s : Math.max(lineStart, s + firstDelta);
-    const newEnd = Math.max(newStart, e + total);
-    replaceText(lineStart, lineEnd, changed.join("\n"));
-    ta.setSelectionRange(newStart, newEnd);
-    scheduleStatus();
-  }
-
-  function handleEnter() {
-    const ta = els.ta;
-    const v = ta.value;
-    const s = ta.selectionStart;
-    const lineStart = s === 0 ? 0 : v.lastIndexOf("\n", s - 1) + 1;
-    const before = v.slice(lineStart, s);
-    let indent = /^[ \t]*/.exec(before)[0];
-    const isPy = doc && /\.py$/i.test(doc.name);
-    const trimmed = before.trimEnd();
-    if (doc && (trimmed.endsWith("{") || (isPy && trimmed.endsWith(":")))) {
-      indent += doc.indent;
-    }
-    replaceText(s, ta.selectionEnd, `\n${indent}`);
-  }
-
-  function revealOffset(off) {
-    const ta = els.ta;
-    const line = lineOfOffset(off);
-    const y = PAD_Y + line * LH;
-    const vh = ta.clientHeight;
-    if (y < ta.scrollTop + LH || y > ta.scrollTop + vh - 3 * LH) {
-      ta.scrollTop = Math.max(0, y - Math.floor(vh / 2));
-    }
-    const col = off - lineStarts[line];
-    const lineStr = text.slice(lineStarts[line], lineStarts[line] + col);
-    let v = 0;
-    for (let k = 0; k < lineStr.length; k++) v += lineStr.charCodeAt(k) === 9 ? TAB_SIZE - (v % TAB_SIZE) : 1;
-    const x = PAD_X + v * charW;
-    const vw = ta.clientWidth;
-    if (x < ta.scrollLeft + 20 || x > ta.scrollLeft + vw - 60) {
-      ta.scrollLeft = Math.max(0, x - Math.floor(vw / 2));
-    }
-    applyScroll();
-    scheduleRender();
+  function openFind() {
+    if (!doc || !view) return;
+    view.focus();
+    openSearchPanel(view);
   }
 
   async function gotoLine() {
-    if (!doc) return;
-    const total = lineStarts.length;
+    if (!doc || !view) return;
+    const total = view.state.doc.lines;
     const choice = await showDialog({
       title: "Go to line",
       message: `Lines 1 to ${total}.`,
       label: "Line number",
-      value: String(lineOfOffset(els.ta.selectionStart) + 1),
+      value: String(view.state.doc.lineAt(view.state.selection.main.head).number),
       buttons: [
         { id: "go", label: "Go", primary: true },
         { id: "cancel", label: "Cancel" },
@@ -1459,86 +973,9 @@ export function createScriptEditor({ isTauri, onStatus = null }) {
     });
     if (choice.id !== "go") return;
     const n = Number(String(choice.value).trim());
-    const off = lineStarts[Math.min(n, lineStarts.length) - 1];
-    els.ta.focus();
-    els.ta.setSelectionRange(off, off);
-    revealOffset(off);
-    updateStatus();
-  }
-
-  // ---- Find -------------------------------------------------------------
-
-  function openFind() {
-    if (!doc) return;
-    const ta = els.ta;
-    const sel = ta.value.slice(ta.selectionStart, ta.selectionEnd);
-    els.find.hidden = false;
-    if (sel && !sel.includes("\n")) els.findInput.value = sel;
-    els.findInput.focus();
-    els.findInput.select();
-    scheduleRender();
-  }
-
-  function hideFind() {
-    if (!els) return;
-    const wasOpen = !els.find.hidden;
-    els.find.hidden = true;
-    els.findInfo.textContent = "";
-    if (hit) {
-      hit = null;
-      positionBars();
-    }
-    if (wasOpen && doc && isOpen) els.ta.focus();
-  }
-
-  function findNext(forward = true) {
-    if (!doc) return;
-    const needle = els.findInput.value;
-    if (!needle) {
-      els.findInfo.textContent = "";
-      return;
-    }
-    const ta = els.ta;
-    const hay = ta.value;
-    const re = new RegExp(needle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), els.findCase.checked ? "g" : "gi");
-    let found = null;
-    let wrapped = false;
-
-    if (forward) {
-      re.lastIndex = ta.selectionEnd;
-      found = re.exec(hay);
-      if (!found) {
-        re.lastIndex = 0;
-        found = re.exec(hay);
-        wrapped = Boolean(found);
-      }
-    } else {
-      const limit = ta.selectionStart;
-      let m;
-      let lastBefore = null;
-      let lastAny = null;
-      re.lastIndex = 0;
-      while ((m = re.exec(hay))) {
-        lastAny = m;
-        if (m.index + m[0].length <= limit) lastBefore = m;
-      }
-      found = lastBefore || lastAny;
-      wrapped = Boolean(found) && !lastBefore;
-    }
-
-    if (!found) {
-      hit = null;
-      positionBars();
-      els.findInfo.textContent = "Not found";
-      els.findInfo.className = "se-find-info is-error";
-      return;
-    }
-    els.findInfo.textContent = wrapped ? "Search wrapped" : "";
-    els.findInfo.className = "se-find-info";
-    ta.setSelectionRange(found.index, found.index + found[0].length);
-    hit = { start: found.index, end: found.index + found[0].length };
-    revealOffset(found.index);
-    updateStatus();
+    const pos = view.state.doc.line(Math.min(n, view.state.doc.lines)).from;
+    view.focus();
+    view.dispatch({ selection: { anchor: pos }, effects: EditorView.scrollIntoView(pos, { y: "center" }) });
   }
 
   // ---- Events (delegated on the root) -----------------------------------
@@ -1562,7 +999,7 @@ export function createScriptEditor({ isTauri, onStatus = null }) {
   let backupOnSave = readBackupOnSave();
 
   function applyLineNumbers() {
-    els.window.classList.toggle("hide-line-numbers", !showLineNumbers);
+    if (view) view.dispatch({ effects: lineNumbersComp.reconfigure(showLineNumbers ? lineNumbers() : []) });
     root.querySelector('[data-se-action="toggle-line-numbers"]')?.setAttribute("aria-checked", String(showLineNumbers));
   }
 
@@ -1578,13 +1015,11 @@ export function createScriptEditor({ isTauri, onStatus = null }) {
       case "reload": reloadFromDisk(); break;
       case "load-script": loadIntoInterpreter(); break;
       case "unload-script": unloadFromInterpreter(); break;
-      case "undo": els.ta.focus(); document.execCommand("undo"); break;
-      case "redo": els.ta.focus(); document.execCommand("redo"); break;
+      case "undo": if (view) { focusEditor(); undo(view); } break;
+      case "redo": if (view) { focusEditor(); redo(view); } break;
       case "find": openFind(); break;
-      case "find-next": findNext(true); break;
-      case "find-prev": findNext(false); break;
-      case "find-close": hideFind(); break;
       case "goto": gotoLine(); break;
+      case "problems": toggleProblems(); break;
       case "toggle-line-numbers":
         showLineNumbers = !showLineNumbers;
         try {
@@ -1629,10 +1064,8 @@ export function createScriptEditor({ isTauri, onStatus = null }) {
         selectFile(file.dataset.file);
         return;
       }
-      if (e.target === root) {
-        // The scrim does not close the editor; an accidental click must not lose work.
-        if (doc) els.ta.focus();
-      }
+      // The scrim does not close the editor; an accidental click must not lose work.
+      if (e.target === root) focusEditor();
     });
 
     // Keep the caret in the text when a toolbar button is pressed.
@@ -1640,35 +1073,6 @@ export function createScriptEditor({ isTauri, onStatus = null }) {
       if (e.button !== 0) return;
       const btn = e.target.closest(".se-toolbar [data-se-action]");
       if (btn) e.preventDefault();
-    });
-
-    root.addEventListener("input", (e) => {
-      if (e.target === els.ta) onInput();
-      else if (e.target === els.findInput) {
-        hit = null;
-        els.findInfo.textContent = "";
-        positionBars();
-      }
-    });
-
-    root.addEventListener("scroll", (e) => {
-      if (e.target === els.ta) onScroll();
-    }, true);
-
-    root.addEventListener("wheel", (e) => {
-      if (e.target.closest(".se-gutter") && doc) {
-        els.ta.scrollTop += e.deltaY;
-        els.ta.scrollLeft += e.deltaX;
-      }
-    }, { passive: true });
-
-    for (const type of ["keyup", "mouseup", "focusin", "select"]) {
-      root.addEventListener(type, (e) => {
-        if (e.target === els.ta) scheduleStatus();
-      });
-    }
-    document.addEventListener("selectionchange", () => {
-      if (isOpen && document.activeElement === els.ta) scheduleStatus();
     });
 
     root.addEventListener("keydown", onKeyDown);
@@ -1679,6 +1083,8 @@ export function createScriptEditor({ isTauri, onStatus = null }) {
       handleDialogKey(e);
       return;
     }
+    // The editor handled the key (a search panel, a completion, a selection); it is not ours.
+    if (e.defaultPrevented) return;
     const ctrl = e.ctrlKey || e.metaKey;
     const key = e.key;
     const lower = key.length === 1 ? key.toLowerCase() : key;
@@ -1689,10 +1095,6 @@ export function createScriptEditor({ isTauri, onStatus = null }) {
       const openMenu = root.querySelector("details[open]");
       if (openMenu) {
         openMenu.open = false;
-        return;
-      }
-      if (!els.find.hidden && e.target === els.findInput) {
-        hideFind();
         return;
       }
       requestClose();
@@ -1718,29 +1120,10 @@ export function createScriptEditor({ isTauri, onStatus = null }) {
       gotoLine();
       return;
     }
-    if (key === "F3") {
+    if (e.target === els.stLint && (key === "Enter" || key === " ")) {
       e.preventDefault();
-      findNext(!e.shiftKey);
+      toggleProblems();
       return;
-    }
-
-    if (e.target === els.findInput && key === "Enter") {
-      e.preventDefault();
-      findNext(!e.shiftKey);
-      return;
-    }
-
-    if (e.target === els.ta && !ctrl && !e.altKey && !e.isComposing) {
-      if (key === "Tab") {
-        e.preventDefault();
-        handleTab(e.shiftKey);
-        return;
-      }
-      if (key === "Enter") {
-        e.preventDefault();
-        handleEnter();
-        return;
-      }
     }
 
     const item = e.target.closest ? e.target.closest(".se-file") : null;

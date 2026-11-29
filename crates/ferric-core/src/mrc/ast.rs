@@ -297,6 +297,21 @@ pub enum UnclassifiedKind {
 }
 
 impl UnclassifiedKind {
+    /// True for the parse problems that break statement structure, so the
+    /// script is not loaded. Anything else the parser reports concerns
+    /// events, menus or dialogs, which M1 does not run.
+    pub fn breaks_aliases(self) -> bool {
+        matches!(
+            self,
+            UnclassifiedKind::UnbalancedClose
+                | UnclassifiedKind::StrayOpenBrace
+                | UnclassifiedKind::UnterminatedBlock
+                | UnclassifiedKind::NestingTooDeep
+                | UnclassifiedKind::MalformedAliasHeader
+                | UnclassifiedKind::MalformedEventHeader
+        )
+    }
+
     pub fn as_str(self) -> &'static str {
         match self {
             UnclassifiedKind::UnknownTopLevel => "unknown-top-level",

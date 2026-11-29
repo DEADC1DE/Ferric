@@ -3,7 +3,9 @@
 //! The parser reads script text into a [`Script`] structure and never
 //! executes or interprets anything: arguments, conditions and strings are
 //! kept as raw text. [`Script::inventory`] summarises which commands,
-//! identifiers and events a script uses (counts and names only).
+//! identifiers and events a script uses (counts and names only), and
+//! [`check_script`] turns what the parser could not classify into problems
+//! for the editor.
 //!
 //! # Rules and sources
 //!
@@ -34,6 +36,7 @@
 
 mod ast;
 mod body;
+mod check;
 mod cond;
 mod expr;
 pub mod interp;
@@ -49,8 +52,12 @@ use std::io;
 use std::path::Path;
 
 pub use ast::*;
+pub use check::{check_script, ProblemSeverity, ScriptProblem};
 pub use interp::{Effect, Limits, Notice, RunResult, Runtime};
-pub use inventory::{is_builtin_command, is_builtin_identifier, IdentStat, Inventory};
+pub use inventory::{
+    builtin_commands, builtin_identifiers, is_builtin_command, is_builtin_identifier, IdentStat,
+    Inventory,
+};
 
 /// Parses script bytes (UTF-8, UTF-16 with BOM, otherwise Windows-1252).
 pub fn parse_bytes(bytes: &[u8]) -> Script {

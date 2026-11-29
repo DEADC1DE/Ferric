@@ -777,7 +777,18 @@ pub fn is_builtin_command(name: &str) -> bool {
     BUILTIN_COMMANDS.contains(&name)
 }
 
+/// The documented script command names, for the editor's word list.
+pub fn builtin_commands() -> &'static [&'static str] {
+    BUILTIN_COMMANDS
+}
+
 /// True for common built-in script identifier names (lowercase, without `$`).
 pub fn is_builtin_identifier(name: &str) -> bool {
     matches!(name, "+" | "(") || BUILTIN_IDENTIFIERS.contains(&name)
+}
+
+/// The common built-in script identifier names (lowercase, without `$`),
+/// for the editor's word list.
+pub fn builtin_identifiers() -> &'static [&'static str] {
+    BUILTIN_IDENTIFIERS
 }
