@@ -34,6 +34,7 @@ pub use irc_effects::{
 };
 pub use menus::{MenuAddress, MenuNode, NodeKind, WINDOW_KINDS};
 pub use runtime::TimerRun;
+pub use windows::ChatReader;
 pub use limits::Limits;
 pub use runtime::{
     EchoTarget, Effect, HaltStatus, WindowEffect, Notice, RunResult, Runtime, ScriptContext, ScriptEvent,

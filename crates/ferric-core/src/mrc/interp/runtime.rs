@@ -616,6 +616,11 @@ impl Default for Runtime {
 }
 
 impl Runtime {
+    /// Lets `/filter` read the chat windows of the app.
+    pub fn set_chat_reader(&mut self, reader: super::windows::ChatReader) {
+        self.windows.chat = Some(reader);
+    }
+
     pub fn new() -> Self {
         Self::with_limits(Limits::default())
     }
@@ -2513,6 +2518,20 @@ mod irc_command_tests {
             assert_eq!(res.notices.len(), 1, "{bad}: {:?}", res.notices);
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn filter_reads_chat_windows_through_the_reader() {
+        let mut r = Runtime::new();
+        r.set_chat_reader(Box::new(|net, window| {
+            (net == "n" && window == "#c").then(|| vec!["<a> hello".to_string(), "<b> bye".to_string()])
+        }));
+        r.load("t.mrc", "alias a { filter -wk #c show *hel* }\nalias b { filter -wk #x show * }\nalias show { echo -s got $1- }");
+        let ctx = ScriptContext::new().with_network("n");
+        let res = r.run_alias_with_context("a", &[], &ctx);
+        assert!(res.notices.is_empty(), "{:?}", res.notices);
+        assert_eq!(res.effects.iter().map(|e| e.text()).collect::<Vec<_>>(), ["got <a> hello"]);
+        assert_eq!(r.run_alias_with_context("b", &[], &ctx).notices.len(), 1);
     }
 
     #[test]
