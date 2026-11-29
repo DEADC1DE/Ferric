@@ -30,5 +30,13 @@ jobs:
           sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev pkg-config build-essential libxdo-dev
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Build UI for Tauri context
+        working-directory: ui
+        run: |
+          npm ci
+          npm run build
       - name: Test Rust workspace
         run: cargo test --workspace
