@@ -1493,13 +1493,8 @@ impl<'a> Exec<'a> {
             StatementKind::Var => {
                 let (w, after) = split_word(rest);
                 let name = var_word(w)?;
-                let value_raw = if after.is_empty() {
-                    ""
-                } else if let Some(v) = after.strip_prefix('=') {
-                    v.trim_start()
-                } else {
-                    return fail("var needs '=' between name and value; run stopped");
-                };
+                // `var %x value` without the `=` sets the value too.
+                let value_raw = after.strip_prefix('=').map_or(after, str::trim_start);
                 let value = self.eval_value_raw(value_raw)?;
                 self.set_var(forced.unwrap_or(Scope::Local), &name, value)
             }
