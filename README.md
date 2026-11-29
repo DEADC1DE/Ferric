@@ -83,7 +83,7 @@ Rust core · Tauri 2 shell · Windows and Linux
 | **Python scripts** | `.py` scripts run in a Python runtime. Ferric uses a `python` folder next to `ferric-app.exe` if it exists, otherwise the Python found on your `PATH`. |
 | **Server manager** | **Tools → Server manager…** is the one place for your servers: add, edit, reorder, name, enable, disable, or delete them. **Master password…** sets, changes, or removes the master password. A save is refused when the list changed since it was opened. |
 | **RSS ticker** | Optional headline ticker in the toolbar: a fixed set of headlines (default, three at a time) or a scrolling ticker. Feeds go through your proxy settings. |
-| **Languages** | English and German built in. **Options → Display → Language** follows the system language or a fixed one, imports a language file (JSON) after checking it, exports an English template for translators, and removes an imported language. The picker shows how much of each language is translated; missing texts fall back to English. |
+| **Languages** | English and German built in; English is the default. **Options → Display → Language** picks a language or **System default**, imports a language file (JSON) after checking it, exports an English template for translators, and removes an imported language. The picker shows how much of each language is translated; missing texts fall back to English. |
 | **Interface** | Per-area fonts (**View → Font…**), an optional nick list, a Switchbar toggle, a notes window, and minimize to tray. |
 
 <details>
