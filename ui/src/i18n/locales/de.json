@@ -1,9 +1,7 @@
-// Deutsch messages. Keys are grouped by area; see ../index.js for how they are used.
-export default {
-  code: "de",
-  name: "Deutsch",
-  messages: {
-    // ab
+{
+  "code": "de",
+  "name": "Deutsch",
+  "messages": {
     "ab.needNick": "Bitte gib einen Nickname ein.",
     "ab.whoisCopied": "Whois-Infos in die Zwischenablage kopiert.",
     "ab.promptNotify": "Nickname für die Notify-Liste eingeben:",
@@ -85,8 +83,6 @@ export default {
     "ab.nicknameOrPatternColon": "Nickname oder Muster:",
     "ab.channelModeCriteriaEGNoneOrEmptyColon": "Channel-Modus-Kriterien (z. B. @, +, ~, %, none oder leer):",
     "ab.sampleNickname": "Beispiel-Nickname",
-
-    // cc
     "cc.flag.i": "Nur auf Einladung",
     "cc.flag.m": "Moderiert",
     "cc.flag.n": "Keine Nachrichten von außen",
@@ -127,8 +123,6 @@ export default {
     "cc.close": "Schließen",
     "cc.removeThisEntry": "Diesen Eintrag entfernen",
     "cc.noTopic": "Kein Topic gesetzt.",
-
-    // cmd
     "cmd.usageScriptload": "Benutzung: /scriptload <Dateiname.mrc|.py>",
     "cmd.scriptProblem": "Beim Laden des Skripts ist ein Problem aufgetreten:",
     "cmd.scriptLoaded": "Skript geladen.",
@@ -150,8 +144,6 @@ export default {
     "cmd.modeSkippedNicks": "Moduswechsel für {count} ungültige(n) Nick(s) übersprungen: {nicks}",
     "cmd.scriptMenu": "*** Skriptmenü: {error}",
     "cmd.scriptError": "*** Skript: {error}",
-
-    // colors
     "colors.cell": "Farbe {index}",
     "colors.newName": "Namen des neuen Farbschemas eingeben:",
     "colors.defaultName": "Schema {n}",
@@ -193,12 +185,8 @@ export default {
     "colors.undo": "Rückgängig",
     "colors.help": "Hilfe",
     "colors.close": "Schließen",
-
-    // common
     "common.ok": "OK",
     "common.cancel": "Abbrechen",
-
-    // conn
     "conn.title": "Mit IRC-Netzwerk verbinden",
     "conn.network": "Netzwerkname",
     "conn.host": "Server-Host",
@@ -218,8 +206,6 @@ export default {
     "conn.needFields": "Gib Netzwerkname, Server, Nickname und einen Port von 1 bis 65535 ein.",
     "conn.desktopOnly": "Serververbindungen sind nur in der Desktop-App verfügbar.",
     "conn.failed": "Verbindung fehlgeschlagen: {error}",
-
-    // ctx
     "ctx.fishKey": "FiSH-Schlüssel...",
     "ctx.copyName": "Name kopieren",
     "ctx.clearBuffer": "Fenster leeren",
@@ -239,8 +225,6 @@ export default {
     "ctx.clearWindow": "Fenster leeren",
     "ctx.connect": "Verbinden",
     "ctx.connectAll": "Alle Netzwerke verbinden",
-
-    // err
     "err.cfgDir": "Konfigurationsordner konnte nicht angelegt werden: {error}",
     "err.proxyHost": "Der Proxy-Host darf nur Buchstaben, Ziffern, Punkte, Bindestriche, Unterstriche und Doppelpunkte enthalten",
     "err.proxyType": "Unbekannter Proxy-Typ (verwende socks4, socks5 oder http)",
@@ -325,15 +309,11 @@ export default {
     "err.socks4Refused": "SOCKS4-Verbindung abgelehnt",
     "err.socks5Refused": "SOCKS5-Verbindung abgelehnt",
     "err.socks5Auth": "SOCKS5-Authentifizierung fehlgeschlagen",
-
-    // fish
     "fish.statusTitle": "FiSH-Verschlüsselungsstatus",
     "fish.off": "Aus",
     "fish.checking": "FiSH-Schlüssel für {name} wird geprüft…",
     "fish.active": "FiSH Blowfish {mode} ist für {name} aktiv. Klicken, um den Schlüssel anzuzeigen oder zu ändern.",
     "fish.noKey": "Kein FiSH-Schlüssel für {name} gesetzt. Klicken, um einen Schlüssel zu setzen.",
-
-    // fishm
     "fishm.title": "FiSH-Blowfish-Schlüsselverwaltung",
     "fishm.path": "Geladen aus dem portablen oder dem Benutzer-Konfigurationsordner der App.",
     "fishm.quickTitle": "Schlüssel für Channel oder Benutzer setzen / ändern",
@@ -370,8 +350,6 @@ export default {
     "fishm.saving": "Speichern...",
     "fishm.keyLoaded": "Schlüssel geladen · {mode}",
     "fishm.copied": "KOPIERT!",
-
-    // font
     "font.title": "Schrift auswählen",
     "font.area": "Bereich:",
     "font.font": "Schrift:",
@@ -379,26 +357,18 @@ export default {
     "font.style": "Stil:",
     "font.setDefault": "Als Standard festlegen",
     "font.useDefault": "Standard verwenden",
-
-    // fontArea
     "fontArea.default": "Standard",
     "fontArea.chat": "Chat",
     "fontArea.nicklist": "Nickliste",
     "fontArea.input": "Eingabezeile",
     "fontArea.tree": "Channel-Baum",
     "fontArea.switchbar": "Switchbar",
-
-    // fontStyle
     "fontStyle.Standard": "Standard",
     "fontStyle.Bold": "Fett",
     "fontStyle.Italic": "Kursiv",
     "fontStyle.Bold Italic": "Fett kursiv",
-
-    // identd
     "identd.errPort": "Der Port muss eine Zahl von 1 bis 65535 sein.",
     "identd.errUser": "Benutzername: höchstens 32 Zeichen, Buchstaben, Ziffern, „-“, „_“ oder „.“.",
-
-    // menu
     "menu.aria": "Anwendungsmenü",
     "menu.file": "Datei",
     "menu.view": "Ansicht",
@@ -423,16 +393,12 @@ export default {
     "menu.abook": "Adressbuch…",
     "menu.options": "Optionen…",
     "menu.scriptEditor": "Skript-Editor…",
-
-    // mouse
     "mouse.status": "Status",
     "mouse.query": "Query",
     "mouse.channel": "Channel",
     "mouse.message": "Nachricht",
     "mouse.nicklist": "Nickliste",
     "mouse.notify": "Notify-Liste",
-
-    // msg
     "msg.tagJoin": "JOIN",
     "msg.tagQuit": "QUIT",
     "msg.tagNotice": "NOTICE",
@@ -454,18 +420,12 @@ export default {
     "msg.topicBy": "Topic von {by} gesetzt: {topic}",
     "msg.cmdUnsupported": "Befehl nicht unterstützt: {verb}",
     "msg.hostUnknown": "Host noch nicht bekannt. Warte auf eine Nachricht dieses Benutzers.",
-
-    // net
     "net.confirmClose": "Netzwerk {id} schließen? Die Verbindung wird beendet.",
     "net.stateOn": "Verbunden",
     "net.stateOff": "Verbindet / Getrennt",
-
-    // notes
     "notes.title": "Notizen",
     "notes.save": "Speichern",
     "notes.desktopOnly": "Notizen sind nur in der Desktop-App verfügbar.",
-
-    // opt
     "opt.options": "Optionen",
     "opt.connectOnStartup": "Beim Start verbinden",
     "opt.reconnectOnDisconnect": "Bei Trennung neu verbinden",
@@ -668,8 +628,6 @@ export default {
     "opt.help": "Hilfe",
     "opt.helpText": "Optionen: {page}\nHier vorgenommene Einstellungen entsprechen den eingebauten Standardwerten und bleiben zwischen Sitzungen erhalten.",
     "opt.minimizeToTray": "In den Infobereich minimieren",
-
-    // optTree
     "optTree.connect": "Verbinden",
     "optTree.connect-options": "Optionen",
     "optTree.connect-identd": "Identd",
@@ -697,8 +655,6 @@ export default {
     "optTree.display-colors": "Farben",
     "optTree.display-rss": "RSS-Feeds",
     "optTree.themes": "Designs",
-
-    // pop
     "pop.server": "Server",
     "pop.lusers": "Lusers",
     "pop.motd": "MOTD",
@@ -759,8 +715,6 @@ export default {
     "pop.fish": "FiSH",
     "pop.fun": "Spaß",
     "pop.slapExcl": "Slap!",
-
-    // prompt
     "prompt.nick": "Nickname eingeben:",
     "prompt.channel": "Channel-Namen eingeben:",
     "prompt.names": "Channel-Namen eingeben:",
@@ -768,8 +722,6 @@ export default {
     "prompt.newNick": "Neuen Nickname eingeben:",
     "prompt.away": "Abwesenheitsnachricht eingeben:",
     "prompt.notice": "Notice eingeben:",
-
-    // rss
     "rss.loading": "RSS-Feeds werden geladen...",
     "rss.noUrls": "Keine gültigen URLs eingegeben.",
     "rss.headlines": "{count} Schlagzeilen geladen.",
@@ -777,8 +729,6 @@ export default {
     "rss.disabled": "RSS-Ticker deaktiviert (Optionen > Anzeige > RSS-Feeds)",
     "rss.loadingShort": "Feeds werden geladen...",
     "rss.noneLoaded": "Keine Schlagzeilen geladen.",
-
-    // sd
     "sd.noTopic": "Kein Topic gesetzt.",
     "sd.empty": "Leer",
     "sd.setBy": "Gesetzt von {by}",
@@ -795,8 +745,6 @@ export default {
     "sd.choosePreviousTopic": "-- Früheres Topic auswählen --",
     "sd.applyTopic": "Topic übernehmen",
     "sd.clear": "Leeren",
-
-    // se
     "se.title": "Ferric-Skript-Editor",
     "se.closeAria": "Skript-Editor schließen",
     "se.closeTitle": "Schließen (Esc)",
@@ -900,8 +848,6 @@ export default {
     "se.dontSave": "Nicht speichern",
     "se.pos": "Z {line}, Sp {col}",
     "se.selected": " ({count} markiert)",
-
-    // server
     "server.err.ipv6": "IPv6-Adressen werden in /server noch nicht unterstützt.",
     "server.err.tooMany": "Zu viele Argumente für /server: {args}",
     "server.err.usage": "Benutzung: /server <Host> [Port] [Passwort].",
@@ -914,14 +860,10 @@ export default {
     "server.err.connect": "Verbindung fehlgeschlagen: {error}",
     "server.err.notConnected": "Nicht verbunden. Benutze /server <Host> [Port] [Passwort].",
     "server.err.proxy": "Der Proxy ist aktiviert. Gib seinen Host und einen Port von 1 bis 65535 ein oder schalte ihn unter Optionen > Verbinden > Proxy aus.",
-
-    // side
     "side.closeQuery": "Query schließen",
     "side.noWindows": "Keine offenen Fenster",
     "side.nickDblClick": "Doppelklick öffnet eine Query mit {nick}",
     "side.privateTopic": "Privates Gespräch mit {target}",
-
-    // sm
     "sm.desktopOnly": "Die Serververwaltung ist nur in der Desktop-App verfügbar.",
     "sm.startSaved": "Startoption gespeichert. Sie gilt ab dem nächsten Start.",
     "sm.orderSaved": "Reihenfolge gespeichert. Ferric verbindet beim nächsten Start in dieser Reihenfolge.",
@@ -948,7 +890,6 @@ export default {
     "sm.plain": "Unverschlüsselt",
     "sm.connectOnStart": "Beim Start verbinden",
     "sm.title": "Serververwaltung",
-    "sm.path": "{file} · nur Serverzeilen ändern sich; Kommentare und andere Zeilen bleiben erhalten",
     "sm.count.one": "{count} Server",
     "sm.count.other": "{count} Server",
     "sm.colOrder": "Reihenfolge",
@@ -966,15 +907,11 @@ export default {
     "sm.add": "Server hinzufügen",
     "sm.save": "Server speichern",
     "sm.close": "Schließen",
-
-    // status
     "status.disconnected": "Getrennt",
     "status.connected": "Verbunden",
     "status.noNetwork": "Kein Netzwerk",
     "status.noServerShort": "Kein Server",
     "status.serverUnknown": "Server unbekannt",
-
-    // tb
     "tb.aria": "IRC-Aktionen",
     "tb.connect": "Mit Server verbinden",
     "tb.connectAria": "Verbinden",
@@ -993,8 +930,6 @@ export default {
     "tb.rss": "RSS-Newsfeed (Klicken zum Einrichten unter Optionen)",
     "tb.rssLoading": "RSS-Feeds werden geladen...",
     "tb.connecting": "Verbinde…",
-
-    // theme
     "theme.fluent-dark.title": "Fluent Dunkel",
     "theme.fluent-dark.sub": "Modern, mehrschichtig, dunkel",
     "theme.fluent-light.title": "Fluent Hell",
@@ -1003,12 +938,8 @@ export default {
     "theme.classic-dark.sub": "Traditioneller IRC-Stil, dunkel",
     "theme.classic-light.title": "Klassisch Hell",
     "theme.classic-light.sub": "Traditioneller IRC-Stil, hell",
-
-    // tray
     "tray.show": "Ferric anzeigen",
     "tray.quit": "Beenden",
-
-    // ws
     "ws.sidebarAria": "Server und Channels",
     "ws.servers": "Server",
     "ws.resizeChannels": "Channel-Liste in der Größe ändern",
@@ -1024,5 +955,59 @@ export default {
     "ws.inputBuffer": "Nachricht an {name} (tippe /help, /query <Nick>, /fish <Schlüssel>)",
     "ws.noBufferSelected": "Kein Fenster ausgewählt",
     "ws.noUsers": "Keine Benutzer",
-  },
-};
+    "se.problems": "Probleme",
+    "se.tbProblems": "Probleme",
+    "se.tbProblemsTitle": "Probleme der Syntaxprüfung (Strg+Umschalt+M)",
+    "se.lintOff": "Syntaxprüfung aus",
+    "se.lintNone": "Keine Probleme",
+    "se.lintErrors.one": "{count} Fehler",
+    "se.lintErrors.other": "{count} Fehler",
+    "se.lintWarnings.one": "{count} Warnung",
+    "se.lintWarnings.other": "{count} Warnungen",
+    "se.lintTitle": "Probleme (Strg+Umschalt+M). F8 springt zum nächsten.",
+    "sm.pathEncrypted": "{file} · Passwörter mit dem Master-Passwort verschlüsselt",
+    "sm.pathPlain": "{file} · Passwörter unverschlüsselt gespeichert",
+    "sm.masterButton": "Master-Passwort…",
+    "sm.forgotMaster": "Master-Passwort vergessen…",
+    "sm.locked": "Die Serverliste ist durch ein Master-Passwort geschützt.",
+    "sm.forgetConfirm": "Master-Passwort, alle gespeicherten Server-Passwörter und alle FiSH-Keys entfernen? Die Server bleiben; Passwörter und Keys gibst du neu ein.",
+    "sm.forgotDone": "Master-Passwort und Server-Passwörter entfernt.",
+    "master.unlock": "Master-Passwort für die Serverliste:",
+    "master.wrong": "Falsches Master-Passwort. Noch einmal:",
+    "master.current": "Aktuelles Master-Passwort:",
+    "master.newOrRemove": "Neues Master-Passwort (leer lassen zum Entfernen; Passwörter werden dann unverschlüsselt gespeichert):",
+    "master.new": "Neues Master-Passwort (Server-Passwörter werden dann verschlüsselt gespeichert):",
+    "master.repeat": "Neues Master-Passwort wiederholen:",
+    "master.mismatch": "Die Passwörter stimmen nicht überein; nichts geändert.",
+    "master.set": "Master-Passwort gesetzt: Server-Passwörter werden verschlüsselt gespeichert.",
+    "master.removed": "Master-Passwort entfernt: Server-Passwörter werden unverschlüsselt gespeichert.",
+    "master.lockedNotConnected": "Die Serverliste ist gesperrt; nicht verbunden.",
+    "opt.languagePercent": "{name} ({percent} %)",
+    "opt.languageImport": "Sprachdatei importieren…",
+    "opt.languageTemplate": "Vorlage exportieren",
+    "opt.languageRemove": "Sprache entfernen",
+    "opt.languageRemoveConfirm": "{name} entfernen? Die Datei wird aus dem Ordner languages gelöscht.",
+    "opt.languageRemoved": "Sprache entfernt.",
+    "opt.languageTemplateSaved": "Vorlage gespeichert: {path}",
+    "opt.languageImportAsk": "Pfad der Sprachdatei (.json):",
+    "opt.languageRefused": "Die Datei wurde nicht importiert: {problems}",
+    "opt.languageImported": "{name} importiert: {percent} % übersetzt, {dropped} unbekannte Schlüssel ausgelassen.",
+    "fishm.allKeysModes": "Alle gespeicherten Keys ({count}: {cbc} CBC, {ecb} ECB)",
+    "fishm.importTitle": "Die Keys einer blow.ini importieren",
+    "fishm.importButton": "blow.ini importieren…",
+    "fishm.modeTitle": "Nur Keys eines Modus anzeigen",
+    "fishm.modeAll": "Alle Modi",
+    "fishm.modeCbc": "Nur CBC",
+    "fishm.modeEcb": "Nur ECB",
+    "fishm.colMode": "Modus",
+    "fishm.importAsk": "Zu importierende blow.ini:",
+    "fishm.importEmpty": "{path} enthält keine FiSH-Keys.",
+    "fishm.importSummary": "{total} Keys in {path} ({cbc} CBC, {ecb} ECB):\n{added} neu, {same} schon gespeichert, {different} mit anderem Key.",
+    "fishm.importQuestion": "Importieren?",
+    "fishm.importOverwrite": "Die {count} gespeicherten Keys, die abweichen, durch die aus der Datei ersetzen?",
+    "fishm.importDelete": "{path} löschen? Die Datei enthält die Keys im Klartext.",
+    "fishm.imported": "{count} neue Keys importiert.",
+    "fishm.importedDeleted": "{count} neue Keys importiert; Datei gelöscht.",
+    "fishm.importFailed": "Import fehlgeschlagen: {error}"
+  }
+}

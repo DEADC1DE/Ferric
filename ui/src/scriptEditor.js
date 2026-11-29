@@ -7,7 +7,7 @@ import { indentMore, indentLess, undo, redo } from "@codemirror/commands";
 import { openSearchPanel } from "@codemirror/search";
 import { closeLintPanel, forEachDiagnostic, forceLinting, lintGutter, linter, openLintPanel } from "@codemirror/lint";
 import { mrcSupport, pythonSupport, scriptHighlight } from "./scriptLang.js";
-import { t, has, applyI18n, onLanguageChange, translateBackend } from "./i18n/index.js";
+import { t, tp, has, applyI18n, onLanguageChange, translateBackend } from "./i18n/index.js";
 
 // Script editor window: file list, text editor, toolbar and status line. This file
 // owns the documents, saving and the dialogs; the editor owns the text and the caret.
@@ -524,13 +524,13 @@ export function createScriptEditor({ isTauri, onStatus = null }) {
     let errors = 0;
     let warnings = 0;
     forEachDiagnostic(state, (d) => { if (d.severity === "error") errors++; else warnings++; });
-    const label = checkNote ? "Syntax check off"
+    const label = checkNote ? t("se.lintOff")
       : !checked ? ""
-        : errors || warnings ? `${errors} error${errors === 1 ? "" : "s"}, ${warnings} warning${warnings === 1 ? "" : "s"}`
-          : "No problems";
+        : errors || warnings ? `${tp("se.lintErrors", errors)}, ${tp("se.lintWarnings", warnings)}`
+          : t("se.lintNone");
     els.stLint.hidden = !label;
     if (els.stLint.textContent !== label) els.stLint.textContent = label;
-    els.stLint.title = checkNote || (checked ? "Problems (Ctrl+Shift+M). F8 goes to the next one." : "");
+    els.stLint.title = checkNote || (checked ? t("se.lintTitle") : "");
     els.stLint.classList.toggle("has-errors", errors > 0);
     els.stLint.classList.toggle("has-warnings", errors === 0 && warnings > 0);
   }

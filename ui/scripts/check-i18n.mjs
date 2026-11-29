@@ -8,7 +8,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const dir = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "src");
-const en = (await import(path.join(dir, "i18n/locales/en.js"))).default.messages;
+const en = JSON.parse(fs.readFileSync(path.join(dir, "i18n/locales/en.json"), "utf8")).messages;
 const files = fs.readdirSync(dir).filter((f) => f.endsWith(".js") && !f.endsWith(".test.js"));
 let problems = 0;
 

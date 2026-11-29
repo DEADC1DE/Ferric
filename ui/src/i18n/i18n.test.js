@@ -3,20 +3,20 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import en from "./locales/en.js";
 import { BACKEND_ERRORS } from "./backendErrors.js";
-import { t, tp, has, setLanguage, getLanguage, matchLanguage, translateBackend, getAvailableLanguages } from "./index.js";
+import { t, tp, has, setLanguage, getLanguage, matchLanguage, translateBackend, getAvailableLanguages, validateLocale, registerLocale, languageTemplate } from "./index.js";
 
-// Every file in locales/ is checked, so a new language is covered without editing this test.
+// Every file in locales/ is checked, so a new built-in language is covered without editing this test.
 const localesDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "locales");
 const LOCALES = {};
-for (const file of fs.readdirSync(localesDir).filter((f) => f.endsWith(".js"))) {
-  LOCALES[file.replace(/\.js$/, "")] = (await import(path.join(localesDir, file))).default;
+for (const file of fs.readdirSync(localesDir).filter((f) => f.endsWith(".json"))) {
+  LOCALES[file.replace(/\.json$/, "")] = JSON.parse(fs.readFileSync(path.join(localesDir, file), "utf8"));
 }
+const en = LOCALES.en;
 const placeholders = (text) => [...String(text).matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort();
 
 test("every file in locales/ is registered and named after its code", () => {
-  const registered = getAvailableLanguages().map((l) => l.code).sort();
+  const registered = getAvailableLanguages().filter((l) => l.builtIn).map((l) => l.code).sort();
   assert.deepEqual(Object.keys(LOCALES).sort(), registered, "add the new file to LOCALES in index.js");
   for (const [name, locale] of Object.entries(LOCALES)) assert.equal(locale.code, name);
 });
@@ -102,4 +102,35 @@ test("every backend pattern has a message that uses its parameters", () => {
     for (const param of params) assert.ok(en.messages[key].includes(`{${param}}`), `${key}: {${param}} unused`);
     assert.equal(new RegExp(pattern.source).test(""), false, `${key} matches the empty string`);
   }
+});
+
+test("a language file is checked before it is used", () => {
+  const file = (messages, extra = {}) => JSON.stringify({ code: "fr", name: "Français", messages, ...extra });
+  const ok = validateLocale(file({ "msg.join": "{nick} a rejoint {channel}", "no.such.key": "x" }));
+  assert.deepEqual(ok.problems, []);
+  assert.equal(ok.dropped, 1);
+  assert.deepEqual(ok.locale.messages, { "msg.join": "{nick} a rejoint {channel}" });
+
+  const refused = (text) => validateLocale(text).locale === null;
+  assert.ok(refused("{"), "not JSON");
+  assert.ok(refused(file({}, { code: "de" })), "built-in code");
+  assert.ok(refused(file({}, { code: "../x" })), "bad code");
+  assert.ok(refused(file({}, { name: "<b>x</b>" })), "markup in the name");
+  assert.ok(refused(file({ "msg.join": "<img src=x onerror=alert(1)> {nick} {channel}" })), "markup English does not have");
+  assert.ok(refused(file({ "msg.join": "{nick} a rejoint" })), "placeholder missing");
+  assert.ok(refused("x".repeat(1_000_001)), "too large");
+  const usage = Object.entries(en.messages).find(([, v]) => v.includes("<"));
+  assert.ok(!refused(file({ [usage[0]]: usage[1] })), "< allowed where English has it");
+});
+
+test("a registered language is offered with its share of translated messages", () => {
+  const { locale } = validateLocale(JSON.stringify({ code: "fr", name: "Français", messages: { "msg.join": "{nick} a rejoint {channel}" } }));
+  registerLocale(locale);
+  const fr = getAvailableLanguages().find((l) => l.code === "fr");
+  assert.ok(fr && !fr.builtIn && fr.complete > 0 && fr.complete < 0.01);
+  setLanguage("fr", false);
+  assert.equal(t("msg.join", { nick: "Ann", channel: "#x" }), "Ann a rejoint #x");
+  assert.equal(t("sm.title"), en.messages["sm.title"], "missing keys fall back to English");
+  setLanguage("en", false);
+  assert.equal(JSON.parse(languageTemplate()).messages["msg.join"], en.messages["msg.join"]);
 });

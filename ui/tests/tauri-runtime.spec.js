@@ -70,6 +70,11 @@ async function openTauriUi(page, { locked = false } = {}) {
         if (cmd === "get_state") return structuredClone(state);
         if (cmd === "get_buffer_history") return [];
         if (cmd === "server_store_status") return { has_master: true, locked: store.locked };
+        if (cmd === "list_language_files") return [];
+        if (cmd === "read_language_file") {
+          return JSON.stringify({ code: "fr", name: "Français", messages: { "opt.language": "Langue", "msg.join": "{nick} a rejoint {channel}" } });
+        }
+        if (cmd === "save_language_file") return "languages/fr.json";
         if (cmd === "unlock_server_store") {
           if (args.master !== store.master) throw new Error("Wrong master password.");
           store.locked = false;
@@ -204,4 +209,17 @@ test("the key manager shows the mode of each key and imports a blow.ini", async 
 
   await page.locator("#fish-mode-filter").selectOption("CBC");
   await expect(page.locator(".fish-table tbody tr")).toHaveCount(1);
+});
+
+test("a language file is imported from Options and offered with its share of translations", async ({ page }) => {
+  await openTauriUi(page);
+  await page.keyboard.press("Alt+KeyO");
+  await page.locator('[data-page="display-options"]').click();
+  await page.locator("#options-language-import").click();
+  await page.locator(".text-prompt-input").fill("C:\lang\fr.json");
+  await page.locator(".text-prompt-input").press("Enter");
+  await expect(page.locator("#options-language option:checked")).toHaveText(/Français \(\d+%\)/);
+  await expect(page.locator(".options-section legend").first()).toHaveText("Langue");
+  const saved = await page.evaluate(() => window.__testTauri.calls.find((c) => c.cmd === "save_language_file"));
+  expect(saved.args.code).toBe("fr");
 });

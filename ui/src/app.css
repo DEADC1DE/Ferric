@@ -4474,3 +4474,10 @@ input[type="checkbox"] {
   font-size: 11px;
   color: var(--text-muted);
 }
+
+.options-language-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}

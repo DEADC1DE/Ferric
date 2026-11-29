@@ -7,14 +7,22 @@
 // - Static markup carries `data-i18n`, `data-i18n-title`, `data-i18n-placeholder` and
 //   `data-i18n-aria-label` attributes; `applyI18n(root)` fills them in.
 //
-// To add a language, copy `locales/en.js`, translate the values, and register the file in
-// LOCALES below. Missing keys fall back to English, so a partial translation is fine.
+// English and German are built in (`locales/*.json`). More languages are JSON files of the same
+// shape that the app loads from its `languages` folder; `validateLocale` checks such a file before
+// `registerLocale` adds it. Missing keys fall back to English, so a partial translation is fine.
 
-import en from "./locales/en.js";
-import de from "./locales/de.js";
+import en from "./locales/en.json" with { type: "json" };
+import de from "./locales/de.json" with { type: "json" };
 import { BACKEND_ERRORS } from "./backendErrors.js";
 
 const LOCALES = { en, de };
+const BUILT_IN = new Set(Object.keys(LOCALES));
+/** Largest language file accepted, in characters. */
+export const MAX_LOCALE_CHARS = 1_000_000;
+const CODE_RE = /^[a-z]{2,3}(-[a-z0-9]{2,8})?$/;
+// Characters that could change the markup a text is put into. A file may use one only where the
+// English text of the same key has it too: those texts are always shown escaped.
+const MARKUP_CHARS = ["<", ">", '"', "`"];
 const FALLBACK = "en";
 const STORAGE_KEY = "ferric-lang";
 const AUTO = "auto";
@@ -59,9 +67,85 @@ export function getLanguage() {
   return activeCode;
 }
 
-/** `[{ code, name }]` for the language picker; names are written in their own language. */
+/** `[{ code, name, builtIn, complete }]` for the language picker; names are written in their own
+ * language and `complete` is the share of English messages the language translates (0 to 1). */
 export function getAvailableLanguages() {
-  return Object.entries(LOCALES).map(([code, locale]) => ({ code, name: locale.name }));
+  const total = Object.keys(LOCALES[FALLBACK].messages).length;
+  return Object.entries(LOCALES).map(([code, locale]) => ({
+    code,
+    name: locale.name,
+    builtIn: BUILT_IN.has(code),
+    complete: Object.keys(locale.messages).length / total,
+  }));
+}
+
+const placeholdersOf = (text) => [...String(text).matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort().join(",");
+
+/**
+ * Checks a language file (its JSON text). Returns `{ locale, problems, dropped }`: `locale` is the
+ * cleaned language (null when the file is refused), `problems` lists why it was refused, and
+ * `dropped` counts keys English does not know, which are left out.
+ */
+export function validateLocale(text) {
+  const problems = [];
+  const refuse = (p) => ({ locale: null, problems: [p], dropped: 0 });
+  if (typeof text !== "string" || text.length > MAX_LOCALE_CHARS) return refuse("The file is larger than 1 MB.");
+  let data;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    return refuse("The file is not valid JSON.");
+  }
+  if (!data || typeof data !== "object" || typeof data.messages !== "object" || !data.messages) {
+    return refuse("The file needs \"code\", \"name\" and \"messages\".");
+  }
+  const code = String(data.code || "").toLowerCase();
+  if (!CODE_RE.test(code)) return refuse("\"code\" must be a language code such as fr or pt-br.");
+  if (BUILT_IN.has(code)) return refuse(`${code} is built in and cannot be replaced.`);
+  const name = String(data.name || "").trim();
+  if (!name || name.length > 64 || MARKUP_CHARS.some((c) => name.includes(c))) {
+    return refuse("\"name\" must be 1 to 64 characters without < > \" `.");
+  }
+  const base = LOCALES[FALLBACK].messages;
+  const messages = {};
+  let dropped = 0;
+  for (const [key, value] of Object.entries(data.messages)) {
+    if (!(key in base)) {
+      dropped++;
+      continue;
+    }
+    if (typeof value !== "string" || !value || value.length > 4000) {
+      problems.push(`${key}: the text must be 1 to 4000 characters.`);
+    } else if (MARKUP_CHARS.some((c) => value.includes(c) && !base[key].includes(c))) {
+      problems.push(`${key}: < > " or \` only where the English text has them.`);
+    } else if (placeholdersOf(value) !== placeholdersOf(base[key])) {
+      problems.push(`${key}: the placeholders must be ${placeholdersOf(base[key]) || "none"}.`);
+    } else {
+      messages[key] = value;
+    }
+  }
+  if (problems.length) return { locale: null, problems, dropped };
+  return { locale: { code, name, dir: data.dir === "rtl" ? "rtl" : undefined, messages }, problems, dropped };
+}
+
+/** Adds a checked language (from `validateLocale`). The stored choice is applied again, so a
+ * language chosen in an earlier session comes back once its file is loaded. */
+export function registerLocale(locale) {
+  if (!locale || BUILT_IN.has(locale.code)) return;
+  LOCALES[locale.code] = locale;
+  setLanguage(readStoredChoice(), false);
+}
+
+/** Removes a language added with `registerLocale`; English takes over when it was in use. */
+export function unregisterLocale(code) {
+  if (BUILT_IN.has(code) || !LOCALES[code]) return;
+  delete LOCALES[code];
+  setLanguage(readStoredChoice() === code ? AUTO : readStoredChoice(), readStoredChoice() === code);
+}
+
+/** The English messages as a language file for translators to start from. */
+export function languageTemplate() {
+  return JSON.stringify({ code: "xx", name: "Language name", messages: LOCALES[FALLBACK].messages }, null, 2) + "\n";
 }
 
 function interpolate(text, params) {
