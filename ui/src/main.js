@@ -1318,19 +1318,22 @@ function attachStaticHandlers() {
           state.historyIndex = state.commandHistory.length;
           await handleUserInput(line);
         }
-      } else if (e.key === "ArrowUp") {
-        if (state.historyIndex > 0) {
-          state.historyIndex--;
-          input.value = state.commandHistory[state.historyIndex] || "";
-        }
-      } else if (e.key === "ArrowDown") {
-        if (state.historyIndex < state.commandHistory.length - 1) {
+      } else if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+        // The arrow's own caret move would run after the new text is set; the caret goes to the end.
+        e.preventDefault();
+        if (e.key === "ArrowUp") {
+          if (state.historyIndex > 0) {
+            state.historyIndex--;
+            input.value = state.commandHistory[state.historyIndex] || "";
+          }
+        } else if (state.historyIndex < state.commandHistory.length - 1) {
           state.historyIndex++;
           input.value = state.commandHistory[state.historyIndex] || "";
         } else {
           state.historyIndex = state.commandHistory.length;
           input.value = "";
         }
+        input.setSelectionRange(input.value.length, input.value.length);
       }
     });
   }
