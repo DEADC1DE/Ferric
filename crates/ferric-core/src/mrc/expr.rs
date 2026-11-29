@@ -238,6 +238,7 @@ const CALL_NAMES: &[&str] = &[
     "asc", "chr", "count", "countcs", "pos", "poscs", "remove", "removecs", "replacex",
     "replacexcs", "isnum", "islower", "isupper", "ord", "qt", "noqt", "strip", "hget", "hfind", "timer",
     "regex", "regml", "regmlex", "regsub", "regsubex",
+    "window", "line", "read", "readini", "isfile", "envvar",
 ];
 
 fn parse_level(text: &str, level: Level) -> Result<Vec<Part>, ExprError> {

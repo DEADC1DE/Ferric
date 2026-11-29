@@ -40,6 +40,17 @@ pub enum Effect {
     },
     /// A line to send to IRC through the connection.
     Irc(IrcEffect),
+    /// A change to a custom `@window` that is shown.
+    Window(WindowEffect),
+}
+
+/// What the caller does to a shown custom window.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WindowEffect {
+    Open(String),
+    Close(String),
+    Clear(String),
+    Line { window: String, text: String },
 }
 
 impl Effect {
@@ -48,20 +59,20 @@ impl Effect {
         match self {
             Effect::Echo(s) => s.as_str(),
             Effect::EchoTarget { text, .. } => text.as_str(),
-            Effect::Irc(_) => "",
+            Effect::Irc(_) | Effect::Window(_) => "",
         }
     }
 
     pub fn target(&self) -> EchoTarget {
         match self {
-            Effect::Echo(_) | Effect::Irc(_) => EchoTarget::Default,
+            Effect::Echo(_) | Effect::Irc(_) | Effect::Window(_) => EchoTarget::Default,
             Effect::EchoTarget { target, .. } => *target,
         }
     }
 
-    /// True for an echo line; false for an IRC effect.
+    /// True for an echo line.
     pub fn is_echo(&self) -> bool {
-        !matches!(self, Effect::Irc(_))
+        matches!(self, Effect::Echo(_) | Effect::EchoTarget { .. })
     }
 }
 
@@ -579,6 +590,8 @@ pub struct Runtime {
     pub(super) regex: super::regex_funcs::RegexState,
     /// Timers made by aliases and events; the driver runs the due ones.
     pub(super) timers: super::timers::TimerTable,
+    /// Custom `@windows`, kept across runs.
+    pub(super) windows: super::windows::Windows,
     /// The clock. Timers and runs read it; tests put their own clock here.
     pub(super) clock: Box<dyn Fn() -> Instant + Send>,
     /// The popup menus of the loaded scripts, in load order.
@@ -619,6 +632,7 @@ impl Runtime {
             hashes: Default::default(),
             regex: Default::default(),
             timers: Default::default(),
+            windows: Default::default(),
             clock: Box::new(Instant::now),
             menus: Vec::new(),
             menu_version: 0,
@@ -752,8 +766,8 @@ impl Runtime {
             };
         };
         let now = (self.clock)();
-        let Runtime { scripts, globals, limits, rng, hashes, regex, timers, .. } = self;
-        let mut exec = Exec::new_with_context(scripts, globals, limits, rng, hashes, regex, timers, now, context.clone());
+        let Runtime { scripts, globals, limits, rng, hashes, regex, timers, windows, .. } = self;
+        let mut exec = Exec::new_with_context(scripts, globals, limits, rng, hashes, regex, timers, windows, now, context.clone());
         exec.owner = owner;
         exec.run_top(&name.to_ascii_lowercase(), body, args.to_vec());
         let (effects, notices, halt_status) = exec.finish();
@@ -797,7 +811,7 @@ impl Runtime {
             if let Some(me) = timer.network.as_deref().and_then(own_nick) {
                 live.me = Some(me);
             }
-            let Runtime { scripts, globals, limits, rng, hashes, regex, timers, .. } = self;
+            let Runtime { scripts, globals, limits, rng, hashes, regex, timers, windows, .. } = self;
             let mut exec = Exec::new_with_context(
                 scripts,
                 globals,
@@ -806,6 +820,7 @@ impl Runtime {
                 hashes,
                 regex,
                 timers,
+                windows,
                 now,
                 timer.context.clone(),
             );
@@ -1158,8 +1173,8 @@ impl Runtime {
             if halted_script.as_deref() == Some(owner.as_str()) {
                 continue;
             }
-            let Runtime { scripts, globals, limits, rng, hashes, regex, timers, .. } = self;
-            let mut exec = Exec::new_with_context(scripts, globals, limits, rng, hashes, regex, timers, now, ctx);
+            let Runtime { scripts, globals, limits, rng, hashes, regex, timers, windows, .. } = self;
+            let mut exec = Exec::new_with_context(scripts, globals, limits, rng, hashes, regex, timers, windows, now, ctx);
             exec.owner = owner.clone();
             exec.run_top_event(&ev.event, Arc::clone(&ev.body), args);
             let (effects, notices, status) = exec.finish();
@@ -1194,7 +1209,7 @@ impl Runtime {
         let mut combined_effects = Vec::new();
         let mut combined_notices = Vec::new();
         for ev in handlers {
-            let Runtime { scripts, globals, limits, rng, hashes, regex, timers, .. } = self;
+            let Runtime { scripts, globals, limits, rng, hashes, regex, timers, windows, .. } = self;
             let mut exec = Exec::new_with_context(
                 scripts,
                 globals,
@@ -1203,6 +1218,7 @@ impl Runtime {
                 hashes,
                 regex,
                 timers,
+                windows,
                 now,
                 context.clone(),
             );
@@ -2462,6 +2478,41 @@ mod irc_command_tests {
             assert_eq!(res.notices.len(), 1, "{bad}: {:?}", res.notices);
             assert!(irc(&res).is_empty(), "{bad}");
         }
+    }
+
+    #[test]
+    fn custom_windows_files_and_dynamic_commands() {
+        let dir = std::env::temp_dir().join(format!("ferric-win-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("in.txt").to_string_lossy().into_owned();
+        let out = dir.join("out.txt").to_string_lossy().into_owned();
+        std::fs::write(&file, "keep one\r\ndrop\r\nkeep two\r\n").unwrap();
+        let script = format!(
+            "alias a {{ window -kze @W | echo @W hi | aline 4 @w there | window -h @H | loadbuf -r @H \"{file}\" \
+             | echo -s $line(@H,0) $line(@w,2) $window(@w) $window(@x) $isfile(\"{file}\") \
+             | filter -ff \"{file}\" \"{out}\" *keep* | filter -wk @H show *two* | %c = /echo -s dyn | %c \
+             | echo -s $read(\"{out}\", 2) $read(\"{out}\", w, *one*) $readn | window -c @W }}\n\
+             alias show {{ echo -s got $1- }}"
+        );
+        let res = run_text(&script, "a", &[]);
+        assert!(res.notices.is_empty(), "{:?}", res.notices);
+        let windows: Vec<_> = res.effects.iter().filter_map(|e| match e { Effect::Window(w) => Some(w.clone()), _ => None }).collect();
+        assert_eq!(
+            windows,
+            vec![
+                WindowEffect::Open("@W".into()),
+                WindowEffect::Line { window: "@W".into(), text: "hi".into() },
+                WindowEffect::Line { window: "@W".into(), text: "there".into() },
+                WindowEffect::Close("@W".into()),
+            ]
+        );
+        let echoes: Vec<_> = res.effects.iter().filter(|e| e.is_echo()).map(|e| e.text().to_string()).collect();
+        assert_eq!(echoes, ["3 there @W  1", "got keep two", "dyn", "keep two keep one 1"]);
+        for bad in ["echo @none x", "loadbuf -a @x f", "filter -wk #chan show *", "write -z f x"] {
+            let res = run_text(&format!("alias a {{ {bad} }}"), "a", &[]);
+            assert_eq!(res.notices.len(), 1, "{bad}: {:?}", res.notices);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

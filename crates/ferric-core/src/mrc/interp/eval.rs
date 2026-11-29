@@ -20,7 +20,8 @@ use std::time::{Duration, Instant};
 
 use super::irc_effects::{self, BroadcastKind, BroadcastScope, IrcEffect};
 use super::limits::{LimitKind, Limits};
-use super::runtime::{wildcard_match_mode, EchoTarget, Effect, HaltStatus, ScriptContext, Scripts};
+use super::files;
+use super::runtime::{wildcard_match_mode, EchoTarget, Effect, HaltStatus, ScriptContext, Scripts, WindowEffect};
 use super::text_funcs::{self, CallError};
 use super::time_funcs;
 use super::timers::{Timer, MIN_PERIOD};
@@ -112,6 +113,10 @@ pub(crate) struct Exec<'a> {
     notices: Vec<String>,
     /// The timers of the runtime; `/timer` adds to them and `$timer` reads them.
     pub(crate) timers: &'a mut super::timers::TimerTable,
+    /// The custom windows of the runtime.
+    windows: &'a mut super::windows::Windows,
+    /// The line number the last `$read` matched (`$readn`).
+    readn: usize,
     /// The time this run started; timers made here are due from it.
     pub(crate) now: Instant,
     /// The script the run belongs to: the owner of the timers it makes.
@@ -293,6 +298,7 @@ impl<'a> Exec<'a> {
         hashes: &'a mut super::hash_tables::Hashes,
         regex: &'a mut super::regex_funcs::RegexState,
         timers: &'a mut super::timers::TimerTable,
+        windows: &'a mut super::windows::Windows,
         now: Instant,
         context: ScriptContext,
     ) -> Self {
@@ -316,6 +322,8 @@ impl<'a> Exec<'a> {
             effects: Vec::new(),
             notices: Vec::new(),
             timers,
+            windows,
+            readn: 0,
             now,
             owner: String::new(),
             frozen: None,
@@ -549,6 +557,9 @@ impl<'a> Exec<'a> {
             | StatementKind::Unset
             | StatementKind::Inc
             | StatementKind::Dec => self.exec_var_command(st).map(|()| Flow::Next),
+            StatementKind::Eval if st.name.starts_with('%') && !st.args.trim_start().starts_with('=') => {
+                self.exec_dynamic(st)
+            }
             StatementKind::Eval => self.exec_assignment(st).map(|()| Flow::Next),
             StatementKind::Command => self.exec_command(st),
         }
@@ -622,6 +633,13 @@ impl<'a> Exec<'a> {
                 // Switches are read from the source, never from a value.
                 let (target, text_raw) = parse_echo_switches(&st.args);
                 let text = self.eval_text(text_raw, false)?;
+                if target == EchoTarget::Default {
+                    let (word, rest) = split_word(&text);
+                    if word.len() > 1 && word.starts_with('@') {
+                        let (window, rest) = (word.to_string(), rest.to_string());
+                        return self.window_line(&window, rest, "echo", true);
+                    }
+                }
                 if self.echo_lines >= self.limits.max_echo_lines {
                     return limit(LimitKind::EchoLines);
                 }
@@ -957,6 +975,33 @@ impl<'a> Exec<'a> {
                 };
                 self.push_irc(IrcEffect::Notice { target: nick.to_string(), text: framed })
             }
+            "window" => self.window_command(st),
+            "aline" => {
+                let text = self.eval_text(&st.args, false)?;
+                let mut rest = text.trim_start();
+                let (word, after) = split_word(rest);
+                if word.starts_with('-') {
+                    rest = after;
+                }
+                let (word, after) = split_word(rest);
+                if !word.is_empty() && word.bytes().all(|b| b.is_ascii_digit()) {
+                    rest = after;
+                }
+                let (window, line) = split_word(rest);
+                if !window.starts_with('@') {
+                    return fail("/aline needs a @window; run stopped");
+                }
+                let (window, line) = (window.to_string(), line.to_string());
+                self.window_line(&window, line, "aline", true)
+            }
+            "loadbuf" => self.loadbuf_command(st),
+            "filter" => self.filter_command(st),
+            "write" | "remove" => {
+                let text = clean_line(self.eval_text(&st.args, false)?);
+                let done = if name == "write" { files::write(&text) } else { files::remove(&text) };
+                done.map_err(|e| Stop::Error(format!("/{name}: {e}; run stopped")))?;
+                Ok(Flow::Next)
+            }
             "clearall" => {
                 if !st.args.trim().is_empty() {
                     return fail("/clearall switches are not supported by Ferric; run stopped");
@@ -1015,6 +1060,218 @@ impl<'a> Exec<'a> {
                 safe_name(name)
             )),
         }
+    }
+
+    // ------------------------------------------------- dynamic commands
+
+    /// `%cmd args`: the evaluated line runs as one command.
+    fn exec_dynamic(&mut self, st: &Statement) -> R<Flow> {
+        let line = clean_line(self.eval_text(&format!("{} {}", st.name, st.args), false)?);
+        let (cmd, args) = split_word(line.trim());
+        let cmd = cmd.trim_start_matches('/').to_ascii_lowercase();
+        let (cmd, silent) = match cmd.strip_prefix('.') {
+            Some(rest) => (rest.to_string(), true),
+            None => (cmd, st.silent),
+        };
+        if cmd.is_empty() {
+            return Ok(Flow::Next);
+        }
+        let mut inner = st.clone();
+        inner.kind = StatementKind::Command;
+        inner.name = cmd;
+        inner.args = args.to_string();
+        inner.silent = silent;
+        inner.body.clear();
+        self.exec_command(&inner)
+    }
+
+    // --------------------------------------------------- custom windows
+
+    /// Adds a line to an open `@window`; the run stops when it is not open. `counted` lines
+    /// count against the echo limit when the window is shown.
+    fn window_line(&mut self, name: &str, text: String, cmd: &str, counted: bool) -> R<Flow> {
+        let shown = self.windows.get(name).map(|w| !w.hidden);
+        match shown {
+            None => return fail(format!("/{cmd}: no window {}; run stopped", safe_name(name))),
+            Some(true) if counted => {
+                if self.echo_lines >= self.limits.max_echo_lines {
+                    return limit(LimitKind::EchoLines);
+                }
+                self.echo_lines += 1;
+            }
+            _ => {}
+        }
+        let text = clean_line(text);
+        if let Some(win) = self.windows.add(name, text.clone()) {
+            if !win.hidden {
+                let window = win.name.clone();
+                self.effects.push(Effect::Window(WindowEffect::Line { window, text }));
+            }
+        }
+        Ok(Flow::Next)
+    }
+
+    /// `/window [-switches] @name ...`: `-c` closes and `-h` opens hidden. Other switches and
+    /// the position, popup and font parameters are accepted and change nothing.
+    fn window_command(&mut self, st: &Statement) -> R<Flow> {
+        let text = self.eval_text(&st.args, false)?;
+        let (mut close, mut hidden) = (false, false);
+        let mut rest = text.trim_start();
+        loop {
+            let (word, after) = split_word(rest);
+            if word.len() < 2 || !(word.starts_with('-') || word.starts_with('+')) {
+                break;
+            }
+            if word.starts_with('-') {
+                close |= word.contains('c');
+                hidden |= word.contains('h');
+            }
+            rest = after;
+        }
+        let (name, _) = split_word(rest);
+        if name.len() < 2 || !name.starts_with('@') {
+            return fail("/window needs a @name; run stopped");
+        }
+        if close {
+            if let Some(win) = self.windows.close(name) {
+                if !win.hidden {
+                    self.effects.push(Effect::Window(WindowEffect::Close(win.name)));
+                }
+            }
+            return Ok(Flow::Next);
+        }
+        match self.windows.open(name, hidden) {
+            Err(e) => fail(format!("/window: {e}; run stopped")),
+            Ok(true) if !hidden => {
+                self.effects.push(Effect::Window(WindowEffect::Open(name.to_string())));
+                Ok(Flow::Next)
+            }
+            Ok(_) => Ok(Flow::Next),
+        }
+    }
+
+    /// Empties an open window.
+    fn window_clear(&mut self, name: &str) {
+        if let Some(win) = self.windows.clear(name) {
+            if !win.hidden {
+                let window = win.name.clone();
+                self.effects.push(Effect::Window(WindowEffect::Clear(window)));
+            }
+        }
+    }
+
+    /// `/loadbuf [N|N-M] [-rpi] <@window> <file>`: the last N lines, or lines N to M, or all.
+    fn loadbuf_command(&mut self, st: &Statement) -> R<Flow> {
+        let text = self.eval_text(&st.args, false)?;
+        let mut rest = text.trim_start();
+        let mut range: Option<(usize, Option<usize>)> = None;
+        let mut clear = false;
+        loop {
+            let (word, after) = split_word(rest);
+            if let Some(sw) = word.strip_prefix('-').filter(|s| !s.is_empty()) {
+                if let Some(bad) = sw.chars().find(|c| !"rpi".contains(*c)) {
+                    return fail(format!("/loadbuf -{bad} is not supported by Ferric; run stopped"));
+                }
+                clear |= sw.contains('r');
+            } else if range.is_none() && !word.is_empty() && word.bytes().all(|b| b.is_ascii_digit() || b == b'-') {
+                let bad = || Stop::Error("/loadbuf: bad line range; run stopped".into());
+                range = Some(match word.split_once('-') {
+                    Some((a, b)) => (a.parse().map_err(|_| bad())?, Some(b.parse().map_err(|_| bad())?)),
+                    None => (word.parse().map_err(|_| bad())?, None),
+                });
+            } else {
+                break;
+            }
+            rest = after;
+        }
+        let (window, file) = split_word(rest);
+        if !window.starts_with('@') {
+            return fail("/loadbuf supports only @windows in Ferric; run stopped");
+        }
+        let window = window.to_string();
+        if self.windows.get(&window).is_none() {
+            return fail(format!("/loadbuf: no window {}; run stopped", safe_name(&window)));
+        }
+        let (path, _) = files::take_path(file);
+        let lines = files::read_lines(path).map_err(|e| Stop::Error(format!("/loadbuf: {e}; run stopped")))?;
+        let lines = match range {
+            None => &lines[..],
+            Some((n, None)) => &lines[lines.len().saturating_sub(n)..],
+            Some((a, Some(b))) => {
+                let (a, b) = (a.max(1).min(lines.len() + 1), b.min(lines.len()));
+                &lines[a - 1..b.max(a - 1)]
+            }
+        };
+        if clear {
+            self.window_clear(&window);
+        }
+        for line in lines.to_vec() {
+            self.window_line(&window, line, "loadbuf", false)?;
+        }
+        Ok(Flow::Next)
+    }
+
+    /// `/filter [-fwkxc] <in> <out> [matchtext]`. In and out are a @window or a file; with
+    /// `-k` the out is an alias called with each line. Chat windows are not read.
+    fn filter_command(&mut self, st: &Statement) -> R<Flow> {
+        let text = self.eval_text(&st.args, false)?;
+        let mut rest = text.trim_start();
+        let mut switches = String::new();
+        while let Some(sw) = split_word(rest).0.strip_prefix('-').filter(|s| !s.is_empty()) {
+            if let Some(bad) = sw.chars().find(|c| !"fwkxc".contains(*c)) {
+                return fail(format!("/filter -{bad} is not supported by Ferric; run stopped"));
+            }
+            switches.push_str(sw);
+            rest = split_word(rest).1;
+        }
+        let (input, after) = files::take_path(rest);
+        let (output, pattern) = files::take_path(after);
+        if input.is_empty() || output.is_empty() {
+            return fail("/filter needs an input and an output; run stopped");
+        }
+        let pattern = if pattern.trim().is_empty() { "*" } else { pattern.trim() };
+        let kinds: Vec<char> = switches.chars().filter(|c| *c == 'f' || *c == 'w').collect();
+        let in_window = kinds.first().map_or(input.starts_with('@'), |c| *c == 'w');
+        let out_window = kinds.get(1).map_or(output.starts_with('@'), |c| *c == 'w');
+        let lines = if in_window {
+            if !input.starts_with('@') {
+                return fail("/filter: reading chat windows is not supported by Ferric; run stopped");
+            }
+            match self.windows.get(input) {
+                Some(win) => win.lines.clone(),
+                None => return fail(format!("/filter: no window {}; run stopped", safe_name(input))),
+            }
+        } else {
+            files::read_lines(input).map_err(|e| Stop::Error(format!("/filter: {e}; run stopped")))?
+        };
+        let exclude = switches.contains('x');
+        let matched: Vec<String> =
+            lines.into_iter().filter(|l| wildcard_match_mode(pattern, l, false) != exclude).collect();
+        let (output, clear) = (output.to_string(), switches.contains('c'));
+        if switches.contains('k') {
+            let Some(body) = self.find_alias(&output) else {
+                return fail(format!("/filter: no alias {}; run stopped", safe_name(&output)));
+            };
+            for line in matched {
+                if let Flow::Halt = self.call_alias(&output, Arc::clone(&body), split_args(&line))? {
+                    return Ok(Flow::Halt);
+                }
+            }
+        } else if out_window {
+            if self.windows.get(&output).is_none() {
+                return fail(format!("/filter: no window {}; run stopped", safe_name(&output)));
+            }
+            if clear {
+                self.window_clear(&output);
+            }
+            for line in matched {
+                self.window_line(&output, line, "filter", false)?;
+            }
+        } else {
+            files::append_lines(&output, &matched, clear)
+                .map_err(|e| Stop::Error(format!("/filter: {e}; run stopped")))?;
+        }
+        Ok(Flow::Next)
     }
 
     // ------------------------------------------------------------- timers
@@ -1601,6 +1858,7 @@ impl<'a> Exec<'a> {
                     "bnick" => self.context.banmask.as_deref().and_then(ban_nick).unwrap_or_default().to_string(),
                     "newnick" => self.context.newnick.clone().unwrap_or_default(),
                     "me" => self.context.me.clone().unwrap_or_default(),
+                    "readn" => self.readn.to_string(),
                     "regerrstr" => self.regex.last_error.clone(),
                     "pi" => super::math_funcs::PI.to_string(),
                     "cr" => "\r".to_string(),
@@ -1674,8 +1932,28 @@ impl<'a> Exec<'a> {
                     let parts = self.parse_parts(raw, false)?;
                     values.push(self.eval_parts(&parts)?);
                 }
+                // A line read from a file is evaluated, unless the `n` switch was given.
+                if name == "read" || name == "readini" {
+                    let read = if name == "read" {
+                        files::read(&values, &mut *self.rng, &mut self.readn)
+                    } else {
+                        files::readini(&values)
+                    };
+                    let (line, evaluate) = read.map_err(call_stop)?;
+                    let value = if evaluate && (line.contains('$') || line.contains('%')) {
+                        self.eval_text(&line, false)?
+                    } else {
+                        line
+                    };
+                    let mut out = String::new();
+                    self.push(&mut out, &value)?;
+                    return Ok(out);
+                }
                 // Lookups that take properties: hash tables and regular expression results.
                 let looked_up = match name.as_str() {
+                    "window" | "line" => Some(super::windows::ident(&*self.windows, name, &values, prop.as_deref())),
+                    "isfile" if prop.is_none() => Some(files::isfile(&values)),
+                    "envvar" if prop.is_none() => Some(files::envvar(&values)),
                     "hget" | "hfind" => Some(super::hash_tables::ident(&*self.hashes, name, &values, prop.as_deref())),
                     "regml" | "regmlex" => Some(super::regex_funcs::ident(&*self.regex, name, &values, prop.as_deref())),
                     "regex" => Some(super::regex_funcs::regex_call(&mut *self.regex, &values)),

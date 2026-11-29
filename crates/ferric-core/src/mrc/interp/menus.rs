@@ -198,8 +198,8 @@ impl Runtime {
             .map(|(index, reg)| (index, Arc::clone(&reg.menu)))
             .collect();
         let now = (self.clock)();
-        let Runtime { scripts, globals, limits, rng, hashes, regex, timers, .. } = self;
-        let mut exec = Exec::new_with_context(scripts, globals, limits, rng, hashes, regex, timers, now, context.clone());
+        let Runtime { scripts, globals, limits, rng, hashes, regex, timers, windows, .. } = self;
+        let mut exec = Exec::new_with_context(scripts, globals, limits, rng, hashes, regex, timers, windows, now, context.clone());
         let mut out = Vec::new();
         for (index, menu) in menus {
             let mut path = Vec::new();
@@ -230,8 +230,8 @@ impl Runtime {
         let body = Arc::new(item.body.clone());
         let owner = reg.script.clone();
         let now = (self.clock)();
-        let Runtime { scripts, globals, limits, rng, hashes, regex, timers, .. } = self;
-        let mut exec = Exec::new_with_context(scripts, globals, limits, rng, hashes, regex, timers, now, context.clone());
+        let Runtime { scripts, globals, limits, rng, hashes, regex, timers, windows, .. } = self;
+        let mut exec = Exec::new_with_context(scripts, globals, limits, rng, hashes, regex, timers, windows, now, context.clone());
         exec.owner = owner;
         exec.answers = answers;
         exec.run_top("menu", body, args.to_vec());

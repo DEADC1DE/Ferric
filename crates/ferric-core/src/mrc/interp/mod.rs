@@ -24,6 +24,8 @@ mod timers;
 mod token_funcs;
 mod time_funcs;
 mod value;
+mod windows;
+mod files;
 
 pub use events::script_events;
 pub use irc_effects::{
@@ -34,6 +36,6 @@ pub use menus::{MenuAddress, MenuNode, NodeKind, WINDOW_KINDS};
 pub use runtime::TimerRun;
 pub use limits::Limits;
 pub use runtime::{
-    EchoTarget, Effect, HaltStatus, Notice, RunResult, Runtime, ScriptContext, ScriptEvent,
+    EchoTarget, Effect, HaltStatus, WindowEffect, Notice, RunResult, Runtime, ScriptContext, ScriptEvent,
 };
 pub(crate) use runtime::item_notices;
