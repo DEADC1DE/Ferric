@@ -23,7 +23,7 @@ use ferric_core::identd;
 use ferric_core::logging::ChatLog;
 use ferric_core::mrc::interp::{
     script_events, Effect, EchoTarget, MenuAddress, MenuNode, RunResult, Runtime, ScriptContext, ScriptEvent,
-    WINDOW_KINDS,
+    WindowEffect, WINDOW_KINDS,
 };
 use ferric_core::proxy::{ProxyConfig, ProxyKind};
 
@@ -809,7 +809,7 @@ async fn send_message_impl<R: tauri::Runtime>(
     state: &AppSharedState,
     app_handle: &tauri::AppHandle<R>,
 ) -> Result<(), String> {
-    if target.trim().eq_ignore_ascii_case("status") {
+    if target.trim().eq_ignore_ascii_case("status") || target.trim().starts_with('@') {
         return Err("Not on a channel or query. Use /msg <nick> <text>.".to_string());
     }
     // The map lock covers the lookup only; the send and the logging below run without it.
@@ -1846,6 +1846,9 @@ async fn deliver_script_result(
     result: &RunResult,
 ) {
     send_effects(state, app, network, &result.effects).await;
+    if result.effects.iter().any(|e| matches!(e, Effect::Window(_))) {
+        apply_window_effects(&mut *state.app_state.lock().await, network, &result.effects);
+    }
     if !result.effects.iter().any(Effect::is_echo) && result.notices.is_empty() {
         return;
     }
@@ -1857,6 +1860,42 @@ async fn deliver_script_result(
     for line in lines {
         if !app_st.push_local_message(&line.network, &line.buffer, line.text.clone()) {
             app_st.push_local_message(&line.network, "status", line.text);
+        }
+    }
+}
+
+/// Shows the custom `@window` changes of a result as buffers of `network`. A line to a window
+/// that has no buffer on this network opens one there.
+fn apply_window_effects(app_st: &mut AppState, network: &str, effects: &[Effect]) {
+    for effect in effects {
+        let Effect::Window(change) = effect else { continue };
+        let name = match change {
+            WindowEffect::Open(name) | WindowEffect::Close(name) | WindowEffect::Clear(name) => name,
+            WindowEffect::Line { window, .. } => window,
+        };
+        let key = name.to_lowercase();
+        let Some(net) = app_st.networks.get_mut(network) else { return };
+        if let WindowEffect::Close(_) = change {
+            net.buffers.remove(&key);
+            if net.active_buffer == key {
+                net.active_buffer = "status".to_string();
+            }
+            app_st.mark_dirty();
+            continue;
+        }
+        if !net.buffers.contains_key(&key) {
+            let buffer = BufferState { name: name.clone(), topic: Some("Script window".into()), ..Default::default() };
+            net.buffers.insert(key, buffer);
+            app_st.mark_dirty();
+        }
+        match change {
+            WindowEffect::Clear(_) => {
+                app_st.clear_buffer_messages(network, name);
+            }
+            WindowEffect::Line { text, .. } => {
+                app_st.push_local_message(network, name, text.clone());
+            }
+            _ => {}
         }
     }
 }
@@ -1904,8 +1943,10 @@ async fn run_due_timers(state: &AppSharedState, app: Option<&tauri::AppHandle>) 
         .lock()
         .await
         .fire_timers(&|network: &str| nicks.get(network).cloned());
+    // An offline timer has no network: its output goes to the active one.
+    let active = state.app_state.lock().await.active_network.clone();
     for run in runs {
-        if let Some(network) = run.network.clone() {
+        if let Some(network) = run.network.clone().or_else(|| active.clone()) {
             deliver_script_result(state, app, &network, "status", &run.result).await;
         }
     }
