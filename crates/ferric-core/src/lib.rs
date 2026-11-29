@@ -9,6 +9,7 @@ pub mod protocol;
 pub mod proxy;
 pub mod script_files;
 pub mod server_list;
+pub mod server_store;
 pub mod text;
 pub mod state;
 

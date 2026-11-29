@@ -1,7 +1,7 @@
 import { test, expect } from "@playwright/test";
 
-async function openTauriUi(page) {
-  await page.addInitScript(() => {
+async function openTauriUi(page, { locked = false } = {}) {
+  await page.addInitScript((locked) => {
     const callbacks = {};
     const listeners = new Map();
     const state = {
@@ -53,7 +53,8 @@ async function openTauriUi(page) {
       next_msg_id: 1,
       revision: 1,
     };
-    window.__testTauri = { calls: [], state, listeners };
+    const store = { master: "pw", locked };
+    window.__testTauri = { calls: [], state, listeners, store };
     window.__TAURI_INTERNALS__ = {
       callbacks,
       transformCallback(callback) {
@@ -68,6 +69,16 @@ async function openTauriUi(page) {
         window.__testTauri.calls.push({ cmd, args });
         if (cmd === "get_state") return structuredClone(state);
         if (cmd === "get_buffer_history") return [];
+        if (cmd === "server_store_status") return { has_master: true, locked: store.locked };
+        if (cmd === "unlock_server_store") {
+          if (args.master !== store.master) throw new Error("Wrong master password.");
+          store.locked = false;
+          return null;
+        }
+        if (cmd === "load_connectd") {
+          if (store.locked) throw new Error("LOCKED");
+          return [];
+        }
         if (cmd === "plugin:event|listen") {
           listeners.set(args.event, callbacks[args.handler]);
           return 1;
@@ -101,8 +112,9 @@ async function openTauriUi(page) {
         listeners.delete(event);
       },
     };
-  });
+  }, locked);
   await page.goto("/");
+  if (locked) return;
   await expect(page.locator("#chat-input")).toBeVisible();
   await expect(page.locator("#topic-title")).toHaveText("#room");
 }
@@ -151,4 +163,17 @@ test("an IRC event refreshes the active chat from the backend state", async ({ p
     });
   });
   await expect(page.locator("#messages-log")).toContainText("incoming IRC event");
+});
+
+test("a locked server list asks for the master password before connecting on start", async ({ page }) => {
+  await openTauriUi(page, { locked: true });
+  const input = page.locator(".text-prompt-input");
+  await expect(input).toHaveAttribute("type", "password");
+  await input.fill("wrong");
+  await input.press("Enter");
+  await expect(page.locator(".text-prompt-question")).toHaveText("Wrong master password. Try again:");
+  await page.locator(".text-prompt-input").fill("pw");
+  await page.locator(".text-prompt-input").press("Enter");
+  await expect.poll(() => page.evaluate(() => window.__testTauri.calls.some((c) => c.cmd === "load_connectd"))).toBe(true);
+  await expect(page.locator("#topic-title")).toHaveText("#room");
 });
