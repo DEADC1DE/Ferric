@@ -76,3 +76,18 @@ test("the light theme shows chat text in a dark color until a scheme is picked",
   const text = page.locator(".msg-row.kind-chat .msg-content").first();
   await expect(text).toHaveCSS("color", "rgb(0, 0, 0)");
 });
+
+test("history recall puts the caret at the end of the line", async ({ page }) => {
+  const input = page.locator("#chat-input");
+  for (const line of ["first line", "second"]) {
+    await input.fill(line);
+    await input.press("Enter");
+  }
+  await input.press("ArrowUp");
+  await expect(input).toHaveValue("second");
+  await input.press("ArrowUp");
+  await expect(input).toHaveValue("first line");
+  expect(await input.evaluate((el) => [el.selectionStart, el.selectionEnd])).toEqual([10, 10]);
+  await input.press("ArrowDown");
+  expect(await input.evaluate((el) => [el.value, el.selectionStart])).toEqual(["second", 6]);
+});
