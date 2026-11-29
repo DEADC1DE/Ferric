@@ -223,50 +223,68 @@ fn write_atomic(path: &Path, data: &[u8]) -> Result<(), String> {
 /// Parses all Blowfish keys from blow.ini and decrypts them.
 /// Returns a map of:
 /// target_lowercase (e.g. "#demo", "#merex5") -> decrypted_key
+/// One key section of blow.ini: its name, the decrypted key and the date. A `cbc=1` line marks
+/// the key as CBC, as a `cbc:` prefix does; such a key gets the prefix, so the mode is in the key.
+struct BlowSection {
+    name: String,
+    key: String,
+    date: String,
+}
+
+fn blow_sections(content: &str) -> Vec<BlowSection> {
+    let mut out = Vec::new();
+    // (name, key, cbc flag, date) of the section being read.
+    let mut current: Option<(String, Option<String>, bool, String)> = None;
+    let flush = |current: Option<(String, Option<String>, bool, String)>, out: &mut Vec<BlowSection>| {
+        if let Some((name, Some(key), cbc, date)) = current {
+            let has_prefix = key.get(..4).is_some_and(|p| p.eq_ignore_ascii_case("cbc:"));
+            let key = if cbc && !has_prefix { format!("cbc:{key}") } else { key };
+            out.push(BlowSection { name, key, date });
+        }
+    };
+    for line in content.lines().map(str::trim) {
+        if line.is_empty() || line.starts_with(';') {
+            continue;
+        }
+        if line.starts_with('[') && line.ends_with(']') {
+            flush(current.take(), &mut out);
+            current = Some((line[1..line.len() - 1].to_string(), None, false, String::new()));
+            continue;
+        }
+        if let (Some(c), Some((k, v))) = (current.as_mut(), line.split_once('=')) {
+            match k.trim().to_ascii_lowercase().as_str() {
+                "key" => c.1 = Some(decrypt_ini_key(v.trim())),
+                "cbc" => c.2 = v.trim() == "1",
+                "date" => c.3 = v.trim().to_string(),
+                _ => {}
+            }
+        }
+    }
+    flush(current, &mut out);
+    out
+}
+
 pub fn parse_blow_ini<P: AsRef<Path>>(path: P) -> Result<HashMap<String, String>, String> {
     let _read = BLOW_INI_LOCK.read().unwrap_or_else(|e| e.into_inner());
     let content = read_blow_ini_text(path.as_ref())?;
     let mut keys = HashMap::new();
     let mut unscoped_candidates: HashMap<String, Option<String>> = HashMap::new();
-    let mut current_target: Option<(String, String)> = None;
 
-    for line in content.lines() {
-        let trimmed = line.trim();
-        if trimmed.starts_with(';') || trimmed.is_empty() {
-            continue;
-        }
-
-        if trimmed.starts_with('[') && trimmed.ends_with(']') {
-            let section = &trimmed[1..trimmed.len() - 1];
-            // Format can be [Network:#channel] or [#channel] or [Nick]
-            let target = if let Some((_, chan)) = section.split_once(':') {
-                chan
-            } else {
-                section
-            };
-            current_target = Some((target.to_lowercase(), section.to_lowercase()));
-            continue;
-        }
-
-        if let Some((target, section)) = &current_target {
-            if let Some((k, v)) = trimmed.split_once('=') {
-                if k.trim().eq_ignore_ascii_case("key") {
-                    let enc_key = v.trim();
-                    let decrypted = decrypt_ini_key(enc_key);
-                    keys.insert(section.clone(), decrypted.clone());
-                    // Only a bare [target] section gives the unscoped fallback. A [net:target] section stays
-                    // with its network: find_fish_key tries the network names before the bare target.
-                    if section == target {
-                        match unscoped_candidates.entry(target.clone()) {
-                            std::collections::hash_map::Entry::Vacant(entry) => {
-                                entry.insert(Some(decrypted));
-                            }
-                            std::collections::hash_map::Entry::Occupied(mut entry) => {
-                                if entry.get().as_deref() != Some(decrypted.as_str()) {
-                                    entry.insert(None);
-                                }
-                            }
-                        }
+    for BlowSection { name, key, .. } in blow_sections(&content) {
+        // Format can be [Network:#channel] or [#channel] or [Nick]
+        let section = name.to_lowercase();
+        let target = section.split_once(':').map_or(section.as_str(), |(_, t)| t).to_string();
+        keys.insert(section.clone(), key.clone());
+        // Only a bare [target] section gives the unscoped fallback. A [net:target] section stays
+        // with its network: find_fish_key tries the network names before the bare target.
+        if section == target {
+            match unscoped_candidates.entry(target) {
+                std::collections::hash_map::Entry::Vacant(entry) => {
+                    entry.insert(Some(key));
+                }
+                std::collections::hash_map::Entry::Occupied(mut entry) => {
+                    if entry.get().as_deref() != Some(key.as_str()) {
+                        entry.insert(None);
                     }
                 }
             }
@@ -329,73 +347,16 @@ pub fn current_date_str() -> String {
 pub fn list_blow_ini_entries<P: AsRef<Path>>(path: P) -> Result<Vec<BlowEntry>, String> {
     let _read = BLOW_INI_LOCK.read().unwrap_or_else(|e| e.into_inner());
     let content = read_blow_ini_text(path.as_ref())?;
-    let mut entries = Vec::new();
-    let mut current_section: Option<String> = None;
-    let mut current_target: Option<String> = None;
-    let mut current_key: Option<String> = None;
-    let mut current_date: Option<String> = None;
-
-    for line in content.lines() {
-        let trimmed = line.trim();
-        if trimmed.starts_with(';') || trimmed.is_empty() {
-            continue;
-        }
-
-        if trimmed.starts_with('[') && trimmed.ends_with(']') {
-            if let (Some(sec), Some(tgt), Some(k)) = (current_section.take(), current_target.take(), current_key.take()) {
-                entries.push(BlowEntry {
-                    section: sec,
-                    target: tgt,
-                    key: k,
-                    date: current_date.take().unwrap_or_default(),
-                });
-            } else {
-                current_section = None;
-                current_target = None;
-                current_key = None;
-                current_date = None;
-            }
-
-            let section = trimmed[1..trimmed.len() - 1].to_string();
-            if section.eq_ignore_ascii_case("FiSH") || section.eq_ignore_ascii_case("Test") {
-                continue;
-            }
-
-            let target = if let Some((_, chan)) = section.split_once(':') {
-                chan.to_string()
-            } else {
-                section.clone()
-            };
-
-            current_section = Some(section);
-            current_target = Some(target);
-            continue;
-        }
-
-        if current_section.is_some() {
-            if let Some((k, v)) = trimmed.split_once('=') {
-                let k_trim = k.trim();
-                let v_trim = v.trim();
-                if k_trim.eq_ignore_ascii_case("key") {
-                    let decrypted = decrypt_ini_key(v_trim);
-                    current_key = Some(decrypted);
-                } else if k_trim.eq_ignore_ascii_case("date") {
-                    current_date = Some(v_trim.to_string());
-                }
-            }
-        }
-    }
-
-    if let (Some(sec), Some(tgt), Some(k)) = (current_section, current_target, current_key) {
-        entries.push(BlowEntry {
-            section: sec,
-            target: tgt,
-            key: k,
-            date: current_date.unwrap_or_default(),
-        });
-    }
-
-    Ok(entries)
+    Ok(blow_sections(&content)
+        .into_iter()
+        .filter(|s| !s.name.eq_ignore_ascii_case("FiSH") && !s.name.eq_ignore_ascii_case("Test"))
+        .map(|s| BlowEntry {
+            target: s.name.split_once(':').map_or(s.name.as_str(), |(_, t)| t).to_string(),
+            section: s.name,
+            key: s.key,
+            date: s.date,
+        })
+        .collect())
 }
 
 /// Guards blow.ini inside the process. A save or delete (a read-modify-write) takes it for writing,
@@ -441,6 +402,11 @@ pub fn save_blow_ini_key<P: AsRef<Path>>(path: P, section: &str, plain_key: &str
         while j < lines.len() && !lines[j].trim().starts_with('[') {
             let trimmed = lines[j].trim();
             if let Some((k, _)) = trimmed.split_once('=') {
+                // The mode is in the key now (`cbc:`); an old `cbc=` line must not override it.
+                if k.trim().eq_ignore_ascii_case("cbc") {
+                    lines.remove(j);
+                    continue;
+                }
                 if k.trim().eq_ignore_ascii_case("key") {
                     lines[j] = format!("key={}", encrypted);
                     key_updated = true;
@@ -552,6 +518,33 @@ mod tests {
             let keys = parse_blow_ini(path).unwrap();
             assert!(!keys.is_empty());
         }
+    }
+
+    #[test]
+    fn a_cbc_line_marks_the_key_as_cbc_until_the_key_is_saved_again() {
+        let path = std::env::temp_dir().join(format!("ferric-cbc-flag-{}.ini", std::process::id()));
+        let enc = |k: &str| crate::crypto::fish::encrypt_ini_key(k);
+        fs::write(
+            &path,
+            format!(
+                "[FiSH]\r\nprocess_incoming=1\r\n\r\n[net:#flag]\r\nkey={}\r\ncbc=1\r\n[net:#both]\r\ncbc=1\r\nkey={}\r\n[net:#ecb]\r\nkey={}\r\n",
+                enc("one"),
+                enc("cbc:two"),
+                enc("three")
+            ),
+        )
+        .unwrap();
+        let keys = parse_blow_ini(&path).unwrap();
+        assert_eq!(keys["net:#flag"], "cbc:one");
+        assert_eq!(keys["net:#both"], "cbc:two");
+        assert_eq!(keys["net:#ecb"], "three");
+        let listed = list_blow_ini_entries(&path).unwrap();
+        assert_eq!(listed.iter().map(|e| e.key.as_str()).collect::<Vec<_>>(), ["cbc:one", "cbc:two", "three"]);
+
+        // Saved as ECB from the key manager: the old cbc=1 line goes away with it.
+        save_blow_ini_key(&path, "net:#flag", "one").unwrap();
+        assert_eq!(parse_blow_ini(&path).unwrap()["net:#flag"], "one");
+        let _ = fs::remove_file(&path);
     }
 
     #[test]
