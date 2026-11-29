@@ -121,26 +121,38 @@ async fn expand(state: &AppSharedState, network: &str, effects: &[Effect]) -> Ve
     let mut work = Vec::new();
     for effect in effects {
         match effect {
-            Effect::Irc(IrcEffect::Broadcast { scope, kind, text }) => {
-                let reached = {
-                    let app_st = state.app_state.lock().await;
-                    windows(&app_st, network, *scope)
-                };
-                for (net, window) in reached {
-                    if let Some(line) = broadcast_line(&window, *kind, text.as_deref()) {
-                        work.push((net, line));
-                    }
+            Effect::Irc(IrcEffect::EveryNetwork(inner)) => {
+                let nets: Vec<String> = state.app_state.lock().await.networks.keys().cloned().collect();
+                for net in nets {
+                    expand_one(state, &net, inner, &mut work).await;
                 }
             }
-            Effect::Irc(line) => work.push((network.to_string(), line.clone())),
+            Effect::Irc(line) => expand_one(state, network, line, &mut work).await,
             _ => {}
         }
     }
     work
 }
 
+/// One effect on one network. A clear runs here and adds no line.
+async fn expand_one(state: &AppSharedState, network: &str, effect: &IrcEffect, work: &mut Vec<(String, IrcEffect)>) {
+    let IrcEffect::Broadcast { scope, kind, text } = effect else {
+        work.push((network.to_string(), effect.clone()));
+        return;
+    };
+    let mut app_st = state.app_state.lock().await;
+    let reached = windows(&app_st, network, *scope);
+    for (net, window) in reached {
+        if *kind == BroadcastKind::Clear {
+            app_st.clear_buffer_messages(&net, &window);
+        } else if let Some(line) = broadcast_line(&window, *kind, text.as_deref()) {
+            work.push((net, line));
+        }
+    }
+}
+
 /// The windows a broadcast reaches, as (network, window name), in a fixed order. Status
-/// windows are never included.
+/// windows only for `BroadcastScope::Windows`.
 fn windows(app_st: &AppState, network: &str, scope: BroadcastScope) -> Vec<(String, String)> {
     let mut out = Vec::new();
     for (net_id, net) in &app_st.networks {
@@ -148,15 +160,14 @@ fn windows(app_st: &AppState, network: &str, scope: BroadcastScope) -> Vec<(Stri
             continue;
         }
         for (key, buffer) in &net.buffers {
-            if key == "status" {
-                continue;
-            }
             let wanted = match scope {
+                BroadcastScope::Windows => true,
+                _ if key == "status" => false,
                 BroadcastScope::Queries => !buffer.is_channel,
                 _ => buffer.is_channel,
             };
             if wanted {
-                out.push((net_id.clone(), buffer.name.clone()));
+                out.push((net_id.clone(), if key == "status" { key.clone() } else { buffer.name.clone() }));
             }
         }
     }
@@ -291,6 +302,8 @@ mod tests {
         assert_eq!(names(windows(&app, "a", BroadcastScope::Channels)), ["a/#chan-not-here", "a/#one", "a/#two"]);
         assert_eq!(names(windows(&app, "a", BroadcastScope::ChannelsEveryNetwork)).len(), 4);
         assert!(windows(&app, "a", BroadcastScope::Queries).is_empty());
+        let all = names(windows(&app, "a", BroadcastScope::Windows));
+        assert!(all.len() >= 3 && all.iter().all(|w| w.starts_with("a/")), "{all:?}");
     }
 
     #[test]
