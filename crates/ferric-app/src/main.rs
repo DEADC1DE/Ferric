@@ -753,7 +753,7 @@ struct SentLine<'a> {
 }
 
 /// Records a message we sent: state first, then the log, then the UI when `app` is given.
-async fn record_own_message(state: &AppSharedState, app: Option<&tauri::AppHandle>, sent: SentLine<'_>) {
+async fn record_own_message<R: tauri::Runtime>(state: &AppSharedState, app: Option<&tauri::AppHandle<R>>, sent: SentLine<'_>) {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
@@ -799,6 +799,16 @@ async fn send_message(
     state: State<'_, Arc<AppSharedState>>,
     app_handle: tauri::AppHandle,
 ) -> Result<(), String> {
+    send_message_impl(network, target, text, state.inner().as_ref(), &app_handle).await
+}
+
+async fn send_message_impl<R: tauri::Runtime>(
+    network: String,
+    target: String,
+    text: String,
+    state: &AppSharedState,
+    app_handle: &tauri::AppHandle<R>,
+) -> Result<(), String> {
     if target.trim().eq_ignore_ascii_case("status") {
         return Err("Not on a channel or query. Use /msg <nick> <text>.".to_string());
     }
@@ -826,7 +836,7 @@ async fn send_message(
         is_action,
         is_encrypted: is_enc,
     };
-    record_own_message(state.inner().as_ref(), Some(&app_handle), sent).await;
+    record_own_message(state, Some(app_handle), sent).await;
     Ok(())
 }
 
@@ -1709,7 +1719,7 @@ async fn clear_buffer_history(
 
 /// Sends an event to the UI. Raw lines stay in the backend: the UI ignores them, and each
 /// emitted event costs the UI a full state sync.
-fn emit_to_ui(app: &tauri::AppHandle, event: &IrcEvent) {
+fn emit_to_ui<R: tauri::Runtime>(app: &tauri::AppHandle<R>, event: &IrcEvent) {
     if !matches!(event, IrcEvent::Raw { .. }) {
         let _ = app.emit("irc-event", event);
     }
@@ -3379,6 +3389,161 @@ mod tests {
             timestamp: 1,
             sender_host: None,
         }
+    }
+
+    #[tauri::command(rename = "send_message")]
+    async fn send_message_for_test(
+        network: String,
+        target: String,
+        text: String,
+        state: State<'_, Arc<AppSharedState>>,
+        app_handle: tauri::AppHandle<tauri::test::MockRuntime>,
+    ) -> Result<(), String> {
+        send_message_impl(network, target, text, state.inner().as_ref(), &app_handle).await
+    }
+
+    fn ipc_app(state: Arc<AppSharedState>) -> (
+        tauri::App<tauri::test::MockRuntime>,
+        tauri::WebviewWindow<tauri::test::MockRuntime>,
+    ) {
+        let app = tauri::test::mock_builder()
+            .manage(state)
+            .invoke_handler(tauri::generate_handler![
+                close_network,
+                send_message_for_test,
+                send_raw,
+                get_state
+            ])
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .unwrap();
+        let webview = tauri::WebviewWindowBuilder::new(&app, "main", Default::default()).build().unwrap();
+        (app, webview)
+    }
+
+    fn invoke_ipc<T: serde::de::DeserializeOwned>(
+        webview: &tauri::WebviewWindow<tauri::test::MockRuntime>,
+        cmd: &str,
+        body: serde_json::Value,
+    ) -> Result<T, serde_json::Value> {
+        let request = tauri::webview::InvokeRequest {
+            cmd: cmd.to_string(),
+            callback: tauri::ipc::CallbackFn(0),
+            error: tauri::ipc::CallbackFn(1),
+            url: if cfg!(any(windows, target_os = "android")) { "http://tauri.localhost" } else { "tauri://localhost" }
+                .parse()
+                .unwrap(),
+            body: body.into(),
+            headers: Default::default(),
+            invoke_key: tauri::test::INVOKE_KEY.to_string(),
+        };
+        tauri::test::get_ipc_response(webview, request).and_then(|body| {
+            body.deserialize::<T>().map_err(|error| serde_json::Value::String(error.to_string()))
+        })
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn tauri_ipc_drives_a_real_loopback_irc_session() {
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let state = Arc::new(test_shared_state());
+        let (event_tx, mut event_rx) = mpsc::channel(256);
+        let mut client = IrcClient::new(ConnectConfig {
+            network: "local".into(), host: "127.0.0.1".into(), port, use_tls: false,
+            nick: "ferric".into(), username: "ferric".into(), realname: "Ferric Test".into(),
+            password: None, altnick: None, sasl: None, tls_fingerprint: None, allow_self_signed: false,
+        }, event_tx);
+        client.connect().await.unwrap();
+        let client = Arc::new(client);
+        state.clients.lock().await.insert("local".into(), Arc::clone(&client));
+
+        let (app, webview) = ipc_app(Arc::clone(&state));
+        let events = Arc::new(std::sync::Mutex::new(Vec::<serde_json::Value>::new()));
+        let captured_events = Arc::clone(&events);
+        let _listener = tauri::Listener::listen(app.handle(), "irc-event", move |event| {
+            if let Ok(payload) = serde_json::from_str::<serde_json::Value>(event.payload()) {
+                captured_events.lock().unwrap().push(payload);
+            }
+        });
+
+        let (socket, _) = tokio::time::timeout(Duration::from_secs(5), listener.accept()).await.expect("IRC connection timed out").unwrap();
+        let (read, mut write) = socket.into_split();
+        let mut reader = BufReader::new(read);
+        for expected in ["CAP LS 302", "NICK ferric", "USER ferric 0 * :Ferric Test"] {
+            let mut line = String::new();
+            tokio::time::timeout(Duration::from_secs(5), reader.read_line(&mut line)).await.expect("registration timed out").unwrap();
+            assert_eq!(line.trim_end(), expected);
+        }
+        write.write_all(b":srv 001 ferric :Welcome\r\n:ferric!user@localhost JOIN #room\r\n").await.unwrap();
+
+        let mut connected = false;
+        let mut joined = false;
+        while !connected || !joined {
+            let event = tokio::time::timeout(Duration::from_secs(5), event_rx.recv()).await.expect("registration events timed out").unwrap();
+            connected |= matches!(event, IrcEvent::Connected { .. });
+            joined |= matches!(&event, IrcEvent::Join { channel, .. } if channel == "#room");
+            process_event(&state, None, "local", &event).await;
+            emit_to_ui(app.handle(), &event);
+        }
+
+        invoke_ipc::<()>(
+            &webview, "send_message",
+            serde_json::json!({ "network": "local", "target": "#room", "text": "outbound from UI" }),
+        ).expect("send_message IPC command");
+        let mut line = String::new();
+        tokio::time::timeout(Duration::from_secs(5), reader.read_line(&mut line)).await.expect("PRIVMSG timed out").unwrap();
+        assert_eq!(line.trim_end(), "PRIVMSG #room :outbound from UI");
+
+        invoke_ipc::<()>(
+            &webview, "send_raw", serde_json::json!({ "network": "local", "raw": "WHOIS Alice" }),
+        ).expect("send_raw IPC command");
+        line.clear();
+        tokio::time::timeout(Duration::from_secs(5), reader.read_line(&mut line)).await.expect("WHOIS timed out").unwrap();
+        assert_eq!(line.trim_end(), "WHOIS Alice");
+
+        write.write_all(b":Alice!alice@chat.test PRIVMSG #room :inbound from server\r\n").await.unwrap();
+        loop {
+            let event = tokio::time::timeout(Duration::from_secs(5), event_rx.recv()).await.expect("incoming IRC message timed out").unwrap();
+            let received = matches!(&event, IrcEvent::Message { text, .. } if text == "inbound from server");
+            process_event(&state, None, "local", &event).await;
+            emit_to_ui(app.handle(), &event);
+            if received { break; }
+        }
+
+        let snapshot: serde_json::Value = invoke_ipc(
+            &webview, "get_state", serde_json::json!({ "full": true, "seenRevision": null }),
+        ).expect("get_state IPC command");
+        let messages = snapshot["networks"]["local"]["buffers"]["#room"]["messages"].as_array().unwrap();
+        assert!(messages.iter().any(|message| message["text"] == "outbound from UI"));
+        assert!(messages.iter().any(|message| message["text"] == "inbound from server"));
+        let emitted = events.lock().unwrap();
+        assert!(emitted.iter().any(|event| event["type"] == "Connected" && event["payload"]["network"] == "local"));
+        assert!(emitted.iter().any(|event| event["type"] == "Message" && event["payload"]["text"] == "inbound from server"));
+        drop(emitted);
+
+        invoke_ipc::<()>(
+            &webview, "close_network", serde_json::json!({ "network": "local" }),
+        ).expect("close_network IPC command");
+        let closed_state: serde_json::Value = invoke_ipc(
+            &webview, "get_state", serde_json::json!({ "full": true, "seenRevision": null }),
+        ).expect("get_state after close");
+        assert!(closed_state["networks"]["local"].is_null());
+        client.shutdown();
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn tauri_ipc_returns_backend_command_errors() {
+        let (_app, webview) = ipc_app(Arc::new(test_shared_state()));
+        let error = invoke_ipc::<()>(
+            &webview, "send_message", serde_json::json!({ "network": "missing", "target": "status", "text": "hello" }),
+        ).unwrap_err();
+        assert_eq!(error, "Not on a channel or query. Use /msg <nick> <text>.");
+
+        let error = invoke_ipc::<()>(
+            &webview, "send_raw", serde_json::json!({ "network": "missing", "raw": "WHOIS Alice" }),
+        ).unwrap_err();
+        assert_eq!(error, "Network 'missing' not found");
     }
 
     #[test]
