@@ -1,6 +1,6 @@
 [package]
 name = "ferric-app"
-version = "0.1.4"
+version = "0.1.5"
 edition = "2021"
 authors = ["DEADC0DE"]
 description = "Ferric Desktop Application"
@@ -15,3 +15,6 @@ reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"
 
 [build-dependencies]
 tauri-build = { version = "2.0", features = [] }
+
+[dev-dependencies]
+tauri = { version = "2.2", features = ["test"] }
