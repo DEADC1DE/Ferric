@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { BACKEND_ERRORS } from "./backendErrors.js";
-import { t, tp, has, setLanguage, getLanguage, matchLanguage, translateBackend, getAvailableLanguages, validateLocale, registerLocale, languageTemplate } from "./index.js";
+import { t, tp, has, setLanguage, getLanguage, getLanguageChoice, matchLanguage, translateBackend, getAvailableLanguages, validateLocale, registerLocale, languageTemplate } from "./index.js";
 
 // Every file in locales/ is checked, so a new built-in language is covered without editing this test.
 const localesDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "locales");
@@ -133,4 +133,9 @@ test("a registered language is offered with its share of translated messages", (
   assert.equal(t("sm.title"), en.messages["sm.title"], "missing keys fall back to English");
   setLanguage("en", false);
   assert.equal(JSON.parse(languageTemplate()).messages["msg.join"], en.messages["msg.join"]);
+});
+
+test("without a stored choice the interface is English", () => {
+  try { localStorage.removeItem("ferric-lang"); } catch { }
+  assert.equal(getLanguageChoice(), "en");
 });

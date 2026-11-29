@@ -32,11 +32,12 @@ let activeMessages = LOCALES[FALLBACK].messages;
 let pluralRules = new Intl.PluralRules(FALLBACK);
 const listeners = new Set();
 
+// Without a stored choice the interface is English; "System default" is chosen in Options.
 function readStoredChoice() {
   try {
-    return localStorage.getItem(STORAGE_KEY) || AUTO;
+    return localStorage.getItem(STORAGE_KEY) || FALLBACK;
   } catch {
-    return AUTO;
+    return FALLBACK;
   }
 }
 
