@@ -30,12 +30,14 @@ pub fn parse_connectd_mrc<P: AsRef<Path>>(path: P) -> Result<Vec<ConfigServerEnt
     // The BOM is dropped before decoding, as blow.ini is read.
     let bytes = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(&bytes);
     let content = decode_lossy(bytes);
-    let mut entries = Vec::new();
+    Ok(entries_from_rows(content.lines().filter_map(crate::server_list::parse_server_line).collect()))
+}
 
-    for line in content.lines() {
-        let Some(row) = crate::server_list::parse_server_line(line) else {
-            continue;
-        };
+/// Connection entries for server rows, in their order. Each gets a network id from the first host
+/// segment and the user name, made unique with a number.
+pub fn entries_from_rows(rows: Vec<crate::server_list::ServerRow>) -> Vec<ConfigServerEntry> {
+    let mut entries = Vec::new();
+    for row in rows {
         let (host, port, use_tls) = (row.host, row.port, row.use_tls);
         let (password, nick, altnick, username, realname) = (row.password, row.nick, row.altnick, row.username, row.realname);
 
@@ -64,8 +66,7 @@ pub fn parse_connectd_mrc<P: AsRef<Path>>(path: P) -> Result<Vec<ConfigServerEnt
             realname,
         });
     }
-
-    Ok(entries)
+    entries
 }
 
 /// One server's place in the startup order and its network name. These live in

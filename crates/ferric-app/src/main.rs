@@ -11,10 +11,11 @@ use std::time::{Duration, Instant};
 use tauri::{Emitter, Manager, State, WindowEvent};
 use tokio::sync::{mpsc, Mutex};
 
-use ferric_core::server_list::{rows_from_text, text_with_rows, ServerRow};
+use ferric_core::server_list::ServerRow;
+use ferric_core::server_store::ServerStore;
 use ferric_core::{
-    apply_server_meta, delete_blow_ini_key, is_python_script, list_blow_ini_entries, load_server_meta, parse_blow_ini,
-    parse_connectd_mrc, save_blow_ini_key, AppState, BlowEntry, BufferState, ConnectConfig,
+    delete_blow_ini_key, is_python_script, list_blow_ini_entries, parse_blow_ini,
+    save_blow_ini_key, AppState, BlowEntry, BufferState, ConnectConfig,
     IrcClient, IrcEvent, NetworkState, ScriptContent, ScriptError, ScriptFileInfo, ScriptStore,
 };
 use ferric_core::crypto::dh1080::{self, Dh1080Keypair, Dh1080Kind};
@@ -168,6 +169,8 @@ struct AppSharedState {
     python_runtime: Mutex<PythonRuntime>,
     /// Send budget of the script IRC lines, per network. Never held across an await.
     script_budgets: std::sync::Mutex<HashMap<String, SendBudget>>,
+    /// The server list and its passwords (`ferric.db`).
+    server_store: std::sync::Mutex<ServerStore>,
     scripts_dirty: AtomicBool,
     exiting: AtomicBool,
     logging: std::sync::Mutex<LogSettings>,
@@ -567,8 +570,10 @@ async fn load_connectd(
     let proxy = build_proxy(proxy_kind, proxy_host, proxy_port, proxy_username)?;
     let proxy_password = proxy_password.filter(|p| !p.is_empty());
 
-    let mut servers = parse_connectd_mrc(&state.paths.connectd_mrc)?;
-    apply_server_meta(&mut servers, &load_server_meta(server_meta_path(&state.paths)));
+    let servers = with_store(&state, |store| {
+        store.import_connectd(&state.paths.connectd_mrc)?;
+        store.entries()
+    })?;
     let (blow_keys, blow_ok) = load_blow_keys(&state.paths.blow_ini);
     let blow_keys = Arc::new(blow_keys);
 
@@ -3003,6 +3008,7 @@ async fn main() {
                 script_runtime: Mutex::new(runtime),
                 python_runtime,
                 script_budgets: std::sync::Mutex::new(HashMap::new()),
+                server_store: std::sync::Mutex::new(open_server_store(&paths)?),
                 paths,
                 scripts_dirty: AtomicBool::new(false),
                 exiting: AtomicBool::new(false),
@@ -3101,6 +3107,10 @@ async fn main() {
             delete_fish_key_entry,
             get_server_list,
             save_server_list,
+            server_store_status,
+            unlock_server_store,
+            set_server_master_password,
+            forget_server_master,
             get_server_order,
             save_server_order,
             start_dh1080,
@@ -3139,9 +3149,9 @@ async fn main() {
         .expect("error while running Ferric application");
 }
 
-// ---- Server manager: the server lines of connectd.mrc ----
+// ---- Server manager: the server list in ferric.db ----
 
-/// What the Server manager shows: the server rows and the modification time to pass back on save.
+/// What the Server manager shows: the server rows and the revision to pass back on save.
 #[derive(serde::Serialize)]
 struct ServerListView {
     file: String,
@@ -3149,70 +3159,60 @@ struct ServerListView {
     mtime: Option<u64>,
 }
 
-fn connectd_file_name(paths: &AppConfigPaths) -> String {
-    paths
-        .connectd_mrc
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "connectd.mrc".to_string())
+/// The database next to where connectd.mrc was; a connectd.mrc found there is imported once.
+fn open_server_store(paths: &AppConfigPaths) -> Result<ServerStore, String> {
+    ServerStore::open(&paths.connectd_mrc.with_file_name("ferric.db")).map_err(|e| e.to_string())
 }
 
-fn read_server_list(store: &ScriptStore, file: &str) -> Result<ServerListView, String> {
-    match store.read(file) {
-        Ok(content) => Ok(ServerListView {
-            file: file.to_string(),
-            rows: rows_from_text(&content.content),
-            mtime: Some(content.mtime),
-        }),
-        Err(e) if e.code == "not_found" => Ok(ServerListView {
-            file: file.to_string(),
-            rows: Vec::new(),
-            mtime: None,
-        }),
-        Err(e) => Err(e.message),
-    }
+/// Runs `f` on the store. A locked store answers with an error that starts with `LOCKED`.
+fn with_store<T>(
+    state: &AppSharedState,
+    f: impl FnOnce(&mut ServerStore) -> Result<T, ferric_core::server_store::StoreError>,
+) -> Result<T, String> {
+    let mut store = state.server_store.lock().unwrap_or_else(|e| e.into_inner());
+    f(&mut store).map_err(|e| e.to_string())
 }
 
-/// Replaces the server lines of `file` with `rows`; every other line stays. A missing file is created.
-/// `expected` is the modification time the list was read with; a file changed since is refused.
-fn write_server_list(
-    store: &ScriptStore,
-    file: &str,
-    rows: &[ServerRow],
-    expected: Option<u64>,
-) -> Result<ServerListView, String> {
-    let current = match store.read(file) {
-        Ok(content) => Some(content.content),
-        Err(e) if e.code == "not_found" => None,
-        Err(e) => return Err(e.message),
-    };
-    let text = text_with_rows(current.as_deref().unwrap_or(""), rows)?;
-    let mtime = if current.is_some() {
-        store.write(file, &text, expected).map_err(|e| e.message)?
-    } else if expected.is_some() {
-        return Err(format!("{file} was removed on disk; reload the list before saving."));
-    } else {
-        let created = store.create(file).map_err(|e| e.message)?;
-        store.write(file, &text, Some(created.mtime)).map_err(|e| e.message)?
-    };
-    Ok(ServerListView {
-        file: file.to_string(),
-        rows: rows_from_text(&text),
-        mtime: Some(mtime),
-    })
+fn server_list_view(store: &mut ServerStore) -> Result<ServerListView, ferric_core::server_store::StoreError> {
+    Ok(ServerListView { file: "ferric.db".into(), rows: store.rows()?, mtime: Some(store.revision()?) })
 }
 
-/// The server order and network names (`ferric-servers.txt` next to connectd.mrc), in startup order.
-fn server_meta_path(paths: &AppConfigPaths) -> std::path::PathBuf {
-    paths.connectd_mrc.with_file_name("ferric-servers.txt")
+/// Whether a master password is set, and whether it still has to be given.
+#[derive(serde::Serialize)]
+struct ServerStoreStatus {
+    has_master: bool,
+    locked: bool,
+}
+
+#[tauri::command]
+async fn server_store_status(state: State<'_, Arc<AppSharedState>>) -> Result<ServerStoreStatus, String> {
+    with_store(&state, |s| Ok(ServerStoreStatus { has_master: s.has_master()?, locked: s.is_locked()? }))
+}
+
+#[tauri::command]
+async fn unlock_server_store(master: String, state: State<'_, Arc<AppSharedState>>) -> Result<(), String> {
+    with_store(&state, |s| s.unlock(&master))
+}
+
+/// Sets, changes or removes (`new` empty) the master password.
+#[tauri::command]
+async fn set_server_master_password(
+    current: Option<String>,
+    new: Option<String>,
+    state: State<'_, Arc<AppSharedState>>,
+) -> Result<(), String> {
+    with_store(&state, |s| s.set_master(current.as_deref(), new.as_deref()))
+}
+
+/// For a forgotten master password: removes it and every stored server password.
+#[tauri::command]
+async fn forget_server_master(state: State<'_, Arc<AppSharedState>>) -> Result<(), String> {
+    with_store(&state, |s| s.forget_master())
 }
 
 #[tauri::command]
 async fn get_server_order(state: State<'_, Arc<AppSharedState>>) -> Result<Vec<ferric_core::ServerMeta>, String> {
-    let app = state.inner().clone();
-    tokio::task::spawn_blocking(move || ferric_core::load_server_meta(server_meta_path(&app.paths)))
-        .await
-        .map_err(|e| e.to_string())
+    with_store(&state, |s| s.order())
 }
 
 #[tauri::command]
@@ -3220,20 +3220,15 @@ async fn save_server_order(
     state: State<'_, Arc<AppSharedState>>,
     entries: Vec<ferric_core::ServerMeta>,
 ) -> Result<(), String> {
-    let app = state.inner().clone();
-    let saved = entries.clone();
-    tokio::task::spawn_blocking(move || ferric_core::save_server_meta(server_meta_path(&app.paths), &entries))
-        .await
-        .map_err(|e| e.to_string())??;
-    // The sidebar follows the enabled flag at once, without a reload of connectd.mrc.
-    let servers = parse_connectd_mrc(&state.paths.connectd_mrc)?;
+    let servers = with_store(&state, |s| {
+        s.save_order(&entries)?;
+        s.entries()
+    })?;
+    // The sidebar follows the enabled flag at once.
     let mut app_st = state.app_state.lock().await;
     for server in servers {
-        let key = ferric_core::server_meta_key(&server.host, server.port, &server.username);
-        if let Some(meta) = saved.iter().find(|m| ferric_core::server_meta_key(&m.host, m.port, &m.ident) == key) {
-            if let Some(net) = app_st.networks.get_mut(&server.network_id) {
-                net.enabled = meta.enabled;
-            }
+        if let Some(net) = app_st.networks.get_mut(&server.network_id) {
+            net.enabled = server.enabled;
         }
     }
     app_st.mark_dirty();
@@ -3242,13 +3237,10 @@ async fn save_server_order(
 
 #[tauri::command]
 async fn get_server_list(state: State<'_, Arc<AppSharedState>>) -> Result<ServerListView, String> {
-    let app = state.inner().clone();
-    tokio::task::spawn_blocking(move || {
-        let file = connectd_file_name(&app.paths);
-        read_server_list(&app.scripts, &file)
+    with_store(&state, |s| {
+        s.import_connectd(&state.paths.connectd_mrc)?;
+        server_list_view(s)
     })
-    .await
-    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -3257,63 +3249,10 @@ async fn save_server_list(
     rows: Vec<ServerRow>,
     expected_mtime: Option<u64>,
 ) -> Result<ServerListView, String> {
-    let app = state.inner().clone();
-    tokio::task::spawn_blocking(move || {
-        let file = connectd_file_name(&app.paths);
-        write_server_list(&app.scripts, &file, &rows, expected_mtime)
+    with_store(&state, |s| {
+        s.save_rows(&rows, expected_mtime)?;
+        server_list_view(s)
     })
-    .await
-    .map_err(|e| e.to_string())?
-}
-
-#[cfg(test)]
-mod server_list_tests {
-    use super::{read_server_list, write_server_list};
-    use ferric_core::server_list::ServerRow;
-    use ferric_core::ScriptStore;
-    use std::time::Duration;
-
-    fn row(host: &str) -> ServerRow {
-        ServerRow {
-            host: host.into(),
-            port: 6667,
-            use_tls: false,
-            password: None,
-            nick: "ferric".into(),
-            altnick: "ferric_".into(),
-            username: "ferric".into(),
-            realname: "Ferric User".into(),
-        }
-    }
-
-    #[test]
-    fn saving_keeps_other_lines_and_refuses_a_file_changed_since_the_read() {
-        let dir = std::env::temp_dir().join(format!("ferric_server_list_{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let store = ScriptStore::new(dir.clone());
-
-        let missing = read_server_list(&store, "connectd.mrc").unwrap();
-        assert!(missing.rows.is_empty());
-        assert_eq!(missing.mtime, None);
-        // The first save creates the missing file.
-        assert_eq!(write_server_list(&store, "connectd.mrc", &[row("a.org")], None).unwrap().rows.len(), 1);
-
-        std::fs::write(dir.join("connectd.mrc"), "; mine\nserver -m a.org:6667 -i x y z@\n").unwrap();
-        let view = read_server_list(&store, "connectd.mrc").unwrap();
-        assert_eq!(view.rows.len(), 1);
-        let stale = view.mtime;
-        std::thread::sleep(Duration::from_millis(20));
-        let out = write_server_list(&store, "connectd.mrc", &[row("b.org"), row("c.org")], stale).unwrap();
-        assert_eq!(out.rows.len(), 2);
-        let text = std::fs::read_to_string(dir.join("connectd.mrc")).unwrap();
-        assert!(text.starts_with("; mine\nserver -m b.org:6667"), "{text}");
-        assert_eq!(text.matches("server -m ").count(), 2);
-
-        // The time read before the second save is now stale.
-        assert!(write_server_list(&store, "connectd.mrc", &[], stale).is_err());
-        let _ = std::fs::remove_dir_all(&dir);
-    }
 }
 
 #[cfg(test)]
@@ -3425,6 +3364,7 @@ mod tests {
             script_runtime: Mutex::new(Runtime::new()),
             python_runtime: Mutex::new(PythonRuntime::new(dir.clone(), dir.clone())),
             script_budgets: std::sync::Mutex::new(HashMap::new()),
+            server_store: std::sync::Mutex::new(ServerStore::open(std::path::Path::new(":memory:")).unwrap()),
             scripts_dirty: AtomicBool::new(false),
             exiting: AtomicBool::new(false),
             allow_self_signed: AtomicBool::new(true),

@@ -1,17 +1,22 @@
+import { unlockServers, changeMasterPassword } from "./serverStore.js";
 import { escapeHtml } from "./utils/ircColors.js";
 import "./serverManager.css";
 
-// Server manager (Tools menu): edits the `server` lines of connectd.mrc as a list, so nobody has to
-// write mrc text. Every other line of the file is kept by the backend.
+// Server manager (Tools menu): edits the server list in ferric.db. A connectd.mrc next to it is
+// imported by the backend once and then removed.
 
 const isTauri = window.__TAURI_INTERNALS__ !== undefined;
 
 const view = {
   open: false,
-  file: "connectd.mrc",
+  file: "ferric.db",
   rows: [],
-  // Startup order and network names, from ferric-servers.txt next to connectd.mrc.
+  // Startup order, network names and start flags.
   order: [],
+  // Whether a master password encrypts the server passwords.
+  encrypted: false,
+  // True while the master password was not given.
+  locked: false,
   mtime: null,
   // While the entry form is shown: index of the edited row (null = new) and the values typed.
   form: null,
@@ -57,8 +62,14 @@ async function reload() {
     view.error = "The server manager is available in the desktop app.";
   } else {
     try {
+      view.locked = !(await unlockServers(call));
+      if (view.locked) {
+        view.error = "The server list is protected by a master password.";
+        return renderServerManager();
+      }
       applyList(await call("get_server_list"));
       view.order = await call("get_server_order");
+      view.encrypted = (await call("server_store_status")).has_master;
       view.error = "";
     } catch (e) {
       view.error = String(e);
@@ -67,7 +78,7 @@ async function reload() {
   renderServerManager();
 }
 
-// Writes the whole list. The backend refuses it when the file changed on disk since the last read.
+// Writes the whole list. The backend refuses it when the list changed since the last read.
 async function saveRows(rows, notice) {
   view.busy = true;
   renderServerManager();
@@ -257,6 +268,33 @@ async function submitForm() {
 
 async function onAction(action, index) {
   if (action === "reload") return reload();
+  if (action === "forget") {
+    if (!window.confirm("Remove the master password and all stored server passwords? The servers stay; you enter their passwords again.")) return;
+    try {
+      await call("forget_server_master");
+      await reload();
+      view.notice = "Master password and server passwords removed.";
+      renderServerManager();
+    } catch (e) {
+      view.error = String(e?.message || e);
+      renderServerManager();
+    }
+    return;
+  }
+  if (action === "master") {
+    try {
+      const notice = await changeMasterPassword(call);
+      if (notice) {
+        await reload();
+        view.notice = notice;
+        renderServerManager();
+      }
+    } catch (e) {
+      view.error = String(e?.message || e);
+      renderServerManager();
+    }
+    return;
+  }
   if (action === "add") {
     view.form = { index: null, row: blankRow(), network: "" };
     view.error = "";
@@ -364,7 +402,7 @@ export function renderServerManager() {
         <div class="server-modal-header">
           <div>
             <div class="server-modal-title">Server manager</div>
-            <div class="server-modal-path">${escapeHtml(view.file)} · only server lines change; comments and other lines stay</div>
+            <div class="server-modal-path">${escapeHtml(view.file)} · passwords ${view.encrypted ? "encrypted with the master password" : "stored unencrypted"}</div>
           </div>
           <button id="btn-server-close" class="btn-icon-sm" title="Close">✕</button>
         </div>
@@ -372,6 +410,9 @@ export function renderServerManager() {
           <div class="server-toolbar">
             <span>${count} server${count === 1 ? "" : "s"}</span>
             <span class="server-toolbar-buttons">
+              ${view.locked
+                ? `<button class="btn" data-action="forget" ${disabled}>Forgot master password…</button>`
+                : `<button class="btn" data-action="master" ${disabled}>Master password…</button>`}
               <button class="btn" data-action="reload" ${disabled}>Reload</button>
               <button class="btn btn-primary" data-action="add" ${disabled || (view.form ? "disabled" : "")}>Add server</button>
             </span>

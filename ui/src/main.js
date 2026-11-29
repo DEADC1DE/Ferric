@@ -1,3 +1,4 @@
+import { unlockServers } from "./serverStore.js";
 import { renderSpansToHtml, parseIrcToHtml, sliceRawIrcText, sliceSpansToRawIrc, escapeHtml, IRC_COLORS } from "./utils/ircColors.js";
 import { fetchScriptMenuNodes, renderScriptMenuNodes, bindScriptMenuItems, runScriptMenuNode } from "./scriptMenus.js";
 import { icons } from "./icons.js";
@@ -4790,6 +4791,7 @@ function fishSection(networkId, target) {
 async function loadConnectdWithProxy() {
   const proxy = proxyConnectArgs();
   if (proxy.error) throw new Error(proxy.error);
+  if (!(await unlockServers(invoke))) throw new Error("The server list is locked; not connected.");
   return invoke("load_connectd", proxy.args);
 }
 
@@ -6561,7 +6563,7 @@ async function initTauri() {
         console.warn("IRC event listener setup failed:", err);
       }
 
-      // connectd.mrc is loaded on startup only when "Connect on startup" is set (off by default).
+      // The server list is connected on startup only when "Connect on startup" is set (off by default).
       try {
         if (appOptions.connectOnStartup) await loadConnectdWithProxy();
         await syncFromBackend();

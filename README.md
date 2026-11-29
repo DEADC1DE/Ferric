@@ -38,7 +38,8 @@ Rust core · Tauri 2 shell · Windows and Linux
 
 ## Why Ferric
 
-- **Your setup, no import.** Server entries come from `connectd.mrc`, FiSH keys from `blow.ini`. Ferric reads them as they are.
+- **Your setup, imported once.** Drop your `connectd.mrc` into `Scripts`: Ferric moves its servers into its own database and deletes the file. FiSH keys come from `blow.ini` as they are.
+- **Passwords under lock, if you want.** Set a master password and server passwords are stored encrypted; leave it unset and they are stored as they are. Your choice, on Windows and Linux alike.
 - **Encrypted by key.** Messages to a target with a stored FiSH key go out encrypted (ECB or CBC); incoming ones are decrypted. DH1080 key exchange for queries.
 - **Four looks, one switch.** Fluent Dark, Fluent Light, Classic Dark and Classic Light, or follow the system's dark mode.
 - **Classic habits.** Right-click menus, nick colors by channel mode, a tree of options, Tab completion for nicks, and the shortcuts you know: **Alt+O** for Options, **Alt+R** for the Scripts Editor.
@@ -78,9 +79,9 @@ Rust core · Tauri 2 shell · Windows and Linux
 | **Nick colors** | Nick list and chat names follow the channel mode (`~`, `&`, `@`, `%`, `+`), first match wins. |
 | **Queries** | Double-click a nick or use `/query <nick> [message]` to open a private conversation. `/close` or the close button ends it. |
 | **Options** | **Alt+O** opens the Options dialog with a category tree, among them Display, Mouse, Logging, Identd, and Proxy. The Proxy page supports SOCKS4, SOCKS5, and HTTP CONNECT. |
-| **Scripts Editor** | **Alt+R** opens an editor for `.mrc` and `.py` files in the `Scripts` folder: syntax colours, a syntax check that marks the lines (`F8` goes to the next problem), completion, search and replace (`Ctrl+F`), and folding. Saving makes a backup and detects external changes. Scripts you load are loaded again at the next start (listed in `loaded-scripts.txt` next to `connectd.mrc`). The `.mrc` interpreter runs a subset of aliases and events; not every command is supported. The `.mrc` check reports what keeps a script from loading; a `.py` script is compiled by the Python that runs it. |
+| **Scripts Editor** | **Alt+R** opens an editor for `.mrc` and `.py` files in the `Scripts` folder: syntax colours, a syntax check that marks the lines (`F8` goes to the next problem), completion, search and replace (`Ctrl+F`), and folding. Saving makes a backup and detects external changes. Scripts you load are loaded again at the next start (listed in `loaded-scripts.txt` in the `Scripts` folder). The `.mrc` interpreter runs a subset of aliases and events; not every command is supported. The `.mrc` check reports what keeps a script from loading; a `.py` script is compiled by the Python that runs it. |
 | **Python scripts** | `.py` scripts run in a Python runtime. Ferric uses a `python` folder next to `ferric-app.exe` if it exists, otherwise the Python found on your `PATH`. |
-| **Server manager** | **Tools → Server manager…** lists the `server` lines of `connectd.mrc`. Add, edit, enable, disable, or delete servers; comments and other lines stay as they are. A save is refused when the file changed on disk. |
+| **Server manager** | **Tools → Server manager…** is the one place for your servers: add, edit, reorder, name, enable, disable, or delete them. **Master password…** sets, changes, or removes the master password. A save is refused when the list changed since it was opened. |
 | **RSS ticker** | Optional headline ticker in the toolbar: a fixed set of headlines (default, three at a time) or a scrolling ticker. Feeds go through your proxy settings. |
 | **Interface** | Per-area fonts (**View → Font…**), an optional nick list, a Switchbar toggle, a notes window, and minimize to tray. |
 
@@ -98,7 +99,7 @@ Rust core · Tauri 2 shell · Windows and Linux
 | `/raw line` | Send a raw IRC line. |
 | `/scriptload file` | Load a `.mrc` or `.py` file from the `Scripts` folder for this session. Invoke a loaded `.mrc` alias with `/name arguments`. Requires an active network and buffer. |
 | `/scriptunload file` | Unload a script loaded from that file in this session. |
-| `/connectd` (`/load`) | Reload server entries from `connectd.mrc`. |
+| `/connectd` (`/load`) | Connect the servers of the server list (imports a new `connectd.mrc` first). |
 | `/fish [target] key` (`/key`, `/keys`, `/blowfish`) | Store a FiSH key in `blow.ini`. Without arguments, opens the key manager. |
 | `/delkey [target]` | Delete a FiSH key from `blow.ini`. |
 
@@ -222,7 +223,7 @@ Ferric uses two files:
 | File | Contents |
 |---|---|
 | `blow.ini` | FiSH keys. |
-| `Scripts\connectd.mrc` | Server entries. The Server manager writes this file; you can also edit it by hand. |
+| `Scripts\ferric.db` | The server list: servers, order, network names, start flags, and passwords. A SQLite database, written by the Server manager. |
 
 Both files are looked up in the same places, in this order, and the first match wins:
 
@@ -230,9 +231,23 @@ Both files are looked up in the same places, in this order, and the first match 
 2. The Ferric project folder: the folder of `ferric-app.exe`, or two levels up when the executable runs from `target\release` (the repository root).
 3. The app configuration folder of your Windows user account.
 
-Ferric never searches the working directory or parent folders. A missing `connectd.mrc` is created in `Scripts\` of the project folder on the first save; a missing `blow.ini` is created there on the first saved FiSH key.
+Ferric never searches the working directory or parent folders. `ferric.db` is created in `Scripts\` of the project folder on the first start; a missing `blow.ini` is created there on the first saved FiSH key.
 
-Next to `connectd.mrc` Ferric keeps three small files: `ferric-servers.txt` (server order and network names), `ferric-tls-pins.txt` (pinned certificate fingerprints), and `loaded-scripts.txt` (scripts to load at start).
+Next to `ferric.db` Ferric keeps two small files: `ferric-tls-pins.txt` (pinned certificate fingerprints) and `loaded-scripts.txt` (scripts to load at start).
+
+### Server passwords and the master password
+
+| | Without a master password | With a master password |
+|---|---|---|
+| Storage | Passwords are stored in `ferric.db` as they are. | Each password is encrypted with AES-256-GCM. The key is derived from your master password with Argon2id and kept in memory only. |
+| Start | Nothing to type. | Ferric asks for the master password before it connects or opens the Server manager. |
+| Forgotten | — | **Forgot master password…** in the Server manager removes it together with the stored passwords. The servers stay; enter their passwords again. |
+
+Set, change, or remove it in **Tools → Server manager… → Master password…**. Removing it decrypts the passwords and stores them as they are again.
+
+### Moving from connectd.mrc
+
+Put a `connectd.mrc` into the `Scripts` folder and start Ferric or open the Server manager. Every `server -m` line is imported into `ferric.db`, with the order and names from an old `ferric-servers.txt`. When all lines are in the database, `connectd.mrc` and `ferric-servers.txt` are deleted, so no password stays behind in plain text. Servers that are in the list already are skipped.
 
 > [!IMPORTANT]
 > These files can hold passwords and keys. Keep them out of the repository and never share them.
@@ -241,7 +256,7 @@ Next to `connectd.mrc` Ferric keeps three small files: `ferric-servers.txt` (ser
 
 The `examples` folder has templates for both files. Copy them to the locations above and remove the `.example` ending:
 
-- `examples\connectd.mrc.example` becomes `Scripts\connectd.mrc`
+- `examples\connectd.mrc.example` becomes `Scripts\connectd.mrc` (imported on the next start)
 - `examples\blow.ini.example` becomes `blow.ini`
 
 Then edit the copies with your own servers and keys.
@@ -253,7 +268,8 @@ Then edit the copies with your own servers and keys.
 - **Certificates.** With **Allow self-signed certificates** on, a self-signed certificate is trusted on the first connect and its fingerprint is stored in `ferric-tls-pins.txt`. If that certificate changes later, the connect is refused until you remove the old pin. With **Reject invalid certificates** on, self-signed certificates are refused.
 - **Only keyed targets are encrypted.** A message is encrypted only when a FiSH key is stored for its target; everything else is plain IRC text.
 - **A failed encryption sends nothing.** If FiSH encryption fails, Ferric reports `FiSH encryption failed; message was not sent`.
-- **Your files stay private.** `blow.ini`, `connectd.mrc`, and `ferric-tls-pins.txt` are local to your machine; see [Configuration](#configuration).
+- **Server passwords.** With a master password they are encrypted in `ferric.db` (Argon2id and AES-256-GCM); without one they are stored as they are. An imported `connectd.mrc` is deleted after the import. See [Configuration](#configuration).
+- **Your files stay private.** `blow.ini`, `ferric.db`, and `ferric-tls-pins.txt` are local to your machine.
 
 ---
 
@@ -263,7 +279,7 @@ Then edit the copies with your own servers and keys.
 flowchart LR
     subgraph files["Config and script files"]
         blow["blow.ini<br/>FiSH keys"]
-        conn["Scripts/connectd.mrc<br/>server entries"]
+        conn["Scripts/ferric.db<br/>server list"]
         scripts["Scripts/*.mrc, *.py<br/>scripts"]
     end
     ui["ui/<br/>JavaScript + Vite"]
@@ -282,7 +298,7 @@ flowchart LR
 
 | Part | Role |
 |---|---|
-| `crates/ferric-core` | Connections, IRC protocol and formatting, TLS, FiSH, `blow.ini` and `connectd.mrc` parsing, script files. No Tauri dependency. |
+| `crates/ferric-core` | Connections, IRC protocol and formatting, TLS, FiSH, `blow.ini` parsing, the server database, script files. No Tauri dependency. |
 | `crates/ferric-app` | The Tauri 2 desktop shell: finds the config files, runs the Python scripts, and exposes the core to the UI. |
 | `ui/` | The JavaScript interface, built with Vite. |
 
@@ -290,7 +306,7 @@ flowchart LR
 
 - `crates/` — `ferric-app` (Tauri shell) and `ferric-core` (protocol, TLS, parsing, FiSH).
 - `ui/` — Vite and JavaScript interface.
-- `Scripts/` — example scripts; the server list `connectd.mrc` is created here.
+- `Scripts/` — example scripts; the server list `ferric.db` is created here.
 - `examples/` — templates for the local configuration files.
 - `assets/screenshots/` — the images in this README (demo data only).
 - [`index.md`](index.md) — repository entry point.
