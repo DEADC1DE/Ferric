@@ -1,6 +1,6 @@
 import { unlockServers } from "./serverStore.js";
+import { t, tp, has, applyI18n, setLanguage, getLanguage, getLanguageChoice, getAvailableLanguages, onLanguageChange, translateBackend, formatDateTime, formatTime, validateLocale, registerLocale, unregisterLocale, languageTemplate } from "./i18n/index.js";
 import { askText } from "./textPrompt.js";
-import { t, tp, has, applyI18n, setLanguage, getLanguage, getLanguageChoice, getAvailableLanguages, onLanguageChange, translateBackend, formatDateTime, formatTime } from "./i18n/index.js";
 import { renderSpansToHtml, parseIrcToHtml, sliceRawIrcText, sliceSpansToRawIrc, escapeHtml, IRC_COLORS } from "./utils/ircColors.js";
 import { fetchScriptMenuNodes, renderScriptMenuNodes, bindScriptMenuItems, runScriptMenuNode } from "./scriptMenus.js";
 import { icons } from "./icons.js";
@@ -442,6 +442,8 @@ if (systemDarkQuery) {
 
 // Application State
 const state = {
+  // Result of the last language import, export or removal, shown in Options > Display.
+  languageNotice: "",
   networks: {},
   // PREFIX pairs per network id from the backend: [[mode, symbol], ...].
   networkPrefix: {},
@@ -699,6 +701,7 @@ function mountAppShell() {
   applyI18n(app);
   applyTheme(activeTheme, false);
   initColorSchemes();
+  void loadLanguageFiles();
   followThemeScheme(activeTheme);
   initAddressBook();
   setAddressBookCallbacks(
@@ -4816,12 +4819,47 @@ function fishSection(networkId, target) {
   return !networkId || target.includes(":") ? target : `${networkId}:${target}`;
 }
 
+// Language files in the app's `languages` folder are checked and offered next to the built-in ones.
+async function loadLanguageFiles() {
+  if (!isTauri) return;
+  try {
+    for (const text of await invoke("list_language_files")) {
+      const { locale } = validateLocale(text);
+      if (locale) registerLocale(locale);
+    }
+  } catch (err) {
+    console.warn("language files:", err);
+  }
+}
+
+// Options > Display > Language > Import: reads a file, checks it, then copies it into `languages`.
+async function importLanguageFile() {
+  const path = await askText(t("opt.languageImportAsk"));
+  if (!path) return;
+  try {
+    const text = await invoke("read_language_file", { path });
+    const { locale, problems, dropped } = validateLocale(text);
+    if (!locale) {
+      state.languageNotice = t("opt.languageRefused", { problems: problems.slice(0, 3).join(" ") + (problems.length > 3 ? " …" : "") });
+    } else {
+      await invoke("save_language_file", { code: locale.code, text });
+      registerLocale(locale);
+      setLanguage(locale.code);
+      const percent = Math.floor((getAvailableLanguages().find((l) => l.code === locale.code)?.complete || 0) * 100);
+      state.languageNotice = t("opt.languageImported", { name: locale.name, percent, dropped });
+    }
+  } catch (err) {
+    state.languageNotice = translateBackend(err);
+  }
+  renderOptionsModal();
+}
+
 // load_connectd with the proxy settings. An enabled but incomplete proxy refuses to connect
 // (throws) instead of connecting directly.
 async function loadConnectdWithProxy() {
   const proxy = proxyConnectArgs();
   if (proxy.error) throw new Error(proxy.error);
-  if (!(await unlockServers(invoke))) throw new Error("The server list is locked; not connected.");
+  if (!(await unlockServers(invoke))) throw new Error(t("master.lockedNotConnected"));
   return invoke("load_connectd", proxy.args);
 }
 
@@ -5547,10 +5585,16 @@ function renderOptionsPage() {
           <label for="options-language">${t("opt.languageColon")}</label>
           <select id="options-language" class="form-input">
             <option value="auto" ${getLanguageChoice() === "auto" ? "selected" : ""}>${t("opt.languageAuto")}</option>
-            ${getAvailableLanguages().map((lang) => `<option value="${lang.code}" ${getLanguageChoice() === lang.code ? "selected" : ""}>${escapeHtml(lang.name)}</option>`).join("")}
+            ${getAvailableLanguages().map((lang) => `<option value="${lang.code}" ${getLanguageChoice() === lang.code ? "selected" : ""}>${escapeHtml(lang.builtIn ? lang.name : t("opt.languagePercent", { name: lang.name, percent: Math.floor(lang.complete * 100) }))}</option>`).join("")}
           </select>
         </div>
         <div class="options-field-note">${t("opt.languageHint")}</div>
+        <div class="options-language-buttons">
+          <button type="button" class="btn" id="options-language-import" ${isTauri ? "" : "disabled"}>${t("opt.languageImport")}</button>
+          <button type="button" class="btn" id="options-language-template" ${isTauri ? "" : "disabled"}>${t("opt.languageTemplate")}</button>
+          ${getAvailableLanguages().some((l) => !l.builtIn && l.code === getLanguage()) ? `<button type="button" class="btn" id="options-language-remove">${t("opt.languageRemove")}</button>` : ""}
+        </div>
+        ${state.languageNotice ? `<div class="options-field-note">${escapeHtml(state.languageNotice)}</div>` : ""}
       </fieldset>
       <fieldset class="options-section">
         <label class="options-toggle"><input id="options-follow-system" type="checkbox" ${followSystemTheme ? "checked" : ""} /> ${t("opt.followWindowsDarkMode")}</label>
@@ -5930,7 +5974,30 @@ function renderOptionsModal() {
   });
   // The language applies at once: setLanguage redraws the whole interface, this dialog included.
   document.getElementById("options-language")?.addEventListener("change", (event) => {
+    state.languageNotice = "";
     setLanguage(event.target.value);
+  });
+  document.getElementById("options-language-import")?.addEventListener("click", () => void importLanguageFile());
+  document.getElementById("options-language-template")?.addEventListener("click", async () => {
+    try {
+      const path = await invoke("export_language_template", { text: languageTemplate() });
+      state.languageNotice = t("opt.languageTemplateSaved", { path });
+    } catch (err) {
+      state.languageNotice = translateBackend(err);
+    }
+    renderOptionsModal();
+  });
+  document.getElementById("options-language-remove")?.addEventListener("click", async () => {
+    const code = getLanguage();
+    if (!window.confirm(t("opt.languageRemoveConfirm", { name: getAvailableLanguages().find((l) => l.code === code)?.name || code }))) return;
+    try {
+      await invoke("remove_language_file", { code });
+      unregisterLocale(code);
+      state.languageNotice = t("opt.languageRemoved");
+    } catch (err) {
+      state.languageNotice = translateBackend(err);
+    }
+    renderOptionsModal();
   });
   document.getElementById("options-themes-follow-system")?.addEventListener("change", (event) => {
     followSystemTheme = event.target.checked;

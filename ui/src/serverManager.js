@@ -65,7 +65,7 @@ async function reload() {
     try {
       view.locked = !(await unlockServers(call));
       if (view.locked) {
-        view.error = "The server list is protected by a master password.";
+        view.error = t("sm.locked");
         return renderServerManager();
       }
       applyList(await call("get_server_list"));
@@ -270,11 +270,11 @@ async function submitForm() {
 async function onAction(action, index) {
   if (action === "reload") return reload();
   if (action === "forget") {
-    if (!window.confirm("Remove the master password, all stored server passwords and all FiSH keys? The servers stay; you enter their passwords and keys again.")) return;
+    if (!window.confirm(t("sm.forgetConfirm"))) return;
     try {
       await call("forget_server_master");
       await reload();
-      view.notice = "Master password and server passwords removed.";
+      view.notice = t("sm.forgotDone");
       renderServerManager();
     } catch (e) {
       view.error = String(e?.message || e);

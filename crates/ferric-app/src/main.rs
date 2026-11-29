@@ -2673,6 +2673,87 @@ async fn set_identd(
     Ok(())
 }
 
+// ---- Language files: JSON files in the `languages` folder next to the app ----
+
+/// Largest language file read or written.
+const MAX_LANGUAGE_BYTES: u64 = 1_000_000;
+
+fn languages_dir(state: &AppSharedState) -> PathBuf {
+    state.paths.project_dir.join("languages")
+}
+
+/// A language code as a file name: `fr`, `pt-br`. Anything else could leave the folder.
+fn language_file(state: &AppSharedState, code: &str) -> Result<PathBuf, String> {
+    let ok = (2..=11).contains(&code.len())
+        && code.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        && code.as_bytes()[0].is_ascii_lowercase();
+    if !ok {
+        return Err(format!("\"{code}\" is not a language code."));
+    }
+    Ok(languages_dir(state).join(format!("{code}.json")))
+}
+
+fn read_limited(path: &Path) -> Result<String, String> {
+    let size = fs::metadata(path).map_err(|e| format!("Cannot read {}: {e}", path.display()))?.len();
+    if size > MAX_LANGUAGE_BYTES {
+        return Err(format!("{} is larger than 1 MB.", path.display()));
+    }
+    fs::read_to_string(path).map_err(|e| format!("Cannot read {}: {e}", path.display()))
+}
+
+/// The text of every `*.json` file in the languages folder. The interface checks each one.
+#[tauri::command]
+fn list_language_files(state: State<'_, Arc<AppSharedState>>) -> Vec<String> {
+    let Ok(dir) = fs::read_dir(languages_dir(&state)) else { return Vec::new() };
+    let mut files: Vec<PathBuf> = dir
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "json") && !p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("template")))
+        .collect();
+    files.sort();
+    files.into_iter().take(64).filter_map(|p| read_limited(&p).ok()).collect()
+}
+
+/// Reads a language file the user picked, for the interface to check before it is saved.
+#[tauri::command]
+fn read_language_file(path: String) -> Result<String, String> {
+    read_limited(Path::new(path.trim().trim_matches('"')))
+}
+
+/// Saves a checked language file as `languages/<code>.json`. Returns the path.
+#[tauri::command]
+fn save_language_file(code: String, text: String, state: State<'_, Arc<AppSharedState>>) -> Result<String, String> {
+    if text.len() as u64 > MAX_LANGUAGE_BYTES {
+        return Err("The language file is larger than 1 MB.".into());
+    }
+    let path = language_file(&state, &code)?;
+    fs::create_dir_all(languages_dir(&state)).map_err(|e| e.to_string())?;
+    fs::write(&path, text).map_err(|e| format!("Cannot write {}: {e}", path.display()))?;
+    Ok(path.display().to_string())
+}
+
+/// Removes `languages/<code>.json`.
+#[tauri::command]
+fn remove_language_file(code: String, state: State<'_, Arc<AppSharedState>>) -> Result<(), String> {
+    let path = language_file(&state, &code)?;
+    match fs::remove_file(&path) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("Cannot remove {}: {e}", path.display())),
+        _ => Ok(()),
+    }
+}
+
+/// Writes the English template for translators as `languages/template.json`. Returns the path.
+#[tauri::command]
+fn export_language_template(text: String, state: State<'_, Arc<AppSharedState>>) -> Result<String, String> {
+    if text.len() as u64 > MAX_LANGUAGE_BYTES {
+        return Err("The template is larger than 1 MB.".into());
+    }
+    let path = languages_dir(&state).join("template.json");
+    fs::create_dir_all(languages_dir(&state)).map_err(|e| e.to_string())?;
+    fs::write(&path, text).map_err(|e| format!("Cannot write {}: {e}", path.display()))?;
+    Ok(path.display().to_string())
+}
+
 /// notes.txt in the project folder; empty text when the file does not exist.
 #[tauri::command]
 fn read_notes(state: State<'_, Arc<AppSharedState>>) -> Result<String, String> {
@@ -3157,6 +3238,11 @@ async fn main() {
             set_connect_debug,
             set_identd,
             read_notes,
+            list_language_files,
+            read_language_file,
+            save_language_file,
+            remove_language_file,
+            export_language_template,
             write_notes,
             fetch_rss_feed,
             open_external_url

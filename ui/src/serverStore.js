@@ -1,4 +1,5 @@
 import { askText } from "./textPrompt.js";
+import { t } from "./i18n/index.js";
 
 // The master password of the server list (ferric.db). `invoke` is the Tauri invoke function.
 
@@ -7,7 +8,7 @@ import { askText } from "./textPrompt.js";
 export async function unlockServers(invoke) {
   const status = await invoke("server_store_status");
   if (!status.locked) return true;
-  let question = "Master password for the server list:";
+  let question = t("master.unlock");
   for (;;) {
     const master = await askText(question, { secret: true });
     if (master === null) return false;
@@ -15,7 +16,7 @@ export async function unlockServers(invoke) {
       await invoke("unlock_server_store", { master });
       return true;
     } catch {
-      question = "Wrong master password. Try again:";
+      question = t("master.wrong");
     }
   }
 }
@@ -25,23 +26,19 @@ export async function changeMasterPassword(invoke) {
   const { has_master: hasMaster } = await invoke("server_store_status");
   let current = null;
   if (hasMaster) {
-    current = await askText("Current master password:", { secret: true });
+    current = await askText(t("master.current"), { secret: true });
     if (current === null) return null;
   }
   const next = await askText(
-    hasMaster
-      ? "New master password (leave empty to remove it; passwords are then stored unencrypted):"
-      : "New master password (server passwords are then stored encrypted):",
+    hasMaster ? t("master.newOrRemove") : t("master.new"),
     { secret: true },
   );
   if (next === null || (!hasMaster && !next)) return null;
   if (next) {
-    const again = await askText("Repeat the new master password:", { secret: true });
+    const again = await askText(t("master.repeat"), { secret: true });
     if (again === null) return null;
-    if (again !== next) throw new Error("The passwords do not match; nothing changed.");
+    if (again !== next) throw new Error(t("master.mismatch"));
   }
   await invoke("set_server_master_password", { current, new: next || null });
-  return next
-    ? "Master password set: server passwords are stored encrypted."
-    : "Master password removed: server passwords are stored unencrypted.";
+  return next ? t("master.set") : t("master.removed");
 }
