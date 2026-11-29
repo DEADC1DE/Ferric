@@ -2445,6 +2445,26 @@ mod irc_command_tests {
     }
 
     #[test]
+    fn scon_all_wraps_each_effect_for_every_network() {
+        let res = run_text("alias a { clearall | scon -a clearall | scon -a join #x }", "a", &[]);
+        assert!(res.notices.is_empty(), "{:?}", res.notices);
+        let clear = IrcEffect::Broadcast { scope: BroadcastScope::Windows, kind: BroadcastKind::Clear, text: None };
+        assert_eq!(
+            irc(&res),
+            vec![
+                clear.clone(),
+                IrcEffect::EveryNetwork(Box::new(clear)),
+                IrcEffect::EveryNetwork(Box::new(IrcEffect::Join { channel: "#x".into(), key: None })),
+            ]
+        );
+        for bad in ["scon 1 clearall", "scon -a msg #x $me", "scon -a", "clearall -s"] {
+            let res = run_text(&format!("alias a {{ {bad} }}"), "a", &[]);
+            assert_eq!(res.notices.len(), 1, "{bad}: {:?}", res.notices);
+            assert!(irc(&res).is_empty(), "{bad}");
+        }
+    }
+
+    #[test]
     fn say_and_omsg_use_the_context_channel() {
         let mut r = Runtime::new();
         r.load("t.mrc", "alias a { say hi | omsg ops only | onotice #d note }");

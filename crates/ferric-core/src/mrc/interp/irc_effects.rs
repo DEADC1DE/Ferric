@@ -25,6 +25,8 @@ pub enum BroadcastScope {
     ChannelsEveryNetwork,
     /// Query windows of the network the script ran on.
     Queries,
+    /// Every window of the network the script ran on, status included (`/clearall`).
+    Windows,
 }
 
 /// What a broadcast sends to each window.
@@ -34,6 +36,8 @@ pub enum BroadcastKind {
     Action,
     /// PART; the text, if any, is the reason.
     Part,
+    /// Empties the scrollback locally; sends nothing.
+    Clear,
 }
 
 /// One line for the caller to send. Each field has passed the checks of this module.
@@ -67,6 +71,8 @@ pub enum IrcEffect {
     Whois(String),
     /// A line sent as it is, after the verb check.
     Raw(String),
+    /// The inner effect, once per network (`/scon -a`). Never nested.
+    EveryNetwork(Box<IrcEffect>),
 }
 
 impl IrcEffect {
@@ -79,6 +85,7 @@ impl IrcEffect {
             | IrcEffect::Action { .. }
             | IrcEffect::Query { .. }
             | IrcEffect::Broadcast { .. } => return None,
+            IrcEffect::EveryNetwork(inner) => return inner.line(),
             IrcEffect::Line { verb, params, trailing } => {
                 let mut out = verb.to_string();
                 for p in params {

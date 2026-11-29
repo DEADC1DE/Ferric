@@ -957,6 +957,46 @@ impl<'a> Exec<'a> {
                 };
                 self.push_irc(IrcEffect::Notice { target: nick.to_string(), text: framed })
             }
+            "clearall" => {
+                if !st.args.trim().is_empty() {
+                    return fail("/clearall switches are not supported by Ferric; run stopped");
+                }
+                self.push_irc(IrcEffect::Broadcast {
+                    scope: BroadcastScope::Windows,
+                    kind: BroadcastKind::Clear,
+                    text: None,
+                })
+            }
+            "scon" => {
+                // Only `-a <command>`. The command is read once, so an identifier would give the
+                // value of this network on every network: refused.
+                let Some(inner) = st.args.trim_start().strip_prefix("-a ") else {
+                    return fail("/scon supports only -a <command>; run stopped");
+                };
+                if inner.contains('$') {
+                    return fail("/scon -a with identifiers is not supported by Ferric; run stopped");
+                }
+                let (cmd, args) = split_word(inner.trim());
+                let cmd = cmd.trim_start_matches('/').to_ascii_lowercase();
+                if cmd.is_empty() || cmd == "scon" {
+                    return fail("/scon -a needs one command; run stopped");
+                }
+                let mut inner_st = st.clone();
+                inner_st.name = cmd;
+                inner_st.args = args.to_string();
+                inner_st.body.clear();
+                let before = self.effects.len();
+                let flow = self.exec_command(&inner_st)?;
+                for effect in &mut self.effects[before..] {
+                    if let Effect::Irc(irc) = effect {
+                        if !matches!(irc, IrcEffect::EveryNetwork(_)) {
+                            let one = std::mem::replace(irc, IrcEffect::Raw(String::new()));
+                            *irc = IrcEffect::EveryNetwork(Box::new(one));
+                        }
+                    }
+                }
+                Ok(flow)
+            }
             "ajinvite" | "anick" | "queryrn" | "pvoice" => fail(format!(
                 "/{name} is not supported by Ferric; run stopped"
             )),
