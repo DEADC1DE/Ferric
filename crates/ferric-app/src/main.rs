@@ -1864,6 +1864,32 @@ async fn deliver_script_result(
     }
 }
 
+/// The lines of a chat window for script `/filter`. Scripts run while the app state lock is
+/// free, so it is taken within moments; after half a second the read gives up.
+fn chat_lines(state: &AppSharedState, network: &str, window: &str) -> Option<Vec<String>> {
+    for _ in 0..500 {
+        if let Ok(app_st) = state.app_state.try_lock() {
+            if !app_st.networks.get(network)?.buffers.contains_key(&window.to_lowercase()) {
+                return None;
+            }
+            return Some(app_st.buffer_history(network, window, usize::MAX).iter().map(chat_line).collect());
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    None
+}
+
+/// One chat message as a line of text: `<nick> text`, `* nick text` for an action,
+/// `-nick- text` for a notice, and the bare text for a local line.
+fn chat_line(m: &ferric_core::state::ChatMessage) -> String {
+    match (m.sender.as_str(), m.is_action, m.is_notice) {
+        ("*", ..) => m.text.clone(),
+        (nick, true, _) => format!("* {nick} {}", m.text),
+        (nick, _, true) => format!("-{nick}- {}", m.text),
+        (nick, ..) => format!("<{nick}> {}", m.text),
+    }
+}
+
 /// Shows the custom `@window` changes of a result as buffers of `network`. A line to a window
 /// that has no buffer on this network opens one there.
 fn apply_window_effects(app_st: &mut AppState, network: &str, effects: &[Effect]) {
@@ -2999,6 +3025,10 @@ async fn main() {
                 perf: Arc::clone(&perf),
             });
             spawn_perf_logger(Arc::clone(&perf), log_dir);
+            let weak = Arc::downgrade(&state);
+            if let Ok(mut runtime) = state.script_runtime.try_lock() {
+                runtime.set_chat_reader(Box::new(move |net, window| weak.upgrade().and_then(|st| chat_lines(&st, net, window))));
+            }
             spawn_timer_driver(Arc::clone(&state), app.handle().clone());
             // start: once per launch, after the saved scripts are loaded.
             let start_state = Arc::clone(&state);

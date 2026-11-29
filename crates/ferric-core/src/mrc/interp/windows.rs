@@ -16,10 +16,15 @@ pub(crate) struct Win {
     pub(crate) lines: Vec<String>,
 }
 
-/// The windows, by lower-case name.
-#[derive(Debug, Default)]
+/// Reads a chat window of the app: (network, window) to its lines, oldest first. `None` when
+/// there is no such window.
+pub type ChatReader = Box<dyn Fn(&str, &str) -> Option<Vec<String>> + Send>;
+
+/// The windows, by lower-case name, and the reader for chat windows.
+#[derive(Default)]
 pub(crate) struct Windows {
     map: BTreeMap<String, Win>,
+    pub(crate) chat: Option<ChatReader>,
 }
 
 impl Windows {

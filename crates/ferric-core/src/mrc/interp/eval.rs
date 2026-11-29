@@ -1211,8 +1211,8 @@ impl<'a> Exec<'a> {
         Ok(Flow::Next)
     }
 
-    /// `/filter [-fwkxc] <in> <out> [matchtext]`. In and out are a @window or a file; with
-    /// `-k` the out is an alias called with each line. Chat windows are not read.
+    /// `/filter [-fwkxc] <in> <out> [matchtext]`. In is a window of the network or a file, out a
+    /// @window or a file; with `-k` the out is an alias called with each line.
     fn filter_command(&mut self, st: &Statement) -> R<Flow> {
         let text = self.eval_text(&st.args, false)?;
         let mut rest = text.trim_start();
@@ -1234,11 +1234,14 @@ impl<'a> Exec<'a> {
         let in_window = kinds.first().map_or(input.starts_with('@'), |c| *c == 'w');
         let out_window = kinds.get(1).map_or(output.starts_with('@'), |c| *c == 'w');
         let lines = if in_window {
-            if !input.starts_with('@') {
-                return fail("/filter: reading chat windows is not supported by Ferric; run stopped");
-            }
-            match self.windows.get(input) {
-                Some(win) => win.lines.clone(),
+            let network = self.context.network.clone().unwrap_or_default();
+            let found = if input.starts_with('@') {
+                self.windows.get(input).map(|win| win.lines.clone())
+            } else {
+                self.windows.chat.as_ref().and_then(|read| read(&network, input))
+            };
+            match found {
+                Some(lines) => lines,
                 None => return fail(format!("/filter: no window {}; run stopped", safe_name(input))),
             }
         } else {
