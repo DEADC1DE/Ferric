@@ -6,10 +6,13 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
+    "test": "node --test src/*.test.js src/utils/*.test.js",
+    "test:browser": "playwright test",
     "preview": "vite preview"
   },
   "devDependencies": {
     "@codemirror/streamparser": "^6.0.0",
+    "@playwright/test": "^1.65.1",
     "vite": "^6.1.0"
   },
   "dependencies": {
