@@ -2526,7 +2526,7 @@ mod irc_command_tests {
         r.set_chat_reader(Box::new(|net, window| {
             (net == "n" && window == "#c").then(|| vec!["<a> hello".to_string(), "<b> bye".to_string()])
         }));
-        r.load("t.mrc", "alias a { filter -wk #c show *hel* }\nalias b { filter -wk #x show * }\nalias show { echo -s got $1- }");
+        r.load("t.mrc", "alias a { var %txt * $+ hel $+ * | var %win #c | filter -wk %win show %txt }\nalias b { filter -wk #x show * }\nalias show { echo -s got $1- }");
         let ctx = ScriptContext::new().with_network("n");
         let res = r.run_alias_with_context("a", &[], &ctx);
         assert!(res.notices.is_empty(), "{:?}", res.notices);
