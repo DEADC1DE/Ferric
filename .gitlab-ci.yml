@@ -19,7 +19,7 @@ test:
     - npm install --global node@22
     - rustup component add clippy
   script:
-    - cd ui && npm ci && npm test && npx playwright install --with-deps chromium && npm run test:browser && npm run build && cd ..
+    - cd ui && npm ci --workspaces=false && npm test && npx playwright install --with-deps chromium && npm run test:browser && npm run build && cd ..
     - cargo clippy --workspace --all-targets
     - cargo test --workspace
 
@@ -31,7 +31,7 @@ build-windows:
     - if: $CI_COMMIT_TAG =~ /^v/
   script:
     - cd ui
-    - npm ci
+    - npm ci --workspaces=false
     - 'if ($LASTEXITCODE -ne 0) { exit 1 }'
     - npm run build
     - 'if ($LASTEXITCODE -ne 0) { exit 1 }'
@@ -55,7 +55,7 @@ build-linux:
     - apt-get update
     - apt-get install -y --no-install-recommends nodejs npm pkg-config build-essential libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev libxdo-dev
   script:
-    - cd ui && npm ci && npm run build && cd ..
+    - cd ui && npm ci --workspaces=false && npm run build && cd ..
     - cargo build --release -p ferric-app
   artifacts:
     name: ferric-linux
