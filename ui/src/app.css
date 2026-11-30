@@ -1009,12 +1009,6 @@ summary:focus-visible,
   margin-top: auto;
 }
 
-/* Every loaded line is in the DOM so the scrollbar covers the whole history; the browser skips
-   drawing the lines off screen. */
-.msg-row {
-  content-visibility: auto;
-  contain-intrinsic-size: auto 14px;
-}
 
 .empty-state {
   max-width: 330px;
