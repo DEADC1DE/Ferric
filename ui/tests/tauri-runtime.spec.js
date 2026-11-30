@@ -278,7 +278,14 @@ test("switching away and back lands on the newest line", async ({ page }) => {
   await page.evaluate(() => { document.getElementById("messages-log").scrollTop = 4000; });
   await page.locator("#nav-section .channel-item", { hasText: "other" }).first().click();
   await expect(page.locator("#topic-title")).toHaveText("#other");
-  await page.locator("#nav-section .channel-item", { hasText: "room" }).first().click();
+  // The switch draws only the newest lines at once; the rest follows in the background.
+  const firstDraw = await page.evaluate(() => {
+    const item = [...document.querySelectorAll("#nav-section .channel-item")].find((el) => el.textContent.includes("room"));
+    item.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 }));
+    return document.querySelectorAll("#messages-log > [data-msg-id]").length;
+  });
+  expect(firstDraw).toBeLessThanOrEqual(150);
   await expect(page.locator("#topic-title")).toHaveText("#room");
+  await expect(page.locator(".msg-row")).toHaveCount(1500);
   await expect.poll(gap, { timeout: 3000 }).toBeLessThan(3);
 });
