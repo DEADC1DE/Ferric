@@ -1029,6 +1029,9 @@ function attachDelegatedHandlers() {
   }
 
   if (nicks) {
+    nicks.addEventListener("mousedown", (e) => {
+      if (e.button === 0 || e.button === 2) e.preventDefault();
+    });
     nicks.addEventListener("dblclick", (e) => {
       const el = e.target.closest(".nick-item");
       if (!el || !el.dataset.nick) return;
@@ -1040,7 +1043,11 @@ function attachDelegatedHandlers() {
         chan: active?.is_channel ? active.name : "",
       });
     });
-    nicks.addEventListener("click", selectNickFromClick);
+    nicks.addEventListener("click", (e) => {
+      selectNickFromClick(e);
+      const input = document.getElementById("chat-input");
+      if (input && !input.disabled) input.focus({ preventScroll: true });
+    });
   }
 }
 
