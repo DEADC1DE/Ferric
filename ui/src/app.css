@@ -3060,6 +3060,10 @@ input[type="checkbox"] {
   box-shadow: inset 1px 1px var(--edge-shadow), inset -1px -1px var(--edge-light);
 }
 
+.network-header:active .network-name {
+  color: var(--sel-fg);
+  background: var(--sel-bg);
+}
 
 .btn-close-buf:active {
   color: var(--danger-fg);
@@ -3074,6 +3078,10 @@ input[type="checkbox"] {
   background: var(--sel-bg);
 }
 
+.switchbar-tab:active {
+  color: var(--sel-fg);
+  background: var(--sel-bg);
+}
 
 .context-menu-item:not(.is-disabled):active {
   background: var(--menu-open);
@@ -4195,7 +4203,6 @@ input[type="checkbox"] {
   --fluent-shadow-lg: 0 10px 24px rgba(15, 23, 42, 0.14);
   --fluent-shadow-sm: 0 4px 12px rgba(15, 23, 42, 0.1);
 }
-
 
 :root[data-style="fluent"] .app-menu-bar {
   gap: 2px;
