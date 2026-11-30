@@ -490,10 +490,10 @@ try {
     try {
         if ($Reinstall -or (-not (Test-Path "node_modules"))) {
             if (Test-Path "package-lock.json") {
-                Invoke-Step "npm ci (UI dependencies)" { npm ci }
+                Invoke-Step "npm ci (UI dependencies)" { npm ci --workspaces=false }
             }
             else {
-                Invoke-Step "npm install (UI dependencies)" { npm install }
+                Invoke-Step "npm install (UI dependencies)" { npm install --workspaces=false }
             }
         }
         else {

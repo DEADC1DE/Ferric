@@ -61,7 +61,7 @@ jobs:
       - name: Build the UI
         working-directory: ui
         run: |
-          if [ -f package-lock.json ]; then npm ci; else npm install --no-audit --no-fund; fi
+          if [ -f package-lock.json ]; then npm ci --workspaces=false; else npm install --workspaces=false --no-audit --no-fund; fi
           npm run build
 
       - name: Build ferric-app
@@ -103,7 +103,7 @@ jobs:
         working-directory: ui
         shell: pwsh
         run: |
-          if (Test-Path package-lock.json) { npm ci } else { npm install --no-audit --no-fund }
+          if (Test-Path package-lock.json) { npm ci --workspaces=false } else { npm install --workspaces=false --no-audit --no-fund }
           npm run build
 
       - name: Build ferric-app
