@@ -2287,6 +2287,39 @@ function paintActiveBuffer(networkId, key) {
 
 // Every loaded line is in the DOM, so the scroll height and the scrollbar cover the whole
 // history. The browser skips drawing lines off screen (content-visibility in app.css).
+// A buffer switch draws the newest lines at once; the older ones follow in idle-time blocks, so the
+// switch stays fast and the whole history is in the DOM a moment later.
+const FIRST_DRAW_ROWS = 150;
+const FILL_STEP_ROWS = 200;
+let logFillJob = 0;
+
+const whenIdle = (fn) => (window.requestIdleCallback ? window.requestIdleCallback(fn, { timeout: 200 }) : setTimeout(fn, 16));
+
+// Draws the older lines of the shown buffer above the drawn ones, block by block. A new draw of the log
+// or another buffer ends the job. The rows on screen stay where they are; at the bottom it stays there.
+function scheduleLogFill(bufKey) {
+  const job = ++logFillJob;
+  const step = () => {
+    if (job !== logFillJob) return;
+    const log = document.getElementById("messages-log");
+    const cur = rendered.log;
+    if (!log || !cur || typeof cur !== "object" || cur.key !== bufKey || !(cur.drawnFrom > 0)) return;
+    const net = state.networks[state.active_network];
+    const buf = net ? net.buffers[net.active_buffer] : null;
+    if (!buf || `${state.active_network}/${buf.name}` !== bufKey) return;
+    const from = Math.max(0, cur.drawnFrom - FILL_STEP_ROWS);
+    const html = renderMessageRows(buf.messages.slice(from, cur.drawnFrom));
+    const oldHeight = log.scrollHeight;
+    const oldTop = log.scrollTop;
+    const atBottom = oldHeight - oldTop - log.clientHeight < 80;
+    log.insertAdjacentHTML("afterbegin", html);
+    log.scrollTop = atBottom ? log.scrollHeight : oldTop + (log.scrollHeight - oldHeight);
+    cur.drawnFrom = from;
+    if (from > 0) whenIdle(step);
+  };
+  whenIdle(step);
+}
+
 function rowSig(msg) {
   return `${msg.id}|${msg.timestamp}|${msg.sender}|${msg.text}`;
 }
@@ -2435,20 +2468,25 @@ function updateMessages(activeBuf, wasAtBottom = true) {
     if (appendFrom < count) {
       log.insertAdjacentHTML("beforeend", renderMessageRows(msgs.slice(appendFrom)));
     }
-    // Messages dropped from the front of the list also leave the top of the DOM.
+    // Messages dropped from the front of the list also leave the top of the DOM, as far as they were drawn.
     const droppedFront = Math.max(0, prev.count - appendFrom);
+    const drawnFrom = prev.drawnFrom ?? 0;
+    const droppedDrawn = Math.max(0, droppedFront - drawnFrom);
     const rowsNow = log.querySelectorAll(":scope > [data-msg-id]").length;
-    trimTopRows(log, Math.min(scrollbackLines(), Math.max(0, rowsNow - droppedFront)), !isAtBottom);
+    trimTopRows(log, Math.min(scrollbackLines(), Math.max(0, rowsNow - droppedDrawn)), !isAtBottom);
+    rendered.log = { key: bufKey, count, first, last, drawnFrom: Math.max(0, drawnFrom - droppedFront) };
+    return isAtBottom || switched;
   } else {
     // Redrawn in place: a reader who scrolled up keeps the same distance from the bottom.
     const distFromBottom = log.scrollHeight - log.scrollTop - log.clientHeight;
-    log.innerHTML = renderMessageRows(msgs);
+    const drawnFrom = Math.max(0, count - FIRST_DRAW_ROWS);
+    log.innerHTML = renderMessageRows(msgs.slice(drawnFrom));
     if (!switched && !isAtBottom) {
       log.scrollTop = Math.max(0, log.scrollHeight - log.clientHeight - distFromBottom);
     }
+    rendered.log = { key: bufKey, count, first, last, drawnFrom };
+    if (drawnFrom > 0) scheduleLogFill(bufKey);
   }
-
-  rendered.log = { key: bufKey, count, first, last };
   return isAtBottom || switched;
 }
 
