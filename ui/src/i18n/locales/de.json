@@ -628,6 +628,8 @@
     "opt.help": "Hilfe",
     "opt.helpText": "Optionen: {page}\nHier vorgenommene Einstellungen entsprechen den eingebauten Standardwerten und bleiben zwischen Sitzungen erhalten.",
     "opt.minimizeToTray": "In den Infobereich minimieren",
+    "opt.optimizeRemoteGui": "GUI für Remoteverbindungen (RDP) optimieren",
+    "opt.optimizeRemoteGuiHint": "Deaktiviert Animationen, Hover-Hervorhebungen, Schatten und Laufschrift, damit Schrift scharf bleibt und weniger Bilddaten übertragen werden.",
     "optTree.connect": "Verbinden",
     "optTree.connect-options": "Optionen",
     "optTree.connect-identd": "Identd",

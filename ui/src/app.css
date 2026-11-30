@@ -1003,7 +1003,6 @@ summary:focus-visible,
   scrollbar-gutter: stable;
   overscroll-behavior: contain;
   contain: layout style;
-  will-change: scroll-position;
   padding: 4px 8px;
   color: var(--text);
   background: var(--col-background, var(--paper));
@@ -2022,6 +2021,12 @@ body.is-resizing * {
   grid-column: 2;
   color: var(--dim);
   font-size: 11px;
+}
+
+.options-section-note {
+  color: var(--dim);
+  font-size: 11px;
+  line-height: 1.4;
 }
 
 .options-warning {
@@ -4499,3 +4504,42 @@ input[type="checkbox"] {
   gap: 8px;
   margin-top: 8px;
 }
+
+/* Remote connection (RDP) optimization: keep text crisp and avoid continuous repaints,
+   animations, translucent shadows, and hover row flashes over remote display streams. */
+:root[data-remote-gui="on"] body {
+  -webkit-font-smoothing: auto;
+}
+
+:root[data-remote-gui="on"] *,
+:root[data-remote-gui="on"] *::before,
+:root[data-remote-gui="on"] *::after {
+  animation: none !important;
+  transition: none !important;
+  scroll-behavior: auto !important;
+  will-change: auto !important;
+  box-shadow: none !important;
+}
+
+:root[data-remote-gui="on"] .channel-item.is-attention,
+:root[data-remote-gui="on"] .switchbar-tab.is-attention,
+:root[data-remote-gui="on"] .rss-ticker-track.is-scrolling {
+  animation: none !important;
+}
+
+:root[data-remote-gui="on"] .channel-item.is-attention,
+:root[data-remote-gui="on"] .switchbar-tab.is-attention {
+  color: var(--accent);
+  background-color: transparent;
+}
+
+:root[data-remote-gui="on"] .msg-row:hover {
+  background: transparent;
+}
+
+:root[data-remote-gui="on"] .btn:active:not(:disabled),
+:root[data-remote-gui="on"] .btn-primary:hover:not(:disabled) {
+  transform: none !important;
+  filter: none !important;
+}
+

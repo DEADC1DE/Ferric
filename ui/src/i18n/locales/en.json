@@ -628,6 +628,8 @@
     "opt.help": "Help",
     "opt.helpText": "Options: {page}\nSettings configured here match the built-in defaults and persist across sessions.",
     "opt.minimizeToTray": "Minimize to system tray",
+    "opt.optimizeRemoteGui": "Optimize GUI for remote connections (RDP)",
+    "opt.optimizeRemoteGuiHint": "Disables animations, hover highlights, shadows, and ticker scrolling to keep text crisp and reduce screen updates.",
     "optTree.connect": "Connect",
     "optTree.connect-options": "Options",
     "optTree.connect-identd": "Identd",

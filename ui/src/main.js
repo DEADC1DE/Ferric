@@ -3,6 +3,7 @@ import { t, tp, has, applyI18n, setLanguage, getLanguage, getLanguageChoice, get
 import { askText } from "./textPrompt.js";
 import { renderSpansToHtml, parseIrcToHtml, sliceRawIrcText, sliceSpansToRawIrc, escapeHtml, IRC_COLORS } from "./utils/ircColors.js";
 import { reconcileHistoryLog } from "./utils/logReconcile.js";
+import { applyRemoteGuiPreference, effectiveRssMode, resolveRemoteGuiFlag } from "./utils/remoteGui.js";
 import { fetchScriptMenuNodes, renderScriptMenuNodes, bindScriptMenuItems, runScriptMenuNode } from "./scriptMenus.js";
 import { icons } from "./icons.js";
 import { openChannelCentral, closeChannelCentral, refreshChannelCentral, redrawChannelCentral, channelCentralTarget } from "./channelCentral.js";
@@ -4636,6 +4637,7 @@ const DEFAULT_APP_OPTIONS = {
 
   // Display > General
   minimizeToTray: false,
+  optimizeRemoteGui: false,
 
   // Display > RSS Feeds
   rssEnabled: true,
@@ -4740,11 +4742,13 @@ function syncSettingsFromAppOptions() {
   loggingSettings.status = !!appOptions.logStatus;
 }
 syncSettingsFromAppOptions();
+applyRemoteGuiPreference(document.documentElement, resolveRemoteGuiFlag(appOptions));
 
 function saveAppOptions(opts) {
   appOptions = { ...appOptions, ...opts };
   writeJsonSetting(OPTIONS_STORAGE_KEY, withoutSecrets(appOptions));
   syncSettingsFromAppOptions();
+  applyRemoteGuiPreference(document.documentElement, resolveRemoteGuiFlag(appOptions));
   writeJsonSetting(IDENTD_KEY, identdSettings);
   writeJsonSetting(PROXY_KEY, proxySettings);
   writeJsonSetting(LOGGING_KEY, loggingSettings);
@@ -5141,7 +5145,7 @@ const rssManager = {
     }
 
     this.cursor = 0;
-    if (appOptions.rssMode === "scroll") this.showScroll();
+    if (effectiveRssMode(appOptions.rssMode, resolveRemoteGuiFlag(appOptions)) === "scroll") this.showScroll();
     else this.showPage();
   },
 
@@ -5664,6 +5668,10 @@ function renderOptionsPage() {
         <label class="options-toggle"><input id="options-show-nicklist" type="checkbox" ${state.showNicklist ? "checked" : ""} /> ${t("opt.showNickList")}</label>
         <label class="options-toggle"><input id="options-show-switchbar" type="checkbox" ${state.showSwitchbar ? "checked" : ""} /> ${t("opt.showSwitchbar")}</label>
         <label class="options-toggle"><input type="checkbox" data-opt="minimizeToTray" ${p.minimizeToTray ? "checked" : ""} /> ${t("opt.minimizeToTray")}</label>
+      </fieldset>
+      <fieldset class="options-section">
+        <label class="options-toggle"><input type="checkbox" data-opt="optimizeRemoteGui" ${p.optimizeRemoteGui ? "checked" : ""} /> ${t("opt.optimizeRemoteGui")}</label>
+        <div class="options-section-note">${t("opt.optimizeRemoteGuiHint")}</div>
       </fieldset>`;
   }
   if (state.optionsPage === "display-colors") {
