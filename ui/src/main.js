@@ -2889,6 +2889,11 @@ async function runServerCommand(args) {
   // A network with the same name is the same server; it is replaced too.
   if (state.networks[target.host] && !(await dropNetwork(target.host))) return;
 
+  // A locked server list hides the FiSH keys: it is unlocked before any connect.
+  if (!(await unlockServers(invoke))) {
+    notifyNoNetwork(t("master.lockedNoConnect"));
+    return;
+  }
   try {
     await invoke("connect_network", {
       ...proxy.args,
@@ -6093,12 +6098,14 @@ async function importBlowIni() {
       window.alert(t("fishm.importEmpty", { path: report.path }));
       return;
     }
-    const summary = t("fishm.importSummary", report);
+    const summary = t("fishm.importSummary", report)
+      + (report.unreadable ? `
+${t("fishm.importUnreadable", { count: report.unreadable })}` : "");
     if (!window.confirm(`${summary}\n\n${t("fishm.importQuestion")}`)) return;
     const overwrite = report.different > 0
       && window.confirm(t("fishm.importOverwrite", { count: report.different }));
     let done = await invoke("import_blow_ini", { path, apply: true, overwrite, remove: false });
-    const allStored = overwrite || done.different === 0;
+    const allStored = (overwrite || done.different === 0) && !done.unreadable;
     if (allStored && window.confirm(t("fishm.importDelete", { path: done.path }))) {
       done = await invoke("import_blow_ini", { path, apply: true, overwrite, remove: true });
     }
@@ -6561,6 +6568,12 @@ function renderConnectModal() {
       return;
     }
 
+    // A locked server list hides the FiSH keys: it is unlocked before any connect.
+    if (!(await unlockServers(invoke))) {
+      error.textContent = t("master.lockedNoConnect");
+      error.hidden = false;
+      return;
+    }
     error.hidden = true;
     connectButton.disabled = true;
     connectButton.textContent = t("conn.connecting");
