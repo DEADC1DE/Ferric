@@ -1891,16 +1891,32 @@ async fn deliver_script_result(
 /// The lines of a chat window for script `/filter`. Scripts run while the app state lock is
 /// free, so it is taken within moments; after half a second the read gives up.
 fn chat_lines(state: &AppSharedState, network: &str, window: &str) -> Option<Vec<String>> {
-    for _ in 0..500 {
-        if let Ok(app_st) = state.app_state.try_lock() {
-            if !app_st.networks.get(network)?.buffers.contains_key(&window.to_lowercase()) {
-                return None;
-            }
-            return Some(app_st.buffer_history(network, window, usize::MAX).iter().map(chat_line).collect());
-        }
-        std::thread::sleep(Duration::from_millis(1));
+    let app_st = wait_app_state(state)?;
+    if !app_st.networks.get(network)?.buffers.contains_key(&window.to_lowercase()) {
+        return None;
     }
-    None
+    Some(app_st.buffer_history(network, window, usize::MAX).iter().map(chat_line).collect())
+}
+
+/// The app state for a script's chat reader. On a multi-thread runtime the worker hands its other
+/// tasks away while it waits, so nothing stalls behind the wait. On a current-thread runtime the wait
+/// is polled for at most half a second.
+fn wait_app_state(state: &AppSharedState) -> Option<tokio::sync::MutexGuard<'_, AppState>> {
+    match tokio::runtime::Handle::try_current() {
+        Ok(handle) if handle.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread => {
+            Some(tokio::task::block_in_place(|| state.app_state.blocking_lock()))
+        }
+        Ok(_) => {
+            for _ in 0..500 {
+                if let Ok(guard) = state.app_state.try_lock() {
+                    return Some(guard);
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            None
+        }
+        Err(_) => Some(state.app_state.blocking_lock()),
+    }
 }
 
 /// One chat message as a line of text: `<nick> text`, `* nick text` for an action,
@@ -3295,9 +3311,13 @@ async fn server_store_status(state: State<'_, Arc<AppSharedState>>) -> Result<Se
     with_store(&state, |s| Ok(ServerStoreStatus { has_master: s.has_master()?, locked: s.is_locked()? }))
 }
 
+// The key derivation (Argon2) takes a moment: it runs on a blocking thread, not an async worker.
 #[tauri::command]
 async fn unlock_server_store(master: String, state: State<'_, Arc<AppSharedState>>) -> Result<(), String> {
-    with_store(&state, |s| s.unlock(&master))
+    let app = state.inner().clone();
+    tokio::task::spawn_blocking(move || with_store(&app, |s| s.unlock(&master)))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 /// Sets, changes or removes (`new` empty) the master password.
@@ -3307,7 +3327,10 @@ async fn set_server_master_password(
     new: Option<String>,
     state: State<'_, Arc<AppSharedState>>,
 ) -> Result<(), String> {
-    with_store(&state, |s| s.set_master(current.as_deref(), new.as_deref()))
+    let app = state.inner().clone();
+    tokio::task::spawn_blocking(move || with_store(&app, |s| s.set_master(current.as_deref(), new.as_deref())))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 /// For a forgotten master password: removes it and every stored server password.

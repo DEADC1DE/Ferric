@@ -49,12 +49,26 @@ fn read_or_empty(path: &str) -> Result<Vec<String>, String> {
     read_lines(path)
 }
 
+/// True when the file exists and is not UTF-8: read_lines took it as ANSI (one byte per character).
+fn is_ansi_file(path: &str) -> bool {
+    fs::read(path).is_ok_and(|b| !b.is_empty() && std::str::from_utf8(&b).is_err())
+}
+
+/// Writes the lines. A file that was ANSI stays ANSI: each character goes back as the byte it was read
+/// from. A character an ANSI file cannot hold is an error, not a silent change of encoding.
 pub(crate) fn write_lines(path: &str, lines: &[String]) -> Result<(), String> {
     let mut out = lines.join("\r\n");
     if !lines.is_empty() {
         out.push_str("\r\n");
     }
-    fs::write(path, out).map_err(|e| format!("cannot write {path}: {e}"))
+    let bytes: Vec<u8> = if is_ansi_file(path) {
+        out.chars()
+            .map(|c| u8::try_from(u32::from(c)).map_err(|_| format!("{path} is an ANSI file; it cannot hold the character {c:?}")))
+            .collect::<Result<_, _>>()?
+    } else {
+        out.into_bytes()
+    };
+    fs::write(path, bytes).map_err(|e| format!("cannot write {path}: {e}"))
 }
 
 /// Adds lines to the end of a file, or replaces its content when `clear`.
@@ -284,6 +298,17 @@ mod tests {
 
     fn v(items: &[&str]) -> Vec<String> {
         items.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn an_ansi_file_stays_ansi() {
+        let p = temp("ansi.txt", "");
+        fs::write(&p, b"a\r\n\xe4\xf6\r\nc\r\n").unwrap();
+        write(&format!("-l3 \"{p}\" d")).unwrap();
+        assert_eq!(fs::read(&p).unwrap(), b"a\r\n\xe4\xf6\r\nd\r\n");
+        assert!(write(&format!("\"{p}\" \u{20ac}")).is_err(), "euro sign is not in a byte");
+        assert_eq!(fs::read(&p).unwrap(), b"a\r\n\xe4\xf6\r\nd\r\n");
+        let _ = fs::remove_file(&p);
     }
 
     #[test]

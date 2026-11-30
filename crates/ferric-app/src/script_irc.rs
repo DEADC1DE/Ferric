@@ -122,9 +122,20 @@ async fn expand(state: &AppSharedState, network: &str, effects: &[Effect]) -> Ve
     for effect in effects {
         match effect {
             Effect::Irc(IrcEffect::EveryNetwork(inner)) => {
+                // A broadcast over every network already reaches all of them: it is expanded once.
+                if matches!(inner.as_ref(), IrcEffect::Broadcast { scope: BroadcastScope::ChannelsEveryNetwork, .. }) {
+                    expand_one(state, network, inner, &mut work).await;
+                    continue;
+                }
+                // A local clear reaches every network. A line that is sent goes only to the connected ones:
+                // the others would only report that they are not connected.
+                let local = matches!(inner.as_ref(), IrcEffect::Broadcast { kind: BroadcastKind::Clear, .. });
+                let connected: Vec<String> = state.clients.lock().await.keys().cloned().collect();
                 let nets: Vec<String> = state.app_state.lock().await.networks.keys().cloned().collect();
                 for net in nets {
-                    expand_one(state, &net, inner, &mut work).await;
+                    if local || connected.contains(&net) {
+                        expand_one(state, &net, inner, &mut work).await;
+                    }
                 }
             }
             Effect::Irc(line) => expand_one(state, network, line, &mut work).await,
