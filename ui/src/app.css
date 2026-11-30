@@ -644,8 +644,10 @@ summary:focus-visible,
   flex: 1 1 auto;
   overflow: auto;
   overscroll-behavior: contain;
-  contain: content;
+  contain: layout style;
   padding: 2px 0;
+  background-color: inherit;
+  background-attachment: local;
 }
 
 .tree-net {
@@ -1007,6 +1009,7 @@ summary:focus-visible,
   padding: 4px 8px;
   color: var(--text);
   background: var(--col-background, var(--paper));
+  background-attachment: local;
   font: var(--font-chat, var(--font-default, 12px var(--sans)));
   line-height: max(16px, 1.32em);
   user-select: text;
@@ -1252,8 +1255,10 @@ body.is-resizing * {
   flex: 1 1 auto;
   overflow: auto;
   overscroll-behavior: contain;
-  contain: content;
+  contain: layout style;
   padding: 2px 0;
+  background-color: inherit;
+  background-attachment: local;
   user-select: none; /* Shift-click selects rows, not text. */
 }
 
@@ -4235,7 +4240,7 @@ input[type="checkbox"] {
 
 :root[data-style="fluent"] .chat-container,
 :root[data-style="fluent"] .messages-log {
-  background: var(--paper);
+  background-color: var(--paper);
 }
 
 :root[data-style="fluent"] .chat-input {
