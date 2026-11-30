@@ -750,11 +750,6 @@ function mountAppShell() {
   messagesLog?.addEventListener("dblclick", (e) => {
     if (e.target === e.currentTarget) openChannelCentralForActive();
   });
-  messagesLog?.addEventListener(
-    "scroll",
-    () => prependOlderMessagesIfNeeded(),
-    { passive: true }
-  );
 }
 
 // What Channel Central shows for one channel, read from the current state. Null when the channel
@@ -1611,28 +1606,12 @@ async function loadBufferHistory(networkId, key) {
       if (m.clock === undefined) m.clock = formatClock(m.timestamp);
     }
 
-    const oldLen = (buf.messages || []).length;
     buf.messages = [...history, ...later]
       .sort((a, b) => (a.timestamp || 0) - (b.timestamp || 0))
       .slice(-limit);
-
-    // Falls der Buffer bereits sichtbar ist, nur den startIndex verschieben statt DOM neu zu bauen
-    const curLog = rendered.log && rendered.log !== "empty" ? rendered.log : null;
-    const bufKey = `${networkId}/${buf.name}`;
-    if (curLog && curLog.key === bufKey && oldLen > 0) {
-      const addedBefore = Math.max(0, buf.messages.length - oldLen);
-      curLog.startIndex += addedBefore;
-      const histLog = document.getElementById("messages-log");
-      if (histLog && addedBefore > 0) {
-        keepViewport(histLog, () => setLogSpacerPx(histLog, logSpacerPx(histLog) + addedBefore * logRowAvg));
-      }
-      curLog.count = buf.messages.length;
-      curLog.first = buf.messages.length > 0 ? rowSig(buf.messages[0]) : "";
-      prependOlderMessagesIfNeeded();
-    } else {
-      invalidateLog();
-      render();
-    }
+    // The whole scrollback is drawn again, so the scrollbar matches the history.
+    invalidateLog();
+    render();
   } catch (err) {
     console.warn("get_buffer_history failed:", err);
   }
@@ -2295,123 +2274,24 @@ function paintActiveBuffer(networkId, key) {
   }
 }
 
-// Im Speicher bleiben bis zu 2000 Zeilen; im DOM liegen initial nur die neuesten Zeilen.
-const INITIAL_DOM_ROWS = 120;
-const PREPEND_DOM_STEP = 120;
-const MAX_DOM_ROWS_AT_BOTTOM = 250;
-const MAX_DOM_ROWS_SCROLLED = 1000;
-
-// The DOM keeps only the newest rows of a buffer. A spacer above them stands in for the older rows
-// that are not in the DOM, so the scrollbar and the scroll height cover the whole history. The spacer
-// is sized in px; rows it stands for are estimated with the average row height, which is measured
-// from the rendered rows.
-let logRowAvg = 16;
-
-function logRowElements(log) {
-  return log.querySelectorAll(":scope > [data-msg-id]");
-}
-
-function logSpacerEl(log) {
-  const first = log.firstElementChild;
-  return first && first.classList.contains("log-spacer") ? first : null;
-}
-
-function logSpacerPx(log) {
-  return logSpacerEl(log)?.offsetHeight || 0;
-}
-
-function logSpacerHtmlPx(px) {
-  return `<div class="log-spacer" aria-hidden="true" style="height:${Math.round(px)}px"></div>`;
-}
-
-function logSpacerHtml(hiddenRows) {
-  return hiddenRows > 0 ? logSpacerHtmlPx(hiddenRows * logRowAvg) : "";
-}
-
-// Sets the spacer's height in px; 0 removes it. Only the spacer changes.
-function setLogSpacerPx(log, px) {
-  const spacer = logSpacerEl(log);
-  if (px <= 0.5) {
-    spacer?.remove();
-    return;
-  }
-  if (spacer) {
-    spacer.style.height = `${Math.round(px)}px`;
-    return;
-  }
-  log.insertAdjacentHTML("afterbegin", logSpacerHtmlPx(px));
-}
-
-// Runs a change above the rows on screen and keeps those rows where they are.
-function keepViewport(log, change) {
-  const oldHeight = log.scrollHeight;
-  const oldTop = log.scrollTop;
-  change();
-  log.scrollTop = oldTop + (log.scrollHeight - oldHeight);
-}
-
-// Takes the average row height from the rendered rows.
-function measureLogRowAvg(log) {
-  const rows = logRowElements(log);
-  if (rows.length < 2) return;
-  const top = rows[0].getBoundingClientRect().top;
-  const bottom = rows[rows.length - 1].getBoundingClientRect().bottom;
-  const avg = (bottom - top) / rows.length;
-  if (avg > 4) logRowAvg = avg;
-}
-
-// Removes the oldest rows beyond `max`. Their height goes into the spacer, so the rows on screen
-// do not move.
-function trimTopRows(log, max) {
-  const rows = logRowElements(log);
-  const excess = rows.length - max;
-  if (excess <= 0) return;
-  keepViewport(log, () => {
-    let px = logSpacerPx(log);
-    for (let i = 0; i < excess; i++) {
-      px += rows[i].offsetHeight;
-      rows[i].remove();
-    }
-    setLogSpacerPx(log, px);
-  });
-}
-
+// Every loaded line is in the DOM, so the scroll height and the scrollbar cover the whole
+// history. The browser skips drawing lines off screen (content-visibility in app.css).
 function rowSig(msg) {
   return `${msg.id}|${msg.timestamp}|${msg.sender}|${msg.text}`;
 }
 
-// Lädt ältere Zeilen aus activeBuf.messages nach oben nach, wenn der Nutzer hochscrollt.
-// Up to PREPEND_STEPS blocks per scroll event, so a drag of the scrollbar to the top lands on rows.
-const PREPEND_STEPS = 20;
-function prependOlderMessagesIfNeeded() {
-  for (let step = 0; step < PREPEND_STEPS; step++) {
-    if (!prependOneStep()) break;
+// Removes the oldest rows beyond `max`. When the reader is scrolled up, the removed height is taken
+// off the scroll position, so the rows on screen stay where they are.
+function trimTopRows(log, max, scrolledUp) {
+  const rows = log.querySelectorAll(":scope > [data-msg-id]");
+  const excess = rows.length - max;
+  if (excess <= 0) return;
+  let px = 0;
+  for (let i = 0; i < excess; i++) {
+    px += rows[i].offsetHeight;
+    rows[i].remove();
   }
-}
-
-function prependOneStep() {
-  const log = document.getElementById("messages-log");
-  const prev = rendered.log && rendered.log !== "empty" ? rendered.log : null;
-  if (!log || !prev || prev.startIndex <= 0 || log.scrollTop > 250) return false;
-
-  const net = state.networks[state.active_network];
-  const activeBuf = net ? net.buffers[net.active_buffer] : null;
-  if (!activeBuf || !activeBuf.messages) return false;
-
-  const nextStart = Math.max(0, prev.startIndex - PREPEND_DOM_STEP);
-  const slice = activeBuf.messages.slice(nextStart, prev.startIndex);
-  if (slice.length === 0) return false;
-
-  const hiddenPx = logSpacerPx(log) - (prev.startIndex - nextStart) * logRowAvg;
-  const html = renderMessageRows(slice);
-  keepViewport(log, () => {
-    const spacer = logSpacerEl(log);
-    if (spacer) spacer.insertAdjacentHTML("afterend", html);
-    else log.insertAdjacentHTML("afterbegin", html);
-    setLogSpacerPx(log, hiddenPx);
-  });
-  prev.startIndex = nextStart;
-  return true;
+  if (scrolledUp) log.scrollTop = Math.max(0, log.scrollTop - px);
 }
 
 function selectedRangeTextIn(container, selRange) {
@@ -2540,36 +2420,19 @@ function updateMessages(activeBuf, wasAtBottom = true) {
     }
   }
 
-  let startIndex = prev ? prev.startIndex : 0;
-
   if (appendFrom >= 0) {
     if (appendFrom < count) {
       log.insertAdjacentHTML("beforeend", renderMessageRows(msgs.slice(appendFrom)));
     }
-    // Wenn vorne aus msgs abgeschnitten wurde, startIndex nachführen
-    const removedFront = Math.max(0, prev.count - appendFrom);
-    if (removedFront > 0) {
-      startIndex = Math.max(0, startIndex - removedFront);
-    }
-    // DOM oben begrenzen: bei Leseposition unten auf 250, bei Scrollback auf 1000
-    trimTopRows(log, isAtBottom ? MAX_DOM_ROWS_AT_BOTTOM : MAX_DOM_ROWS_SCROLLED);
-    // Sync startIndex to the first visible DOM row (handles hidden/ignored messages).
-    const firstDomId = logRowElements(log)[0]?.dataset?.msgId;
-    if (firstDomId !== undefined) {
-      while (startIndex < count && String(msgs[startIndex].id) !== firstDomId) {
-        startIndex++;
-      }
-    } else {
-      startIndex = count;
-    }
+    // Messages dropped from the front of the list also leave the top of the DOM.
+    const droppedFront = Math.max(0, prev.count - appendFrom);
+    const rowsNow = log.querySelectorAll(":scope > [data-msg-id]").length;
+    trimTopRows(log, Math.min(scrollbackLines(), Math.max(0, rowsNow - droppedFront)), !isAtBottom);
   } else {
-    startIndex = Math.max(0, count - INITIAL_DOM_ROWS);
-    log.innerHTML = logSpacerHtml(startIndex) + renderMessageRows(msgs.slice(startIndex));
-    measureLogRowAvg(log);
-    setLogSpacerPx(log, startIndex * logRowAvg);
+    log.innerHTML = renderMessageRows(msgs);
   }
 
-  rendered.log = { key: bufKey, count, first, last, startIndex };
+  rendered.log = { key: bufKey, count, first, last };
   return isAtBottom || switched;
 }
 

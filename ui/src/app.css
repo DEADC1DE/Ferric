@@ -1009,9 +1009,11 @@ summary:focus-visible,
   margin-top: auto;
 }
 
-/* Stands in for the older rows that are not in the DOM; see logSpacerHtmlPx in main.js. */
-.log-spacer {
-  flex: none;
+/* Every loaded line is in the DOM so the scrollbar covers the whole history; the browser skips
+   drawing the lines off screen. */
+.msg-row {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 14px;
 }
 
 .empty-state {

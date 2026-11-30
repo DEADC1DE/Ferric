@@ -237,19 +237,30 @@ test("a language file is imported from Options and offered with its share of tra
   expect(saved.args.code).toBe("fr");
 });
 
-test("the scrollbar covers the whole history and holds steady while older lines load", async ({ page }) => {
+test("the scrollbar covers the whole history and every line can be scrolled to", async ({ page }) => {
   await openTauriUi(page, { history: 1500 });
-  const scroll = () => page.evaluate(() => {
+  await expect(page.locator(".msg-row")).toHaveCount(1500);
+  const view = (top) => page.evaluate(async (top) => {
     const log = document.getElementById("messages-log");
-    return { height: log.scrollHeight, top: log.scrollTop, client: log.clientHeight };
-  });
-  await expect(page.locator(".log-spacer")).toHaveCount(1);
-  const before = await scroll();
-  expect(before.height).toBeGreaterThan(1500 * 8);
-  expect(before.height - before.client - before.top).toBeLessThan(3);
+    if (top !== undefined) log.scrollTop = top;
+    await new Promise((resolve) => requestAnimationFrame(() => resolve()));
+    const r = log.getBoundingClientRect();
+    const el = document.elementFromPoint(r.left + 20, r.top + 4);
+    return {
+      height: log.scrollHeight,
+      gap: log.scrollHeight - log.clientHeight - log.scrollTop,
+      topText: el?.closest(".msg-row")?.textContent ?? null,
+    };
+  }, top);
 
-  await page.evaluate(() => { document.getElementById("messages-log").scrollTop = 0; });
-  await expect.poll(() => page.locator(".msg-row").count()).toBeGreaterThan(400);
-  const after = await scroll();
-  expect(Math.abs(after.height - before.height) / before.height).toBeLessThan(0.05);
+  const bottom = await view();
+  expect(bottom.height).toBeGreaterThan(1500 * 8);
+  expect(bottom.gap).toBeLessThan(3);
+
+  const middle = await view(3000);
+  expect(middle.topText).toContain("history line");
+
+  const top = await view(0);
+  expect(top.topText).toContain("history line 0");
+  expect(Math.abs(top.height - bottom.height) / bottom.height).toBeLessThan(0.02);
 });
