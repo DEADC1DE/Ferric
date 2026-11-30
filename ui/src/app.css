@@ -1003,6 +1003,7 @@ summary:focus-visible,
   scrollbar-gutter: stable;
   overscroll-behavior: contain;
   contain: layout style;
+  will-change: scroll-position;
   padding: 4px 8px;
   color: var(--text);
   background: var(--col-background, var(--paper));
