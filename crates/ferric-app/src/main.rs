@@ -507,6 +507,10 @@ async fn connect_network(
         run_lifecycle_event(state.inner().as_ref(), Some(&app_handle), Some(&network_id), "connectfail", error.clone()).await;
         return Err(error);
     }
+    // A locked store hides the FiSH keys; connecting would send keyed channels in plain text.
+    if with_store(&state, |s| s.is_locked())? {
+        return Err(ferric_core::server_store::StoreError::Locked.to_string());
+    }
     let (blow_keys, blow_ok) = load_fish_keys(&state);
     let Some(conn_token) = reserve_connection(state.inner().as_ref(), &network_id).await else {
         return Err(format!("Network '{}' is already connected or connecting", network_id));

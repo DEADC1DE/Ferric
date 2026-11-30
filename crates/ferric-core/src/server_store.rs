@@ -138,6 +138,7 @@ impl ServerStore {
             }
             None => None,
         };
+        let old_key = self.key.clone();
         self.conn.execute_batch("BEGIN")?;
         let result = (|| {
             self.conn.execute("DELETE FROM meta WHERE key IN ('salt', 'check')", [])?;
@@ -157,6 +158,10 @@ impl ServerStore {
             self.bump()?;
             Ok(())
         })();
+        if result.is_err() {
+            // The rollback restores the old salt, check and ciphertexts: the old key goes with them.
+            self.key = old_key;
+        }
         self.conn.execute_batch(if result.is_ok() { "COMMIT" } else { "ROLLBACK" })?;
         result
     }
@@ -314,12 +319,15 @@ impl ServerStore {
         let meta = load_server_meta(&order_file);
         let mut rows = self.rows()?;
         let before = rows.len();
-        let known = |rows: &[ServerRow], r: &ServerRow| {
-            rows.iter().any(|x| server_meta_key(&x.host, x.port, &x.username) == server_meta_key(&r.host, r.port, &r.username))
-        };
+        let key_of = |r: &ServerRow| server_meta_key(&r.host, r.port, &r.username);
         for row in rows_from_text(&text) {
-            if check_row(&row).is_ok() && !known(&rows, &row) {
-                rows.push(row);
+            if check_row(&row).is_err() {
+                continue;
+            }
+            // A server that is stored already takes the line's values, password included.
+            match rows.iter().position(|x| key_of(x) == key_of(&row)) {
+                Some(i) => rows[i] = row,
+                None => rows.push(row),
             }
         }
         let added = rows.len() - before;
@@ -339,8 +347,8 @@ impl ServerStore {
         self.save_order(&order)?;
         // Only when every row is in the database are the plain-text files removed.
         let stored = self.rows()?;
-        // A line that could not be stored keeps the file, so nothing is lost.
-        if rows_from_text(&text).iter().all(|r| known(&stored, r)) {
+        // A line that could not be stored, or is not stored as written, keeps the file.
+        if rows_from_text(&text).iter().all(|r| stored.contains(r)) {
             fs::remove_file(connectd).map_err(|e| StoreError::Other(format!("cannot remove {}: {e}", connectd.display())))?;
             let _ = fs::remove_file(&order_file);
         }
@@ -359,8 +367,21 @@ pub struct FishImport {
     pub different: usize,
     pub cbc: usize,
     pub ecb: usize,
+    /// Keys that could not be decrypted (a blow.ini with its own password); they are not stored.
+    pub unreadable: usize,
     /// True when the file was deleted after the import.
     pub removed: bool,
+}
+
+/// A key read from blow.ini that decrypted to usable text. A failed decryption leaves the `+OK`
+/// value or gives control characters.
+fn readable_key(key: &str) -> bool {
+    !key.is_empty() && !key.starts_with("+OK ") && !key.chars().any(char::is_control)
+}
+
+/// True when the blow.ini sets its own password for the keys, which Ferric cannot read.
+fn has_own_ini_password(path: &Path) -> bool {
+    fs::read(path).is_ok_and(|b| String::from_utf8_lossy(&b).to_ascii_lowercase().contains("ini_password"))
 }
 
 impl ServerStore {
@@ -413,7 +434,12 @@ impl ServerStore {
         let stored: HashMap<String, String> =
             self.fish_entries()?.into_iter().map(|e| (e.section.to_lowercase(), e.key)).collect();
         let mut report = FishImport { path: path.display().to_string(), total: file.len(), ..Default::default() };
+        let own_password = has_own_ini_password(path);
         for e in &file {
+            if own_password || !readable_key(&e.key) {
+                report.unreadable += 1;
+                continue;
+            }
             if e.key.starts_with("cbc:") {
                 report.cbc += 1;
             } else {
@@ -432,7 +458,8 @@ impl ServerStore {
                 }
             }
         }
-        if apply && remove {
+        // The file goes only when it had keys, all of them were read, and all are stored as in the file.
+        if apply && remove && !file.is_empty() && report.unreadable == 0 {
             let now: HashMap<String, String> =
                 self.fish_entries()?.into_iter().map(|e| (e.section.to_lowercase(), e.key)).collect();
             if file.iter().all(|e| now.get(&e.section.to_lowercase()) == Some(&e.key)) {
@@ -605,6 +632,41 @@ mod tests {
         assert!(locked.delete_fish_key("NET:#B").unwrap());
         locked.forget_master().unwrap();
         assert!(locked.fish_entries().unwrap().is_empty());
+    }
+
+    #[test]
+    fn blow_ini_without_readable_keys_is_kept() {
+        let dir = temp_dir("fishkeep");
+        let db = dir.join("ferric.db");
+        let mut s = ServerStore::open(&db).unwrap();
+        // Only settings, no key: nothing to import, the file stays.
+        let empty = dir.join("empty.ini");
+        fs::write(&empty, "[FiSH]\r\nprocess_incoming=1\r\n").unwrap();
+        assert!(!s.import_blow_ini(&empty, true, false, true).unwrap().removed);
+        assert!(empty.exists());
+        // Its own ini password: the keys cannot be read, none is stored, the file stays.
+        let own = dir.join("own.ini");
+        fs::write(&own, format!("[FiSH]\r\nini_password_Hash=abc\r\n[net:#a]\r\nkey={}\r\n", crate::crypto::fish::encrypt_ini_key("x"))).unwrap();
+        let r = s.import_blow_ini(&own, true, false, true).unwrap();
+        assert_eq!((r.unreadable, r.added, r.removed), (1, 0, false));
+        assert!(own.exists() && s.fish_entries().unwrap().is_empty());
+        // A value that does not decrypt stays as +OK: not stored, file kept.
+        let bad = dir.join("bad.ini");
+        fs::write(&bad, "[net:#b]\r\nkey=+OK notreallyencrypted\r\n").unwrap();
+        let r = s.import_blow_ini(&bad, true, false, true).unwrap();
+        assert!(r.unreadable == 1 && !r.removed && bad.exists());
+    }
+
+    #[test]
+    fn a_changed_connectd_line_updates_the_stored_server() {
+        let dir = temp_dir("connectd-update");
+        let connectd = dir.join("connectd.mrc");
+        let mut s = ServerStore::open(&dir.join("ferric.db")).unwrap();
+        s.save_rows(&[row("one.example.invalid", Some("old"))], None).unwrap();
+        fs::write(&connectd, "server -m one.example.invalid:+6697 new -i Nick Nick_ ident@ Real Name\r\n").unwrap();
+        assert_eq!(s.import_connectd(&connectd).unwrap(), 0);
+        assert_eq!(s.rows().unwrap()[0].password.as_deref(), Some("new"));
+        assert!(!connectd.exists());
     }
 
     #[test]
