@@ -174,9 +174,9 @@ step "Building frontend (Vite)"
   cd "$UI_DIR"
   if [ "$FORCE_REINSTALL" = true ] || [ ! -d "node_modules" ]; then
     if [ -f "package-lock.json" ]; then
-      npm ci
+      npm ci --workspaces=false
     else
-      npm install
+      npm install --workspaces=false
     fi
   else
     echo "node_modules present, skipping install."

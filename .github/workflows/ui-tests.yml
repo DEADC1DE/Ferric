@@ -15,7 +15,7 @@ jobs:
       - name: Install dependencies and run tests
         working-directory: ui
         run: |
-          if [ -f package-lock.json ]; then npm ci; else npm install --no-audit --no-fund; fi
+          if [ -f package-lock.json ]; then npm ci --workspaces=false; else npm install --workspaces=false --no-audit --no-fund; fi
           npm test
           npx playwright install --with-deps chromium
           npm run test:browser
@@ -36,7 +36,7 @@ jobs:
       - name: Build UI for Tauri context
         working-directory: ui
         run: |
-          if [ -f package-lock.json ]; then npm ci; else npm install --no-audit --no-fund; fi
+          if [ -f package-lock.json ]; then npm ci --workspaces=false; else npm install --workspaces=false --no-audit --no-fund; fi
           npm run build
       - name: Test Rust workspace
         run: cargo test --workspace
