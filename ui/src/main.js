@@ -2,6 +2,7 @@ import { unlockServers } from "./serverStore.js";
 import { t, tp, has, applyI18n, setLanguage, getLanguage, getLanguageChoice, getAvailableLanguages, onLanguageChange, translateBackend, formatDateTime, formatTime, validateLocale, registerLocale, unregisterLocale, languageTemplate } from "./i18n/index.js";
 import { askText } from "./textPrompt.js";
 import { renderSpansToHtml, parseIrcToHtml, sliceRawIrcText, sliceSpansToRawIrc, escapeHtml, IRC_COLORS } from "./utils/ircColors.js";
+import { reconcileHistoryLog } from "./utils/logReconcile.js";
 import { fetchScriptMenuNodes, renderScriptMenuNodes, bindScriptMenuItems, runScriptMenuNode } from "./scriptMenus.js";
 import { icons } from "./icons.js";
 import { openChannelCentral, closeChannelCentral, refreshChannelCentral, redrawChannelCentral, channelCentralTarget } from "./channelCentral.js";
@@ -1614,15 +1615,21 @@ async function loadBufferHistory(networkId, key) {
     const changed = buf.messages.length !== before.length
       || (buf.messages[0] && before[0] && buf.messages[0].id !== before[0].id);
     if (!changed) return;
-    // The whole scrollback is drawn again, so the scrollbar matches the history. Forcing a rebuild
-    // (not a switch) keeps the reader's place: at the bottom it stays there, scrolled up it stays put.
+    // Reconcile against what is already in #messages-log so opening a channel never wipes and
+    // rebuilds the visible tail rows a second time when full scrollback arrives from the backend.
     const bufKey = `${networkId}/${buf.name}`;
-    if (rendered.log && rendered.log !== "empty" && rendered.log.key === bufKey) {
-      rendered.log = { key: bufKey, count: -1, first: "", last: "" };
+    const plan = reconcileHistoryLog(rendered.log, bufKey, buf.messages, rowSig);
+    if (plan.action === "keep") {
+      rendered.log = plan.nextLog;
+      if (plan.needFill) scheduleLogFill(bufKey);
+    } else if (plan.action === "append") {
+      rendered.log = plan.nextLog;
+      render();
+      if (plan.needFill) scheduleLogFill(bufKey);
     } else {
       invalidateLog();
+      render();
     }
-    render();
   } catch (err) {
     console.warn("get_buffer_history failed:", err);
   }
@@ -2247,42 +2254,10 @@ function activateBuffer(networkId, bufferName) {
   buffer.unread_count = 0;
   buffer.highlight_count = 0;
 
-  paintActiveBuffer(networkId, key);
-  // Sofort rendern (mit nur 120 DOM-Zeilen dauert das wenige Millisekunden)
+  // Render synchronously in a single pass (draws up to FIRST_DRAW_ROWS immediately).
   render();
   const input = document.getElementById("chat-input");
   if (input && !input.disabled) input.focus({ preventScroll: true });
-}
-
-function paintActiveBuffer(networkId, key) {
-  for (const item of document.querySelectorAll("#nav-section .channel-item")) {
-    const on = item.dataset.net === networkId && (item.dataset.buf || "").toLowerCase() === key;
-    item.classList.toggle("active", on);
-    if (on) {
-      item.classList.remove("is-attention", "act-unread", "act-highlight");
-      item.classList.add("act-idle");
-      item.querySelector(".badge")?.remove();
-    }
-  }
-  for (const head of document.querySelectorAll("#nav-section .network-header")) {
-    head.classList.toggle("is-current", head.dataset.net === networkId);
-  }
-  for (const tab of document.querySelectorAll("#switchbar .switchbar-tab")) {
-    const on = tab.dataset.net === networkId && (tab.dataset.buf || "").toLowerCase() === key;
-    tab.classList.toggle("active", on);
-    if (on) {
-      tab.classList.remove("is-attention");
-      tab.querySelector(".switchbar-unread")?.remove();
-      tab.setAttribute("aria-current", "page");
-    } else {
-      tab.removeAttribute("aria-current");
-    }
-  }
-  const buf = state.networks[networkId]?.buffers[key];
-  if (buf) {
-    setText(document.getElementById("topic-title"), buf.name);
-    setText(document.getElementById("status-buffer"), buf.name);
-  }
 }
 
 // Every loaded line is in the DOM, so the scroll height and the scrollbar cover the whole
@@ -2290,7 +2265,7 @@ function paintActiveBuffer(networkId, key) {
 // A buffer switch draws the newest lines at once; the older ones follow in idle-time blocks, so the
 // switch stays fast and the whole history is in the DOM a moment later.
 const FIRST_DRAW_ROWS = 150;
-const FILL_STEP_ROWS = 200;
+const FILL_STEP_ROWS = 700;
 let logFillJob = 0;
 
 const whenIdle = (fn) => (window.requestIdleCallback ? window.requestIdleCallback(fn, { timeout: 200 }) : setTimeout(fn, 16));
@@ -2315,6 +2290,7 @@ function scheduleLogFill(bufKey) {
     log.insertAdjacentHTML("afterbegin", html);
     log.scrollTop = atBottom ? log.scrollHeight : oldTop + (log.scrollHeight - oldHeight);
     cur.drawnFrom = from;
+    if (buf.messages[from]) cur.drawnFirst = rowSig(buf.messages[from]);
     if (from > 0) whenIdle(step);
   };
   whenIdle(step);
@@ -2329,13 +2305,14 @@ function rowSig(msg) {
 function trimTopRows(log, max, scrolledUp) {
   const rows = log.querySelectorAll(":scope > [data-msg-id]");
   const excess = rows.length - max;
-  if (excess <= 0) return;
+  if (excess <= 0) return 0;
   let px = 0;
   for (let i = 0; i < excess; i++) {
     px += rows[i].offsetHeight;
     rows[i].remove();
   }
   if (scrolledUp) log.scrollTop = Math.max(0, log.scrollTop - px);
+  return excess;
 }
 
 function selectedRangeTextIn(container, selRange) {
@@ -2473,8 +2450,23 @@ function updateMessages(activeBuf, wasAtBottom = true) {
     const drawnFrom = prev.drawnFrom ?? 0;
     const droppedDrawn = Math.max(0, droppedFront - drawnFrom);
     const rowsNow = log.querySelectorAll(":scope > [data-msg-id]").length;
-    trimTopRows(log, Math.min(scrollbackLines(), Math.max(0, rowsNow - droppedDrawn)), !isAtBottom);
-    rendered.log = { key: bufKey, count, first, last, drawnFrom: Math.max(0, drawnFrom - droppedFront) };
+    const removed = trimTopRows(log, Math.min(scrollbackLines(), Math.max(0, rowsNow - droppedDrawn)), !isAtBottom);
+    let nextDrawnFrom = Math.max(0, drawnFrom - droppedFront);
+    if (removed > droppedDrawn) {
+      const firstId = log.querySelector(":scope > [data-msg-id]")?.dataset?.msgId;
+      if (firstId !== undefined) {
+        const idx = msgs.findIndex((m) => String(m.id ?? "") === firstId);
+        if (idx >= 0) nextDrawnFrom = idx;
+      }
+    }
+    rendered.log = {
+      key: bufKey,
+      count,
+      first,
+      last,
+      drawnFrom: nextDrawnFrom,
+      drawnFirst: count > nextDrawnFrom ? rowSig(msgs[nextDrawnFrom]) : "",
+    };
     return isAtBottom || switched;
   } else {
     // Redrawn in place: a reader who scrolled up keeps the same distance from the bottom.
@@ -2483,8 +2475,17 @@ function updateMessages(activeBuf, wasAtBottom = true) {
     log.innerHTML = renderMessageRows(msgs.slice(drawnFrom));
     if (!switched && !isAtBottom) {
       log.scrollTop = Math.max(0, log.scrollHeight - log.clientHeight - distFromBottom);
+    } else if (isAtBottom || switched) {
+      log.scrollTop = log.scrollHeight;
     }
-    rendered.log = { key: bufKey, count, first, last, drawnFrom };
+    rendered.log = {
+      key: bufKey,
+      count,
+      first,
+      last,
+      drawnFrom,
+      drawnFirst: count > drawnFrom ? rowSig(msgs[drawnFrom]) : "",
+    };
     if (drawnFrom > 0) scheduleLogFill(bufKey);
   }
   return isAtBottom || switched;
@@ -3331,6 +3332,7 @@ async function handleUserInput(text) {
         }
         if (target && key && isTauri) {
           await invoke("save_fish_key_entry", { network: net.id, target, key: formatFishCommandKey(key) });
+          fishKeyCache.clear();
           await checkActiveBufferFish(true);
           const buf = net.buffers[net.active_buffer];
           if (buf) {
@@ -3354,6 +3356,7 @@ async function handleUserInput(text) {
         const target = args[0] || net.active_buffer;
         if (target && isTauri) {
           await invoke("delete_fish_key_entry", { section: fishSection(net.id, target) });
+          fishKeyCache.clear();
           await checkActiveBufferFish(true);
           const buf = net.buffers[net.active_buffer];
           if (buf) {
@@ -3530,6 +3533,7 @@ function setFishBadge(btn, on, title, mode = null) {
 }
 
 let fishPending = 0;
+const fishKeyCache = new Map();
 
 async function checkActiveBufferFish(force = false) {
   const btn = document.getElementById("btn-topic-fish");
@@ -3552,14 +3556,28 @@ async function checkActiveBufferFish(force = false) {
 
   if (force || state.fishStatusTarget !== targetKey) {
     state.fishStatusTarget = targetKey;
-    state.currentBufferKey = null;
+    if (force) fishKeyCache.delete(targetKey);
+    const hasCached = !force && fishKeyCache.has(targetKey);
     const requestId = ++state.fishStatusRequest;
-    setFishBadge(btn, false, t("fish.checking", { name: activeBuf.name }));
+
+    if (hasCached) {
+      state.currentBufferKey = fishKeyCache.get(targetKey) || null;
+      if (state.currentBufferKey) {
+        const { mode } = parseFishKey(state.currentBufferKey);
+        setFishBadge(btn, true, t("fish.active", { mode: mode.toUpperCase(), name: activeBuf.name }), mode);
+      } else {
+        setFishBadge(btn, false, t("fish.noKey", { name: activeBuf.name }));
+      }
+    } else {
+      state.currentBufferKey = null;
+      setFishBadge(btn, false, t("fish.checking", { name: activeBuf.name }));
+    }
 
     if (isTauri && net) {
-      fishPending = requestId;
+      fishPending = hasCached ? 0 : requestId;
       try {
         const key = await invoke("get_buffer_fish_key", { network: net.id, target: activeBuf.name });
+        fishKeyCache.set(targetKey, key || null);
         const currentNet = state.networks[state.active_network];
         const currentBuffer = currentNet ? currentNet.buffers[currentNet.active_buffer] : null;
         if (requestId !== state.fishStatusRequest) return;
@@ -6164,6 +6182,8 @@ ${t("fishm.importUnreadable", { count: report.unreadable })}` : "");
       done = await invoke("import_blow_ini", { path, apply: true, overwrite, remove: true });
     }
     state.fishKeysList = await invoke("get_fish_keys", {});
+    fishKeyCache.clear();
+    await checkActiveBufferFish(true);
     renderFishModal();
     const statusEl = document.getElementById("fish-quick-status");
     if (statusEl) statusEl.textContent = t(done.removed ? "fishm.importedDeleted" : "fishm.imported", { count: done.added });
@@ -6364,6 +6384,7 @@ function attachFishModalHandlers() {
           await invoke("save_fish_key_entry", { network: state.quickNetwork || state.active_network, target, key: storedKey });
           state.quickNetwork = "";
           state.fishKeysList = await invoke("get_fish_keys", {});
+          fishKeyCache.clear();
           await checkActiveBufferFish(true);
         } catch (e) {
           console.error("Save fish key error:", e);
@@ -6386,6 +6407,7 @@ function attachFishModalHandlers() {
         try {
           await invoke("delete_fish_key_entry", { section: fishSection(state.quickNetwork || state.active_network, target) });
           state.fishKeysList = await invoke("get_fish_keys", {});
+          fishKeyCache.clear();
           await checkActiveBufferFish(true);
         } catch (e) {
           console.error("Delete fish key error:", e);
@@ -6501,6 +6523,7 @@ function attachTableEntryHandlers() {
         try {
           await invoke("delete_fish_key_entry", { section });
           state.fishKeysList = await invoke("get_fish_keys", {});
+          fishKeyCache.clear();
           await checkActiveBufferFish(true);
         } catch (e) {
           console.error("Delete fish key error:", e);
