@@ -110,18 +110,18 @@
   --paper: #000000;
   --line: #3a3a3a;
   --line-dark: #555555;
-  --text: #d0d0d0;
-  --muted: #a8a8a8;
-  --dim: #808080;
-  --stamp: #a0a0a0;
+  --text: #ffffff;
+  --muted: #dadada;
+  --dim: #a8a8a8;
+  --stamp: #c8c8c8;
   --blue: #1f78d1;
   --blue-soft: #1f3a58;
   --hover: #2d2d2d;
   --menu-open: #3a3a3a;
-  --green: #33e033;
-  --red: #ff3b3b;
-  --warning: #e0a63c;
-  --focus: #6db3f2;
+  --green: #40ff40;
+  --red: #ff4d4d;
+  --warning: #ffc04d;
+  --focus: #78c4ff;
   --edge-light: rgba(255, 255, 255, 0.09);
   --edge-shadow: rgba(0, 0, 0, 0.55);
 
@@ -129,15 +129,16 @@
   --sel-fg: #000000;
   --tree-line: #6a6a6a;
   --tree-box: #8a8a8a;
-  --tree-idle: #808080;
-  --tree-unread: #33e5e5;
-  --tree-highlight: #33e033;
-  --ev-join: #33e033;
-  --ev-quit: #ff3b3b;
-  --nick-op: #ff2a2a;
-  --nick-voice: #ffd84a;
-  --nick-half: #ff9a3b;
-  --nick-self: #ff40ff;
+  --tree-idle: #b0b0b0;
+  --tree-unread: #40ffff;
+  --tree-highlight: #40ff40;
+  --ev-join: #40ff40;
+  --ev-quit: #ff4d4d;
+  --nick-op: #ff4545;
+  --nick-voice: #ffe44d;
+  --nick-half: #ffad42;
+  --nick-self: #ff5cff;
+  --nicklist-text: var(--text);
 
   --menu-bg: #202020;
   --dialog: #202020;
@@ -153,13 +154,13 @@
   --scrim: rgba(0, 0, 0, 0.72);
 
   --hl-bg: #1f1b0a;
-  --hl-bar: #d6a444;
+  --hl-bar: #e6b84d;
   --enc-fg: #7fe08a;
   --enc-bg: #0d2412;
   --enc-border: #2f6a3a;
-  --action: #e0a63c;
+  --action: #ffc04d;
 
-  --accent: #6db3f2;
+  --accent: #78c4ff;
 
   /* Toolbar icon palette (dark): phosphor, deep fern, steel, gunmetal-light, sky, deep blue, lemon, ochre. */
   --ic-green: #4fd96b;
@@ -3054,10 +3055,6 @@ input[type="checkbox"] {
   box-shadow: inset 1px 1px var(--edge-shadow), inset -1px -1px var(--edge-light);
 }
 
-.network-header:active .network-name {
-  color: var(--sel-fg);
-  background: var(--sel-bg);
-}
 
 .btn-close-buf:active {
   color: var(--danger-fg);
@@ -3072,10 +3069,6 @@ input[type="checkbox"] {
   background: var(--sel-bg);
 }
 
-.switchbar-tab:active {
-  color: var(--sel-fg);
-  background: var(--sel-bg);
-}
 
 .context-menu-item:not(.is-disabled):active {
   background: var(--menu-open);
@@ -4138,14 +4131,14 @@ input[type="checkbox"] {
   --field: #1a1d23;
   --line: rgba(255, 255, 255, 0.08);
   --line-dark: rgba(255, 255, 255, 0.14);
-  --text: #e6e9ef;
-  --muted: #9aa4b2;
-  --dim: #737d8c;
-  --stamp: #8590a0;
+  --text: #ffffff;
+  --muted: #d6dde6;
+  --dim: #a0aab8;
+  --stamp: #c4cdd8;
   --blue: #0078d4;
   --blue-soft: rgba(76, 194, 255, 0.14);
-  --accent: #4cc2ff;
-  --focus: #4cc2ff;
+  --accent: #5cc8ff;
+  --focus: #5cc8ff;
   --hover: rgba(255, 255, 255, 0.06);
   --menu-open: rgba(255, 255, 255, 0.1);
   --sel-bg: rgba(76, 194, 255, 0.16);
@@ -4198,9 +4191,6 @@ input[type="checkbox"] {
   --fluent-shadow-sm: 0 4px 12px rgba(15, 23, 42, 0.1);
 }
 
-:root[data-style="fluent"] body {
-  -webkit-font-smoothing: antialiased;
-}
 
 :root[data-style="fluent"] .app-menu-bar {
   gap: 2px;
@@ -4358,7 +4348,7 @@ input[type="checkbox"] {
 }
 
 :root[data-style="fluent"] .btn-primary:hover:not(:disabled) {
-  filter: brightness(1.08);
+  box-shadow: inset 0 0 0 99px var(--hover);
 }
 
 :root[data-style="fluent"] .form-input,
@@ -4537,9 +4527,7 @@ input[type="checkbox"] {
   background: transparent;
 }
 
-:root[data-remote-gui="on"] .btn:active:not(:disabled),
-:root[data-remote-gui="on"] .btn-primary:hover:not(:disabled) {
+:root[data-remote-gui="on"] .btn:active:not(:disabled) {
   transform: none !important;
-  filter: none !important;
 }
 
