@@ -529,6 +529,14 @@ function setText(el, value) {
 
 function invalidateLog() {
   rendered.log = null;
+  tailCacheEpoch += 1;
+  tailHtmlCache.clear();
+}
+
+function clearRowCaches() {
+  rowHtmlCache.clear();
+  tailCacheEpoch += 1;
+  tailHtmlCache.clear();
 }
 
 function parseFishKey(value) {
@@ -717,12 +725,12 @@ function mountAppShell() {
       }
     },
     () => {
-      rowHtmlCache.clear();
+      clearRowCaches();
       render();
     }
   );
   setOnColorsChanged(() => {
-    rowHtmlCache.clear();
+    clearRowCaches();
     render();
   });
   applyWorkspaceWidths();
@@ -2238,14 +2246,13 @@ function activateBuffer(networkId, bufferName) {
 
   const leftNet = state.networks[state.active_network];
   const leftBuf = leftNet ? leftNet.buffers[leftNet.active_buffer] : null;
-  if (leftBuf && (leftNet !== net || leftNet.active_buffer !== key) && leftBuf.messages?.length > UI_TAIL_KEEP) {
+  const sameBuffer = leftNet === net && leftBuf === buffer;
+  if (leftBuf && !sameBuffer && leftBuf.messages?.length > UI_TAIL_KEEP) {
     leftBuf.messages = leftBuf.messages.slice(-UI_TAIL_KEEP);
   }
 
   state.active_network = networkId;
   net.active_buffer = key;
-  reportShownBuffer();
-  void loadBufferHistory(networkId, key);
   state.attention.delete(`${networkId}/${key}`);
   readBaseline[`${networkId}/${key}`] = {
     u: buffer._rawUnread !== undefined ? buffer._rawUnread : 0,
@@ -2254,24 +2261,37 @@ function activateBuffer(networkId, bufferName) {
   buffer.unread_count = 0;
   buffer.highlight_count = 0;
 
+  if (!sameBuffer) {
+    reportShownBuffer();
+    void loadBufferHistory(networkId, key);
+  }
+
   // Render synchronously in a single pass (draws up to FIRST_DRAW_ROWS immediately).
-  render();
+  if (!sameBuffer || !rendered.log || typeof rendered.log !== "object" || rendered.log.key !== `${networkId}/${buffer.name}`) {
+    render();
+  } else {
+    updateSidebar();
+    updateSwitchbar();
+  }
   const input = document.getElementById("chat-input");
   if (input && !input.disabled) input.focus({ preventScroll: true });
 }
 
 // Every loaded line is in the DOM, so the scroll height and the scrollbar cover the whole
-// history. The browser skips drawing lines off screen (content-visibility in app.css).
-// A buffer switch draws the newest lines at once; the older ones follow in idle-time blocks, so the
-// switch stays fast and the whole history is in the DOM a moment later.
+// history. A buffer switch draws the newest lines at once; the older ones follow in vsync-aligned
+// transition frames via offscreen DocumentFragment so the switch stays fast and tear-free.
 const FIRST_DRAW_ROWS = 150;
-const FILL_STEP_ROWS = 700;
+const FILL_STEP_ROWS = 1000;
 let logFillJob = 0;
 
-const whenIdle = (fn) => (window.requestIdleCallback ? window.requestIdleCallback(fn, { timeout: 200 }) : setTimeout(fn, 16));
+const scheduleTransitionFrame = (fn) => (
+  document.visibilityState === "visible" && typeof window.requestAnimationFrame === "function"
+    ? window.requestAnimationFrame(fn)
+    : setTimeout(fn, 16)
+);
 
-// Draws the older lines of the shown buffer above the drawn ones, block by block. A new draw of the log
-// or another buffer ends the job. The rows on screen stay where they are; at the bottom it stays there.
+// Draws the older lines of the shown buffer above the drawn ones in vsync-aligned batches.
+// A new draw of the log or another buffer cancels the job.
 function scheduleLogFill(bufKey) {
   const job = ++logFillJob;
   const step = () => {
@@ -2284,16 +2304,18 @@ function scheduleLogFill(bufKey) {
     if (!buf || `${state.active_network}/${buf.name}` !== bufKey) return;
     const from = Math.max(0, cur.drawnFrom - FILL_STEP_ROWS);
     const html = renderMessageRows(buf.messages.slice(from, cur.drawnFrom));
+    const tpl = document.createElement("template");
+    tpl.innerHTML = html;
     const oldHeight = log.scrollHeight;
     const oldTop = log.scrollTop;
     const atBottom = oldHeight - oldTop - log.clientHeight < 80;
-    log.insertAdjacentHTML("afterbegin", html);
+    log.prepend(tpl.content);
     log.scrollTop = atBottom ? log.scrollHeight : oldTop + (log.scrollHeight - oldHeight);
     cur.drawnFrom = from;
     if (buf.messages[from]) cur.drawnFirst = rowSig(buf.messages[from]);
-    if (from > 0) whenIdle(step);
+    if (from > 0) scheduleTransitionFrame(step);
   };
-  whenIdle(step);
+  scheduleTransitionFrame(step);
 }
 
 function rowSig(msg) {
@@ -2469,14 +2491,24 @@ function updateMessages(activeBuf, wasAtBottom = true) {
     };
     return isAtBottom || switched;
   } else {
-    // Redrawn in place: a reader who scrolled up keeps the same distance from the bottom.
-    const distFromBottom = log.scrollHeight - log.scrollTop - log.clientHeight;
+    // Redrawn in place: defer scrollTop update until the end of render() so layout runs once.
+    const distFromBottom = !switched && !isAtBottom ? (log.scrollHeight - log.scrollTop - log.clientHeight) : 0;
     const drawnFrom = Math.max(0, count - FIRST_DRAW_ROWS);
-    log.innerHTML = renderMessageRows(msgs.slice(drawnFrom));
+    const drawnFirst = count > drawnFrom ? rowSig(msgs[drawnFrom]) : "";
+    const tailKey = `${tailCacheEpoch}|${bufKey}|${drawnFirst}|${last}|${count - drawnFrom}|${state.nickColors ? 1 : 0}|${activeBuf.lists_hash ?? ""}`;
+    let tailHtml = tailHtmlCache.get(tailKey);
+    if (tailHtml === undefined) {
+      tailHtml = renderMessageRows(msgs.slice(drawnFrom));
+      if (tailHtmlCache.size >= TAIL_CACHE_MAX) tailHtmlCache.delete(tailHtmlCache.keys().next().value);
+    } else {
+      tailHtmlCache.delete(tailKey);
+    }
+    tailHtmlCache.set(tailKey, tailHtml);
+    log.innerHTML = tailHtml;
     if (!switched && !isAtBottom) {
-      log.scrollTop = Math.max(0, log.scrollHeight - log.clientHeight - distFromBottom);
-    } else if (isAtBottom || switched) {
-      log.scrollTop = log.scrollHeight;
+      pendingRestores.push(() => {
+        log.scrollTop = Math.max(0, log.scrollHeight - log.clientHeight - distFromBottom);
+      });
     }
     rendered.log = {
       key: bufKey,
@@ -2484,7 +2516,7 @@ function updateMessages(activeBuf, wasAtBottom = true) {
       first,
       last,
       drawnFrom,
-      drawnFirst: count > drawnFrom ? rowSig(msgs[drawnFrom]) : "",
+      drawnFirst,
     };
     if (drawnFrom > 0) scheduleLogFill(bufKey);
   }
@@ -2556,6 +2588,9 @@ function renderMessageRows(list) {
 // every IRC colour code. Bounded: dropped wholesale when full.
 const rowHtmlCache = new Map();
 const ROW_CACHE_MAX = 4000;
+const tailHtmlCache = new Map();
+const TAIL_CACHE_MAX = 24;
+let tailCacheEpoch = 0;
 
 // The text of a system line in the active language. A line without an event, or with an event
 // this version does not know, keeps the text the backend wrote.
@@ -4720,7 +4755,7 @@ function saveAppOptions(opts) {
   void applyPythonSettings();
   void applyQueryAutoKeyxSetting();
   void applyMinimizeToTraySetting();
-  rowHtmlCache.clear();
+  clearRowCaches();
   render();
   if (typeof rssManager !== "undefined") {
     rssManager.render();
@@ -6692,7 +6727,7 @@ mountAppShell();
 onLanguageChange(() => {
   applyI18n(document);
   for (const key of Object.keys(rendered)) rendered[key] = null;
-  rowHtmlCache.clear();
+  clearRowCaches();
   render();
   renderModal();
   redrawChannelCentral();
