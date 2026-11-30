@@ -1,7 +1,7 @@
 import { test, expect } from "@playwright/test";
 
-async function openTauriUi(page, { locked = false, history = 0 } = {}) {
-  await page.addInitScript(({ locked, history }) => {
+async function openTauriUi(page, { locked = false, history = 0, second = false } = {}) {
+  await page.addInitScript(({ locked, history, second }) => {
     const callbacks = {};
     const listeners = new Map();
     const state = {
@@ -67,6 +67,9 @@ async function openTauriUi(page, { locked = false, history = 0 } = {}) {
     }));
     // The app shows the newest 200 lines at first; older ones come with get_buffer_history.
     state.networks.local.buffers["#room"].messages = store.history.slice(-200);
+    if (second) {
+      state.networks.local.buffers["#other"] = { name: "#other", is_channel: true, topic: "Other", users: {}, messages: [], unread_count: 0, highlight_count: 0, topic_set_by: null, topic_history: [], channel_flags: "", channel_key: null, channel_limit: null, bans: [], excepts: [], invites: [] };
+    }
     window.__testTauri = { calls: [], state, listeners, store };
     window.__TAURI_INTERNALS__ = {
       callbacks,
@@ -139,7 +142,7 @@ async function openTauriUi(page, { locked = false, history = 0 } = {}) {
         listeners.delete(event);
       },
     };
-  }, { locked, history });
+  }, { locked, history, second });
   await page.goto("/");
   if (locked) return;
   await expect(page.locator("#chat-input")).toBeVisible();
@@ -263,4 +266,19 @@ test("the scrollbar covers the whole history and every line can be scrolled to",
   const top = await view(0);
   expect(top.topText).toContain("history line 0");
   expect(Math.abs(top.height - bottom.height) / bottom.height).toBeLessThan(0.02);
+});
+
+test("switching away and back lands on the newest line", async ({ page }) => {
+  await openTauriUi(page, { history: 1500, second: true });
+  await page.addStyleTag({ content: ".messages-log { font-size: 15px; }" });
+  const gap = () => page.evaluate(() => {
+    const log = document.getElementById("messages-log");
+    return log.scrollHeight - log.clientHeight - log.scrollTop;
+  });
+  await page.evaluate(() => { document.getElementById("messages-log").scrollTop = 4000; });
+  await page.locator("#nav-section .channel-item", { hasText: "other" }).first().click();
+  await expect(page.locator("#topic-title")).toHaveText("#other");
+  await page.locator("#nav-section .channel-item", { hasText: "room" }).first().click();
+  await expect(page.locator("#topic-title")).toHaveText("#room");
+  await expect.poll(gap, { timeout: 3000 }).toBeLessThan(3);
 });
