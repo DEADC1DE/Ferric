@@ -1606,11 +1606,22 @@ async function loadBufferHistory(networkId, key) {
       if (m.clock === undefined) m.clock = formatClock(m.timestamp);
     }
 
+    const before = buf.messages || [];
     buf.messages = [...history, ...later]
       .sort((a, b) => (a.timestamp || 0) - (b.timestamp || 0))
       .slice(-limit);
-    // The whole scrollback is drawn again, so the scrollbar matches the history.
-    invalidateLog();
+    // Nothing new: the list on screen is already right, so it is not drawn again.
+    const changed = buf.messages.length !== before.length
+      || (buf.messages[0] && before[0] && buf.messages[0].id !== before[0].id);
+    if (!changed) return;
+    // The whole scrollback is drawn again, so the scrollbar matches the history. Forcing a rebuild
+    // (not a switch) keeps the reader's place: at the bottom it stays there, scrolled up it stays put.
+    const bufKey = `${networkId}/${buf.name}`;
+    if (rendered.log && rendered.log !== "empty" && rendered.log.key === bufKey) {
+      rendered.log = { key: bufKey, count: -1, first: "", last: "" };
+    } else {
+      invalidateLog();
+    }
     render();
   } catch (err) {
     console.warn("get_buffer_history failed:", err);
@@ -2429,7 +2440,12 @@ function updateMessages(activeBuf, wasAtBottom = true) {
     const rowsNow = log.querySelectorAll(":scope > [data-msg-id]").length;
     trimTopRows(log, Math.min(scrollbackLines(), Math.max(0, rowsNow - droppedFront)), !isAtBottom);
   } else {
+    // Redrawn in place: a reader who scrolled up keeps the same distance from the bottom.
+    const distFromBottom = log.scrollHeight - log.scrollTop - log.clientHeight;
     log.innerHTML = renderMessageRows(msgs);
+    if (!switched && !isAtBottom) {
+      log.scrollTop = Math.max(0, log.scrollHeight - log.clientHeight - distFromBottom);
+    }
   }
 
   rendered.log = { key: bufKey, count, first, last };
