@@ -1,11 +1,12 @@
 {
-  "name": "ferric-ui",
+  "name": "ui",
   "private": true,
   "version": "0.1.6",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "vite build",
+    "lint": "node scripts/lint.mjs",
     "test": "node --test src/*.test.js src/utils/*.test.js src/i18n/*.test.js",
     "test:browser": "playwright test",
     "check:i18n": "node scripts/check-i18n.mjs",

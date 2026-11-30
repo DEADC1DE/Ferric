@@ -1,0 +1,14 @@
+{
+  "name": "ferric",
+  "private": true,
+  "workspaces": [
+    "ui"
+  ],
+  "scripts": {
+    "dev": "bun run --cwd ui dev -- --port 3000 --host 0.0.0.0",
+    "build": "bun run --cwd ui build",
+    "lint": "bun run --cwd ui lint",
+    "test": "bun run --cwd ui test",
+    "preview": "bun run --cwd ui preview -- --port 3000 --host 0.0.0.0"
+  }
+}

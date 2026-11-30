@@ -1,15 +1,16 @@
 import { defineConfig } from "vite";
 
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
   clearScreen: false,
   server: {
     port: 5173,
     strictPort: true,
+    allowedHosts: true,
   },
-  envPrefix: ["VITE_", "TAURI_"],
+  envPrefix: ["VITE_"],
   build: {
     target: "esnext",
-    minify: !process.env.TAURI_DEBUG ? "esbuild" : false,
-    sourcemap: !!process.env.TAURI_DEBUG,
+    minify: mode === "development" ? false : "esbuild",
+    sourcemap: mode === "development",
   },
-});
+}));
