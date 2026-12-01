@@ -182,9 +182,14 @@ function createMockClassList(initial = []) {
 
 test("updateSidebarInPlace mutates only dirty nodes and caches signatures", () => {
   const netStateEl = { classList: createMockClassList(["is-on"]), title: "Connected" };
+  const nameEl = { textContent: "old name" };
   const headEl = {
     classList: createMockClassList(["is-current"]),
-    querySelector: (sel) => (sel === ".net-state" ? netStateEl : null),
+    querySelector: (sel) => {
+      if (sel === ".net-state") return netStateEl;
+      if (sel === ".network-name") return nameEl;
+      return null;
+    },
   };
 
   let badgeEl = null;
@@ -226,7 +231,8 @@ test("updateSidebarInPlace mutates only dirty nodes and caches signatures", () =
 
   // First pass initializes _sig on both header and item
   assert.equal(updateSidebarInPlace(networks, state, headerMap, itemMap, "en", t, mockDoc), 2);
-  assert.equal(headEl._sig, "1|0|1|en");
+  assert.equal(headEl._sig, "1|0|1|en|libera");
+  assert.equal(nameEl.textContent, "libera");
   assert.equal(itemEl._sig, "1|0|0|0");
 
   // Second pass with identical state skips both in O(1) via _sig cache
@@ -254,6 +260,11 @@ test("updateSidebarInPlace mutates only dirty nodes and caches signatures", () =
   assert.equal(updateSidebarInPlace(networks, state, headerMap, itemMap, "en", t, mockDoc), 1);
   assert.equal(badgeEl, null);
   assert.equal(itemEl.classList.contains("act-idle"), true);
+
+  networks[0].label = "Libera Chat";
+  assert.equal(updateSidebarInPlace(networks, state, headerMap, itemMap, "en", t, mockDoc), 1);
+  assert.equal(nameEl.textContent, "Libera Chat");
+  assert.equal(headEl._sig, "1|1|1|en|Libera Chat");
 });
 
 test("updateSwitchbarInPlace updates tabs in-place and skips unchanged signatures", () => {
