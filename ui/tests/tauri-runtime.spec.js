@@ -393,3 +393,27 @@ test("sidebar and switchbar update unread badges in-place while preserving DOM n
   expect(checkInPlace.switchbarSig).toBe("0|0|1|4");
 });
 
+
+test("/PERF reports the timing of the last channel switch", async ({ page }) => {
+  await openTauriUi(page, { second: true });
+  await page.locator('.channel-item[data-buf="#other"]').click();
+  await expect(page.locator("#topic-title")).toHaveText("#other");
+  const input = page.locator("#chat-input");
+  await input.fill("/PERF");
+  await input.press("Enter");
+  await expect(page.locator("#messages-log")).toContainText("6. [Channel Switch] last:");
+  await expect(page.locator("#messages-log")).toContainText("switches: 1");
+});
+
+test("nicks without a mode prefix start at the left edge, prefixed nicks shift right", async ({ page }) => {
+  await openTauriUi(page);
+  const alice = page.locator('.nick-item[data-nick="Alice"]');
+  const tester = page.locator('.nick-item[data-nick="Tester"]');
+  const aliceRow = await alice.boundingBox();
+  const aliceName = await alice.locator(".nick-name").boundingBox();
+  const testerName = await tester.locator(".nick-name").boundingBox();
+  // Only the row padding sits in front of a nick without a prefix.
+  expect(aliceName.x - aliceRow.x).toBeLessThan(8);
+  // A prefixed nick starts after its prefix column.
+  expect(testerName.x).toBeGreaterThan(aliceName.x + 5);
+});
