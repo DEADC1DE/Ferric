@@ -4133,49 +4133,65 @@ input[type="checkbox"] {
    ========================================================================== */
 
 :root[data-style="fluent"] {
-  --sans: "Segoe UI Variable", "Segoe UI", "Inter", "Ubuntu", "Cantarell", "Noto Sans", system-ui, sans-serif;
-  --mono: "Cascadia Code", "Cascadia Mono", "JetBrains Mono", "Ubuntu Mono", Consolas, monospace;
-  --font-mono: var(--mono);
+  --bg: #0b0c0d;
+  --surface: #141618;
+  --panel: #1a1d20;
+  --border: rgba(255, 255, 255, 0.08);
+  --ink: #e2e8f0;
+  --font-sans: "Inter", "Segoe UI Variable", "Segoe UI", "Ubuntu", "Cantarell", "Noto Sans", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", "Cascadia Code", "Cascadia Mono", "Ubuntu Mono", Consolas, monospace;
+  --sans: var(--font-sans);
+  --mono: var(--font-mono);
   --fluent-ease: cubic-bezier(0.2, 0, 0, 1);
-  --fluent-radius-sm: 5px;
+  --fluent-radius-sm: 6px;
   --fluent-radius-md: 8px;
 }
 
 :root[data-style="fluent"][data-theme="dark"] {
-  --chrome: #1c1f24;
-  --chrome-light: #23272e;
-  --sidebar: #16191d;
-  --paper: #111317;
-  --field: #1a1d23;
+  --bg: #0b0c0d;
+  --surface: #141618;
+  --panel: #1a1d20;
+  --border: rgba(255, 255, 255, 0.08);
+  --ink: #e2e8f0;
+  --chrome: #141618;
+  --chrome-light: #1a1d20;
+  --sidebar: #141618;
+  --paper: #0b0c0d;
+  --field: #141618;
   --line: rgba(255, 255, 255, 0.08);
   --line-dark: rgba(255, 255, 255, 0.14);
-  --text: #ffffff;
-  --muted: #d6dde6;
-  --dim: #a0aab8;
-  --stamp: #c4cdd8;
-  --blue: #0078d4;
-  --blue-soft: rgba(76, 194, 255, 0.14);
-  --accent: #5cc8ff;
-  --focus: #5cc8ff;
+  --text: #e2e8f0;
+  --muted: #64748b;
+  --dim: #64748b;
+  --stamp: #64748b;
+  --blue: #38bdf8;
+  --blue-soft: rgba(56, 189, 248, 0.14);
+  --accent: #38bdf8;
+  --focus: #38bdf8;
   --hover: rgba(255, 255, 255, 0.06);
   --menu-open: rgba(255, 255, 255, 0.1);
-  --sel-bg: rgba(76, 194, 255, 0.16);
-  --sel-fg: #ffffff;
-  --menu-bg: #23272f;
-  --dialog: #21252c;
-  --dialog-title: #1b1e24;
+  --sel-bg: #38bdf8;
+  --sel-fg: #0b0c0d;
+  --menu-bg: #1a1d20;
+  --dialog: #1a1d20;
+  --dialog-title: #141618;
   --ctl-bg: rgba(255, 255, 255, 0.06);
-  --ctl-border: rgba(255, 255, 255, 0.14);
-  --ctl-hover: rgba(255, 255, 255, 0.11);
-  --ctl-primary-border: rgba(76, 194, 255, 0.55);
-  --scrim: rgba(8, 10, 14, 0.55);
-  --edge-light: rgba(255, 255, 255, 0.07);
-  --edge-shadow: rgba(0, 0, 0, 0.35);
-  --fluent-shadow-lg: 0 10px 24px rgba(0, 0, 0, 0.42);
-  --fluent-shadow-sm: 0 4px 12px rgba(0, 0, 0, 0.32);
+  --ctl-border: rgba(255, 255, 255, 0.12);
+  --ctl-hover: rgba(255, 255, 255, 0.1);
+  --ctl-primary-border: rgba(56, 189, 248, 0.55);
+  --scrim: rgba(8, 10, 14, 0.65);
+  --edge-light: rgba(255, 255, 255, 0.06);
+  --edge-shadow: rgba(0, 0, 0, 0.4);
+  --fluent-shadow-lg: 0 12px 28px rgba(0, 0, 0, 0.5);
+  --fluent-shadow-sm: 0 4px 12px rgba(0, 0, 0, 0.35);
 }
 
 :root[data-style="fluent"][data-theme="light"] {
+  --bg: #ffffff;
+  --surface: #f3f5f8;
+  --panel: #f8fafc;
+  --border: rgba(15, 23, 42, 0.09);
+  --ink: #1b2028;
   --chrome: #f3f5f8;
   --chrome-light: #f9fafc;
   --sidebar: #eef1f5;
@@ -4193,8 +4209,8 @@ input[type="checkbox"] {
   --focus: #0067c0;
   --hover: rgba(15, 23, 42, 0.05);
   --menu-open: rgba(15, 23, 42, 0.09);
-  --sel-bg: rgba(0, 103, 192, 0.12);
-  --sel-fg: #0f172a;
+  --sel-bg: #0067c0;
+  --sel-fg: #ffffff;
   --menu-bg: #fcfdff;
   --dialog: #f7f8fa;
   --dialog-title: #eef1f5;
@@ -4209,15 +4225,43 @@ input[type="checkbox"] {
   --fluent-shadow-sm: 0 4px 12px rgba(15, 23, 42, 0.1);
 }
 
+.app-brand {
+  display: none;
+}
+
+.topic-sep {
+  color: var(--muted);
+  margin: 0 6px;
+}
+
+:root[data-style="fluent"] .app-brand {
+  display: inline-flex;
+  align-items: center;
+  font-weight: 800;
+  font-size: 1.15rem;
+  letter-spacing: -0.05em;
+  color: var(--text);
+  margin-right: 12px;
+  user-select: none;
+}
+
+:root[data-style="fluent"] .toolbar-product {
+  display: none;
+}
+
 :root[data-style="fluent"] .app-menu-bar {
-  gap: 2px;
-  padding: 2px 6px;
+  height: 44px;
+  min-height: 44px;
+  flex: 0 0 44px;
+  gap: 4px;
+  padding: 0 16px;
+  background: var(--chrome);
   border-bottom: 1px solid var(--line);
 }
 
 :root[data-style="fluent"] .menu-dropdown > summary {
   border-radius: var(--fluent-radius-sm);
-  padding: 4px 9px;
+  padding: 5px 10px;
 }
 
 :root[data-style="fluent"] .menu-popover,
@@ -4235,9 +4279,11 @@ input[type="checkbox"] {
 }
 
 :root[data-style="fluent"] .app-toolbar {
-  padding: 4px 8px;
-  gap: 3px;
+  padding: 4px 16px;
+  gap: 4px;
+  background: var(--chrome);
   border-bottom: 1px solid var(--line);
+  box-shadow: none;
 }
 
 :root[data-style="fluent"] .toolbar-button {
@@ -4255,20 +4301,112 @@ input[type="checkbox"] {
   background-color: var(--paper);
 }
 
+:root[data-style="fluent"] .messages-log {
+  padding: 16px 20px;
+}
+
+:root[data-style="fluent"] .msg-time {
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+}
+
+:root[data-style="fluent"] .msg-sender {
+  font-weight: 700;
+  color: var(--accent);
+}
+
 :root[data-style="fluent"] .chat-input {
+  width: 100%;
+  background: var(--chrome);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 10px 12px;
+  height: auto;
+  min-height: 38px;
+  color: var(--text);
+  resize: none;
+}
+
+:root[data-style="fluent"] .chat-input:focus {
+  border-color: var(--focus);
+  box-shadow: 0 0 0 1px var(--focus);
+}
+
+:root[data-style="fluent"] .sidebar {
+  background: var(--sidebar);
+  border-right: 1px solid var(--line);
+  box-shadow: none;
+}
+
+:root[data-style="fluent"] .nav-section {
+  padding: 12px;
+}
+
+:root[data-style="fluent"] .tree-net:not(.is-collapsed) > .network-header::after,
+:root[data-style="fluent"] .channel-item::before,
+:root[data-style="fluent"] .channel-item::after,
+:root[data-style="fluent"] .chan-icon,
+:root[data-style="fluent"] .tree-twisty {
+  display: none;
+}
+
+:root[data-style="fluent"] .tree-children {
+  margin-left: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+:root[data-style="fluent"] .nicklist {
+  background: var(--sidebar);
+  border-left: 1px solid var(--line);
+  box-shadow: none;
+}
+
+:root[data-style="fluent"] .sidebar-heading {
+  border-bottom: 1px solid var(--line);
+  box-shadow: none;
+}
+
+:root[data-style="fluent"] .nicklist-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 12px 4px;
+  height: auto;
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+  font-weight: 700;
+  background: transparent;
+  border-bottom: 0;
+  box-shadow: none;
+}
+
+:root[data-style="fluent"] .nicklist-items {
+  padding: 4px 12px 12px;
+  font-size: 0.85rem;
+}
+
+:root[data-style="fluent"] .topic-bar {
+  height: 48px;
+  min-height: 48px;
+  padding: 0 20px;
+  background: var(--paper);
+  border-bottom: 1px solid var(--line);
+  box-shadow: none;
+}
+
+:root[data-style="fluent"] .active-title {
+  font-size: 0.95rem;
+  font-weight: 700;
   color: var(--text);
 }
 
-:root[data-style="fluent"] .sidebar,
-:root[data-style="fluent"] .nicklist {
-  background: var(--sidebar);
-}
-
-:root[data-style="fluent"] .sidebar-heading,
-:root[data-style="fluent"] .nicklist-header,
-:root[data-style="fluent"] .topic-bar {
-  border-bottom: 1px solid var(--line);
-  box-shadow: none;
+:root[data-style="fluent"] .topic-text {
+  color: var(--muted);
 }
 
 :root[data-style="fluent"] .toolbar-rss {
@@ -4288,53 +4426,101 @@ input[type="checkbox"] {
 }
 
 :root[data-style="fluent"] .app-status {
-  height: 22px;
-  min-height: 22px;
-  flex: 0 0 22px;
+  height: 24px;
+  min-height: 24px;
+  flex: 0 0 24px;
+  border-top: 1px solid var(--line);
+  background: var(--chrome);
+  padding: 0 12px;
+  font-size: 0.7rem;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
   box-shadow: none;
 }
 
-:root[data-style="fluent"] .network-header,
-:root[data-style="fluent"] .channel-item,
+:root[data-style="fluent"] .status-cell {
+  border: 0;
+  box-shadow: none;
+  color: var(--muted);
+}
+
+:root[data-style="fluent"] .network-header {
+  position: relative;
+  margin: 6px 0 6px;
+  padding: 4px 6px;
+  height: auto;
+  border-radius: var(--fluent-radius-sm);
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+  font-weight: 700;
+}
+
+:root[data-style="fluent"] .network-header .network-name {
+  padding: 0;
+}
+
+:root[data-style="fluent"] .channel-item {
+  position: relative;
+  margin: 0;
+  padding: 6px 8px;
+  height: auto;
+  border-radius: 6px;
+  font-size: 0.9rem;
+  color: var(--text);
+  transition: background 0.18s var(--fluent-ease), color 0.18s var(--fluent-ease);
+}
+
+:root[data-style="fluent"] .channel-item:hover {
+  background: var(--line);
+}
+
+:root[data-style="fluent"] .channel-item .chan-label {
+  padding: 0;
+  background: transparent;
+  color: inherit;
+}
+
 :root[data-style="fluent"] .nick-item {
   position: relative;
-  margin: 1px 6px;
-  border-radius: var(--fluent-radius-sm);
+  margin: 0;
+  padding: 4px 4px;
+  height: auto;
+  border-radius: 4px;
+  color: var(--muted);
+}
+
+:root[data-style="fluent"] .nick-item .nick-name {
+  color: inherit;
 }
 
 :root[data-style="fluent"] .network-header.is-current .network-name {
   color: var(--accent);
-  font-weight: 400;
+  font-weight: 700;
   text-decoration: none;
 }
 
 :root[data-style="fluent"] .channel-item.active,
 :root[data-style="fluent"] .network-header.is-status-active {
-  background: var(--sel-bg);
+  background: var(--accent);
   color: var(--sel-fg);
-  border-radius: var(--fluent-radius-sm);
+  font-weight: 600;
+  border-radius: 6px;
 }
 
+:root[data-style="fluent"] .channel-item.active .chan-label,
 :root[data-style="fluent"] .network-header.is-status-active .network-name {
   color: var(--sel-fg);
   background: transparent;
 }
 
-:root[data-style="fluent"] .channel-item.active::before,
-:root[data-style="fluent"] .network-header.is-status-active::before {
-  content: "";
-  position: absolute;
-  left: 0;
-  top: 5px;
-  bottom: 5px;
-  width: 3px;
-  border-radius: 3px;
-  background: var(--accent);
-}
-
 :root[data-style="fluent"] .switchbar {
-  padding: 4px 8px;
+  padding: 4px 12px;
   gap: 4px;
+  background: var(--chrome);
+  border-top: 1px solid var(--line);
 }
 
 :root[data-style="fluent"] .switchbar-tab {
@@ -4343,22 +4529,24 @@ input[type="checkbox"] {
 }
 
 :root[data-style="fluent"] .switchbar-tab.active {
-  background: var(--sel-bg);
+  background: var(--blue-soft);
   border-color: var(--line-dark);
+  color: var(--accent);
 }
 
 :root[data-style="fluent"] .input-area {
-  margin: 6px 8px;
-  padding: 6px 10px;
-  border: 1px solid var(--line-dark);
-  border-radius: 6px;
-  background: var(--field);
-  box-shadow: inset 0 -1px 0 var(--line-dark);
+  margin: 0;
+  padding: 14px 20px;
+  border: 0;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+  background: var(--paper);
+  box-shadow: none;
 }
 
 :root[data-style="fluent"] .input-area:focus-within {
-  border-color: var(--focus);
-  box-shadow: inset 0 -2px 0 var(--focus);
+  border-color: var(--line);
+  box-shadow: none;
 }
 
 :root[data-style="fluent"] .modal-card,
