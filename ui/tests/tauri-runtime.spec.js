@@ -331,3 +331,65 @@ test("switching away and back lands on the newest line", async ({ page }) => {
   await expect(page.locator(".msg-row")).toHaveCount(1500);
   await expect.poll(gap, { timeout: 3000 }).toBeLessThan(3);
 });
+
+test("sidebar and switchbar update unread badges in-place while preserving DOM node identity", async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem("ferric-switchbar", "on");
+  });
+  await openTauriUi(page, { second: true });
+
+  // Capture initial DOM node references and trigger a background unread message on #other
+  await page.evaluate(() => {
+    window.__otherSidebarNode = document.querySelector('#nav-section .channel-item[data-buf="#other"]');
+    window.__otherSwitchbarNode = document.querySelector('#switchbar .switchbar-tab[data-buf="#other"]');
+    const { state, listeners } = window.__testTauri;
+    const otherBuf = state.networks.local.buffers["#other"];
+    otherBuf.unread_count = 4;
+    otherBuf.highlight_count = 1;
+    otherBuf.messages.push({
+      id: state.next_msg_id++,
+      sender: "Alice",
+      text: "ping in #other",
+      spans: [],
+      is_notice: false,
+      is_action: false,
+      is_encrypted: false,
+      is_highlight: true,
+      timestamp: Date.now(),
+    });
+    state.revision++;
+    listeners.get("irc-event")({
+      event: "irc-event",
+      id: 3,
+      payload: {
+        type: "Message",
+        payload: {
+          network: "local",
+          target: "#other",
+          sender: "Alice",
+          text: "ping in #other",
+          is_notice: false,
+        },
+      },
+    });
+  });
+
+  await expect(page.locator('#nav-section .channel-item[data-buf="#other"] .badge.highlight')).toHaveText("4");
+  await expect(page.locator('#switchbar .switchbar-tab[data-buf="#other"] .switchbar-unread')).toHaveText("4");
+
+  const checkInPlace = await page.evaluate(() => {
+    const sidebarNode = document.querySelector('#nav-section .channel-item[data-buf="#other"]');
+    const switchbarNode = document.querySelector('#switchbar .switchbar-tab[data-buf="#other"]');
+    return {
+      sameSidebarNode: sidebarNode === window.__otherSidebarNode,
+      sameSwitchbarNode: switchbarNode === window.__otherSwitchbarNode,
+      sidebarSig: sidebarNode?._sig,
+      switchbarSig: switchbarNode?._sig,
+    };
+  });
+  expect(checkInPlace.sameSidebarNode).toBe(true);
+  expect(checkInPlace.sameSwitchbarNode).toBe(true);
+  expect(checkInPlace.sidebarSig).toBe("0|0|4|1");
+  expect(checkInPlace.switchbarSig).toBe("0|0|1|4");
+});
+
