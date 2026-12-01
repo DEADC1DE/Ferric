@@ -933,6 +933,30 @@ fn set_webview_low_memory(_window: &tauri::WebviewWindow, low: bool) {
     WEBVIEW_MEMORY_APPLIED_LOW.store(low, Ordering::Relaxed);
 }
 
+/// WebView2's own find bar (Ctrl+F and its options menu) cannot be styled.
+/// The app draws its own. Other browser shortcuts such as reload and print go with it.
+#[cfg(target_os = "windows")]
+fn disable_browser_find(window: &tauri::WebviewWindow) {
+    let _ = window.with_webview(|webview| {
+        use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Settings3;
+        use windows_core::Interface;
+        unsafe {
+            let Ok(core) = webview.controller().CoreWebView2() else {
+                return;
+            };
+            let Ok(settings) = core.Settings() else {
+                return;
+            };
+            if let Ok(settings3) = settings.cast::<ICoreWebView2Settings3>() {
+                let _ = settings3.SetAreBrowserAcceleratorKeysEnabled(false);
+            }
+        }
+    });
+}
+
+#[cfg(not(target_os = "windows"))]
+fn disable_browser_find(_window: &tauri::WebviewWindow) {}
+
 fn restore_main_window(app: &tauri::AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         set_webview_low_memory(&window, false);
@@ -3216,6 +3240,9 @@ async fn main() {
                 run_lifecycle_event(&start_state, Some(&start_handle), None, "start", String::new()).await;
             });
             app.manage(state);
+            if let Some(window) = app.get_webview_window("main") {
+                disable_browser_find(&window);
+            }
             Ok(())
         })
         .on_window_event(|window, event| {
