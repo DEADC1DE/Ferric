@@ -672,6 +672,17 @@ function mountAppShell() {
           </div>
         </header>
 
+        <form id="log-find" class="log-find" hidden>
+          <input id="log-find-input" class="log-find-input" type="search" autocomplete="off" spellcheck="false" placeholder="Find" data-i18n-placeholder="find.placeholder" aria-label="Find" data-i18n-aria-label="find.placeholder" />
+          <span id="log-find-count" class="log-find-count"></span>
+          <button type="button" class="log-find-btn" data-find="prev" title="Previous" data-i18n-title="find.prev" aria-label="Previous" data-i18n-aria-label="find.prev">↑</button>
+          <button type="button" class="log-find-btn" data-find="next" title="Next" data-i18n-title="find.next" aria-label="Next" data-i18n-aria-label="find.next">↓</button>
+          <button type="button" class="log-find-btn log-find-toggle" data-find="case" aria-pressed="false" title="Match case" data-i18n-title="find.case" aria-label="Match case" data-i18n-aria-label="find.case">Aa</button>
+          <button type="button" class="log-find-btn log-find-toggle" data-find="word" aria-pressed="false" title="Whole word" data-i18n-title="find.word" aria-label="Whole word" data-i18n-aria-label="find.word">ab</button>
+          <button type="button" class="log-find-btn log-find-toggle" data-find="re" aria-pressed="false" title="Regular expression" data-i18n-title="find.re" aria-label="Regular expression" data-i18n-aria-label="find.re">.*</button>
+          <button type="button" class="log-find-btn log-find-close" data-find="close" title="Close" data-i18n-title="find.close" aria-label="Close" data-i18n-aria-label="find.close">×</button>
+        </form>
+
         <div id="messages-log" class="messages-log" aria-live="polite">
           <div class="empty-state" data-i18n="ws.noServer">No server connected</div>
         </div>
@@ -1091,6 +1102,7 @@ function attachStaticHandlers() {
 
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape") {
+      if (closeLogFind()) return;
       document.querySelectorAll(".menu-dropdown[open]").forEach((menu) => { menu.open = false; });
       if (state.showOptionsModal) closeOptionsModal();
       if (state.showNotesModal) closeNotesModal();
@@ -1121,7 +1133,17 @@ function attachStaticHandlers() {
       event.preventDefault();
       scriptEditor.open();
     }
+    const findKey = (event.ctrlKey || event.metaKey) && !event.altKey && event.code === "KeyF";
+    const inScriptEditor = event.target instanceof Element && event.target.closest("#script-editor-root");
+    if (findKey && !inScriptEditor && !event.defaultPrevented) {
+      event.preventDefault();
+      openLogFind();
+    } else if (!inScriptEditor && !event.altKey && !event.ctrlKey && !event.metaKey && event.key === "F3" && isLogFindOpen()) {
+      event.preventDefault();
+      stepLogFind(event.shiftKey ? -1 : 1);
+    }
   });
+  bindLogFind();
 
   document.querySelectorAll("[data-menu-action]").forEach((item) => {
     item.addEventListener("click", () => {
@@ -1913,6 +1935,131 @@ async function syncOnce() {
   }
 }
 
+const logFind = { index: 0, case: false, word: false, re: false };
+
+function isLogFindOpen() {
+  const bar = document.getElementById("log-find");
+  return Boolean(bar && !bar.hidden);
+}
+
+function closeLogFind() {
+  const bar = document.getElementById("log-find");
+  if (!bar || bar.hidden) return false;
+  bar.hidden = true;
+  CSS.highlights?.delete("log-find");
+  CSS.highlights?.delete("log-find-current");
+  return true;
+}
+
+function openLogFind() {
+  const bar = document.getElementById("log-find");
+  const input = document.getElementById("log-find-input");
+  if (!bar || !input) return;
+  bar.hidden = false;
+  const sel = window.getSelection();
+  const picked = sel && !sel.isCollapsed ? sel.toString().replace(/\s+/g, " ").trim() : "";
+  if (picked && picked.length < 200) input.value = picked;
+  input.focus();
+  input.select();
+  refreshLogFind(true);
+}
+
+function refreshLogFind(resetIndex) {
+  const log = document.getElementById("messages-log");
+  const input = document.getElementById("log-find-input");
+  const count = document.getElementById("log-find-count");
+  if (!log || !input) return;
+  const query = input.value;
+  const ranges = [];
+  let pattern = null;
+  if (logFind.re && query) {
+    try {
+      pattern = new RegExp(query, logFind.case ? "gu" : "giu");
+    } catch {
+      pattern = false;
+    }
+  }
+  input.classList.toggle("is-bad", pattern === false);
+  if (query && pattern !== false) {
+    const needle = logFind.case ? query : query.toLocaleLowerCase();
+    const walker = document.createTreeWalker(log, NodeFilter.SHOW_TEXT);
+    let node;
+    while ((node = walker.nextNode())) {
+      const raw = node.nodeValue || "";
+      const hits = [];
+      if (pattern) {
+        pattern.lastIndex = 0;
+        let match;
+        while ((match = pattern.exec(raw))) {
+          const at = match.index;
+          const end = at + match[0].length;
+          hits.push([at, end]);
+          if (match[0].length === 0) pattern.lastIndex = at + 1;
+        }
+      } else {
+        const hay = logFind.case ? raw : raw.toLocaleLowerCase();
+        let from = 0;
+        while (from <= hay.length - needle.length) {
+          const at = hay.indexOf(needle, from);
+          if (at < 0) break;
+          hits.push([at, at + needle.length]);
+          from = at + Math.max(needle.length, 1);
+        }
+      }
+      for (const [at, end] of hits) {
+        const left = at === 0 || !/[\p{L}\p{N}_]/u.test(raw[at - 1]);
+        const right = end === raw.length || !/[\p{L}\p{N}_]/u.test(raw[end]);
+        if (logFind.word && (!left || !right)) continue;
+        const range = document.createRange();
+        range.setStart(node, at);
+        range.setEnd(node, end);
+        ranges.push(range);
+      }
+    }
+  }
+  if (resetIndex || logFind.index >= ranges.length) logFind.index = 0;
+  const current = ranges[logFind.index];
+  if (CSS.highlights && typeof Highlight !== "undefined") {
+    CSS.highlights.set("log-find", new Highlight(...ranges.filter((_, i) => i !== logFind.index)));
+    CSS.highlights.set("log-find-current", new Highlight(...(current ? [current] : [])));
+  }
+  if (count) count.textContent = query ? `${ranges.length ? logFind.index + 1 : 0}/${ranges.length}` : "";
+  current?.startContainer?.parentElement?.scrollIntoView({ block: "nearest" });
+}
+
+function stepLogFind(delta) {
+  const count = document.getElementById("log-find-count")?.textContent || "";
+  const total = Number(count.split("/")[1]);
+  if (!total) return;
+  logFind.index = (logFind.index + delta + total) % total;
+  refreshLogFind(false);
+}
+
+function bindLogFind() {
+  const bar = document.getElementById("log-find");
+  const input = document.getElementById("log-find-input");
+  if (!bar || bar.dataset.bound) return;
+  bar.dataset.bound = "1";
+  bar.addEventListener("submit", (event) => {
+    event.preventDefault();
+    stepLogFind(event.shiftKey ? -1 : 1);
+  });
+  input?.addEventListener("input", () => refreshLogFind(true));
+  bar.addEventListener("click", (event) => {
+    const btn = event.target.closest("[data-find]");
+    if (!btn) return;
+    if (btn.dataset.find === "close") closeLogFind();
+    else if (btn.dataset.find === "next") stepLogFind(1);
+    else if (btn.dataset.find === "prev") stepLogFind(-1);
+    else if (btn.dataset.find === "case" || btn.dataset.find === "word" || btn.dataset.find === "re") {
+      const key = btn.dataset.find;
+      logFind[key] = !logFind[key];
+      btn.setAttribute("aria-pressed", String(logFind[key]));
+      refreshLogFind(true);
+    }
+  });
+}
+
 // Incremental UI Rendering (does not replace whole DOM)
 // Scroll offsets and focus are read before the first DOM write of a render and put back after
 // the last one, so a render forces layout once instead of after every region.
@@ -2022,6 +2169,8 @@ function render() {
   // All writes are done: restore scroll offsets and focus, then stick the log to the bottom.
   flushRestores();
   if (scrollLog && logEl) logEl.scrollTop = logEl.scrollHeight;
+
+  if (isLogFindOpen()) refreshLogFind(false);
 
   const renderEnd = performance.now();
   frontendPerf.lastRenderTotalMs = renderEnd - renderStart;

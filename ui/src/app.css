@@ -910,11 +910,113 @@ summary:focus-visible,
 /* Chat column */
 .chat-container {
   display: flex;
+  position: relative;
   min-width: 0;
   min-height: 0;
   flex: 1 1 auto;
   flex-direction: column;
   background: var(--col-background, var(--paper));
+}
+
+.log-find {
+  position: absolute;
+  z-index: 4;
+  top: 32px;
+  right: 10px;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  width: max-content;
+  max-width: calc(100% - 20px);
+  height: auto;
+  padding: 4px;
+  background: var(--chrome);
+  border: 1px solid var(--line-dark);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.35);
+}
+
+.log-find[hidden] {
+  display: none;
+}
+
+.log-find-input {
+  flex: 0 0 168px;
+  width: 168px;
+  height: 24px;
+  padding: 0 8px;
+  color: var(--text);
+  background: var(--field);
+  border: 1px solid var(--line-dark);
+  font: inherit;
+  font-size: 12px;
+  outline: none;
+}
+
+.log-find-input:focus,
+.log-find-input:focus-visible {
+  border-color: var(--focus);
+  outline: none;
+}
+
+.log-find-input.is-bad {
+  border-color: var(--danger-fg);
+}
+
+.log-find-count {
+  min-width: 3.2em;
+  color: var(--muted);
+  font-size: 12px;
+  text-align: right;
+}
+
+.log-find-btn {
+  height: 24px;
+  min-width: 24px;
+  padding: 0 6px;
+  color: var(--text);
+  background: var(--ctl-bg);
+  border: 1px solid var(--ctl-border);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.log-find-btn:hover {
+  background: var(--ctl-hover);
+}
+
+.log-find-toggle[aria-pressed="true"] {
+  border-color: var(--ctl-primary-border);
+  background: var(--blue-soft);
+}
+
+.log-find-close {
+  color: var(--muted);
+}
+
+::highlight(log-find) {
+  background: var(--se-hit-bg);
+  color: inherit;
+}
+
+::highlight(log-find-current) {
+  background: var(--dialog-select);
+  color: #fff;
+}
+
+.log-find [data-find="re"] {
+  font-family: var(--mono, ui-monospace, monospace);
+  letter-spacing: -0.04em;
+}
+
+:root[data-style="fluent"] .log-find,
+:root[data-style="modern-fluent"] .log-find,
+:root[data-style="fluent"] .log-find-input,
+:root[data-style="fluent"] .log-find-btn,
+:root[data-style="modern-fluent"] .log-find-input,
+:root[data-style="modern-fluent"] .log-find-btn {
+  border-radius: var(--fluent-radius-sm);
 }
 
 .topic-bar {
@@ -2797,8 +2899,26 @@ input[type="checkbox"] {
 }
 
 #se-editor .cm-panel.cm-search {
-  padding: 5px 8px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 36px 8px 10px;
   font-size: 12px;
+  background: var(--chrome-light);
+}
+
+#se-editor .cm-panel.cm-search input,
+#se-editor .cm-panel.cm-search button,
+#se-editor .cm-panel.cm-search label {
+  margin: 0;
+}
+
+#se-editor .cm-panel.cm-search br {
+  flex: 0 0 100%;
+  width: 0;
+  height: 0;
+  margin: 0;
 }
 
 #se-editor .cm-textfield {
@@ -2809,6 +2929,14 @@ input[type="checkbox"] {
   border-radius: 0;
   font-size: 12px;
   outline: none;
+}
+
+#se-editor .cm-panel.cm-search .cm-textfield {
+  flex: 1 1 160px;
+  width: 180px;
+  max-width: 280px;
+  height: 26px;
+  padding: 2px 8px;
 }
 
 #se-editor .cm-textfield:focus {
@@ -2827,8 +2955,77 @@ input[type="checkbox"] {
   cursor: default;
 }
 
-#se-editor .cm-button:hover {
+#se-editor .cm-panel.cm-search .cm-button {
+  height: 26px;
+  min-height: 26px;
+  padding: 0 10px;
+}
+
+#se-editor .cm-panel.cm-search button[name="next"],
+#se-editor .cm-panel.cm-search button[name="prev"] {
+  border-color: var(--ctl-primary-border);
+  background: var(--blue-soft);
+}
+
+#se-editor .cm-button:hover,
+#se-editor .cm-panel.cm-search button[name="next"]:hover,
+#se-editor .cm-panel.cm-search button[name="prev"]:hover {
   background-color: var(--ctl-hover);
+}
+
+#se-editor .cm-panel.cm-search label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  background: var(--chrome);
+  color: var(--text);
+  font-size: 12px;
+  white-space: nowrap;
+  user-select: none;
+}
+
+#se-editor .cm-panel.cm-search label:has(input:checked) {
+  border-color: var(--ctl-primary-border);
+  background: var(--blue-soft);
+}
+
+#se-editor .cm-panel.cm-search input[type="checkbox"] {
+  margin: 0;
+  accent-color: var(--blue);
+}
+
+#se-editor .cm-panel.cm-search button[name="close"] {
+  top: 8px;
+  right: 8px;
+  display: grid;
+  width: 22px;
+  height: 22px;
+  place-items: center;
+  color: var(--muted);
+  background: transparent;
+  border: 0;
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+#se-editor .cm-panel.cm-search button[name="close"]:hover {
+  color: var(--text);
+  background: var(--hover);
+}
+
+:root[data-style="fluent"] #se-editor .cm-panel.cm-search .cm-textfield,
+:root[data-style="fluent"] #se-editor .cm-panel.cm-search .cm-button,
+:root[data-style="fluent"] #se-editor .cm-panel.cm-search label,
+:root[data-style="fluent"] #se-editor .cm-panel.cm-search button[name="close"],
+:root[data-style="modern-fluent"] #se-editor .cm-panel.cm-search .cm-textfield,
+:root[data-style="modern-fluent"] #se-editor .cm-panel.cm-search .cm-button,
+:root[data-style="modern-fluent"] #se-editor .cm-panel.cm-search label,
+:root[data-style="modern-fluent"] #se-editor .cm-panel.cm-search button[name="close"] {
+  border-radius: var(--fluent-radius-sm);
 }
 
 #se-editor .cm-searchLabel,
