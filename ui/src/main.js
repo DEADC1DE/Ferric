@@ -2595,7 +2595,7 @@ function renderMessageRows(list) {
 // back to a buffer, or re-rendering after an ignore change, reuses it instead of re-parsing
 // every IRC colour code. Bounded: dropped wholesale when full.
 const rowHtmlCache = new Map();
-const ROW_CACHE_MAX = 4000;
+const ROW_CACHE_MAX = 800;
 const tailHtmlCache = new Map();
 const TAIL_CACHE_MAX = 24;
 let tailCacheEpoch = 0;
@@ -6776,13 +6776,20 @@ async function initTauri() {
       await applyQueryAutoKeyxSetting();
       await applyMinimizeToTraySetting();
 
-      // Periodically sync backend state (1500ms) without replacing input or disrupting scroll
-      // Started once. A tick is skipped while a sync is still running (it would only queue
-      // another full copy of the state) and while the window is hidden; irc-event syncs still run.
+      // Periodically sync backend state (1500ms) without replacing input or disrupting scroll.
+      // When the window is hidden/minimized (e.g. in system tray), both timer and irc-event syncs
+      // pause to avoid JSON/V8 heap churn and catch up immediately when the window becomes visible.
+      let syncDeferredWhileHidden = false;
       if (!syncTimer) {
         syncTimer = setInterval(() => {
           if (!syncRunning && !document.hidden) void syncFromBackend();
         }, 1500);
+        document.addEventListener("visibilitychange", () => {
+          if (!document.hidden && syncDeferredWhileHidden) {
+            syncDeferredWhileHidden = false;
+            void syncFromBackend();
+          }
+        });
       }
       try {
         await listen("irc-event", (event) => {
@@ -6812,6 +6819,10 @@ async function initTauri() {
               sender: payload.sender,
               opened: openNewQuery,
             });
+          }
+          if (document.hidden) {
+            syncDeferredWhileHidden = true;
+            return;
           }
           void syncFromBackend();
         });

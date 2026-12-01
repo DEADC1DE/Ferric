@@ -808,7 +808,7 @@ summary:focus-visible,
 .channel-item.is-attention {
   --attn-normal: var(--tree-unread);
   color: var(--attn-normal);
-  animation: attention-pulse 1.2s ease-in-out infinite;
+  animation: attention-pulse 1.2s ease-in-out 3;
 }
 
 .channel-item.act-highlight.is-attention {
@@ -1037,6 +1037,8 @@ summary:focus-visible,
   overflow-wrap: anywhere;
   color: var(--col-normal, var(--text));
   contain: layout style;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 18px;
 }
 
 .msg-row:hover {
@@ -1345,7 +1347,7 @@ body.is-resizing * {
 .switchbar-tab.is-attention {
   --attn-normal: var(--muted);
   color: var(--attn-normal);
-  animation: attention-pulse 1.2s ease-in-out infinite;
+  animation: attention-pulse 1.2s ease-in-out 3;
 }
 
 .switchbar-state {
@@ -3115,7 +3117,7 @@ input[type="checkbox"] {
   /* A query with unread messages keeps blinking until it is opened, even when Windows animation effects are off. */
   .channel-item.is-attention,
   .switchbar-tab.is-attention {
-    animation: attention-pulse 1.2s ease-in-out infinite !important;
+    animation: attention-pulse 1.2s ease-in-out 3 !important;
   }
 
   /* The scrolling ticker is an explicit choice in the options, so it keeps running. */
