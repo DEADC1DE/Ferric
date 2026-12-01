@@ -565,7 +565,8 @@ function mountAppShell() {
   if (!app) return;
 
   app.innerHTML = `
-    <div class="app-menu-bar" role="menubar" aria-label="Application menu" data-i18n-aria-label="menu.aria">
+    <header class="app-menu-bar" role="menubar" aria-label="Application menu" data-i18n-aria-label="menu.aria">
+      <div class="app-brand">FERRIC</div>
       <details class="menu-dropdown">
         <summary role="menuitem" data-i18n="menu.file">File</summary>
         <div class="menu-popover" role="menu">
@@ -612,7 +613,7 @@ function mountAppShell() {
           <button type="button" role="menuitem" data-menu-action="open-fish" data-i18n="menu.fish">FiSH key manager…</button>
         </div>
       </details>
-    </div>
+    </header>
 
     <div class="app-toolbar main-toolbar" role="toolbar" aria-label="IRC actions" data-i18n-aria-label="tb.aria">
       <div class="toolbar-group">
@@ -658,7 +659,8 @@ function mountAppShell() {
       <main class="chat-container">
         <header class="topic-bar">
           <div class="topic-heading">
-            <span id="topic-title" class="active-title" data-i18n="ws.noBuffer">No buffer</span>
+            <strong id="topic-title" class="active-title" data-i18n="ws.noBuffer">No buffer</strong>
+            <span class="topic-sep" aria-hidden="true">—</span>
             <span id="topic-text" class="topic-text" data-i18n="ws.connectHint">Connect to a server to start chatting.</span>
           </div>
           <div class="topic-actions">
@@ -688,7 +690,7 @@ function mountAppShell() {
 
       <aside class="nicklist" id="nicklist" aria-label="Nick list" data-i18n-aria-label="ws.nickList">
         <div class="nicklist-header">
-          <span data-i18n="ws.nickList">Nick list</span>
+          <span class="network-header-label" data-i18n="ws.nickList">Users</span>
           <span id="nicklist-count">0</span>
         </div>
         <div id="nicklist-users" class="nicklist-users"></div>
@@ -840,8 +842,8 @@ function refreshOpenChannelCentral() {
 
 const SIDEBAR_WIDTH_KEY = "ferric-sidebar-width";
 const NICKLIST_WIDTH_KEY = "ferric-nicklist-width";
-const DEFAULT_SIDEBAR_WIDTH = 176;
-const DEFAULT_NICKLIST_WIDTH = 120;
+const DEFAULT_SIDEBAR_WIDTH = 240;
+const DEFAULT_NICKLIST_WIDTH = 200;
 const MIN_SIDEBAR_WIDTH = 100;
 const MIN_NICKLIST_WIDTH = 80;
 
@@ -1898,6 +1900,7 @@ function flushRestores() {
   for (const fn of list) fn();
 }
 
+
 // Runs a full render after the browser has painted the current frame.
 let renderQueued = false;
 function renderSoon() {
@@ -2121,7 +2124,7 @@ function updateSidebar() {
       const isActive = isCurNet && net.active_buffer === buf.name.toLowerCase();
       const isQuery = !buf.is_channel && buf.name.toLowerCase() !== "status";
       const iconClass = buf.is_channel ? "icon-chan" : (isQuery ? "icon-query" : "icon-status");
-      const displayName = buf.is_channel ? buf.name.replace(/^#/, "") : buf.name;
+      const displayName = buf.name;
       const activity = buf.highlight_count > 0 ? "act-highlight" : (buf.unread_count > 0 ? "act-unread" : "act-idle");
       const attention = state.attention.has(`${net.id}/${buf.name.toLowerCase()}`);
 
