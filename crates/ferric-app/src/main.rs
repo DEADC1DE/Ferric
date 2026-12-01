@@ -877,8 +877,42 @@ fn set_query_auto_keyx(value: bool, state: State<'_, Arc<AppSharedState>>) {
     state.query_auto_keyx.store(value, Ordering::Relaxed);
 }
 
+static WEBVIEW_LOW_MEMORY: AtomicBool = AtomicBool::new(false);
+
+#[cfg(target_os = "windows")]
+fn set_webview_low_memory(window: &tauri::WebviewWindow, low: bool) {
+    if WEBVIEW_LOW_MEMORY.swap(low, Ordering::Relaxed) == low {
+        return;
+    }
+    let _ = window.with_webview(move |webview| {
+        use webview2_com::Microsoft::Web::WebView2::Win32::{
+            ICoreWebView2_19, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
+            COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
+        };
+        use windows_core::Interface;
+        unsafe {
+            if let Ok(core) = webview.controller().CoreWebView2() {
+                if let Ok(core19) = core.cast::<ICoreWebView2_19>() {
+                    let level = if low {
+                        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW
+                    } else {
+                        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL
+                    };
+                    let _ = core19.SetMemoryUsageTargetLevel(level);
+                }
+            }
+        }
+    });
+}
+
+#[cfg(not(target_os = "windows"))]
+fn set_webview_low_memory(_window: &tauri::WebviewWindow, low: bool) {
+    WEBVIEW_LOW_MEMORY.store(low, Ordering::Relaxed);
+}
+
 fn restore_main_window(app: &tauri::AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
+        set_webview_low_memory(&window, false);
         let _ = window.unminimize();
         let _ = window.set_skip_taskbar(false);
         let _ = window.show();
@@ -3182,6 +3216,9 @@ async fn main() {
                     }
                 }
                 WindowEvent::Focused(true) => {
+                    if let Some(win) = window.app_handle().get_webview_window(window.label()) {
+                        set_webview_low_memory(&win, false);
+                    }
                     // appactive: the application window got focus; the active network's scripts run.
                     if let Some(state) = window.try_state::<Arc<AppSharedState>>() {
                         let state = state.inner().clone();
@@ -3193,12 +3230,18 @@ async fn main() {
                     }
                 }
                 WindowEvent::Resized(_) => {
-                    if let Some(state) = window.try_state::<Arc<AppSharedState>>() {
-                        if state.minimize_to_tray.load(Ordering::Relaxed)
-                            && window.is_minimized().unwrap_or(false)
-                        {
-                            let _ = window.set_skip_taskbar(true);
-                            let _ = window.hide();
+                    let minimized = window.is_minimized().unwrap_or(false);
+                    if WEBVIEW_LOW_MEMORY.load(Ordering::Relaxed) != minimized {
+                        if let Some(win) = window.app_handle().get_webview_window(window.label()) {
+                            set_webview_low_memory(&win, minimized);
+                        }
+                        if minimized {
+                            if let Some(state) = window.try_state::<Arc<AppSharedState>>() {
+                                if state.minimize_to_tray.load(Ordering::Relaxed) {
+                                    let _ = window.set_skip_taskbar(true);
+                                    let _ = window.hide();
+                                }
+                            }
                         }
                     }
                 }

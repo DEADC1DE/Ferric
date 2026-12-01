@@ -808,7 +808,7 @@ summary:focus-visible,
 .channel-item.is-attention {
   --attn-normal: var(--tree-unread);
   color: var(--attn-normal);
-  animation: attention-pulse 1.2s ease-in-out infinite;
+  animation: attention-pulse 1.2s ease-in-out 3;
 }
 
 .channel-item.act-highlight.is-attention {
@@ -1345,7 +1345,7 @@ body.is-resizing * {
 .switchbar-tab.is-attention {
   --attn-normal: var(--muted);
   color: var(--attn-normal);
-  animation: attention-pulse 1.2s ease-in-out infinite;
+  animation: attention-pulse 1.2s ease-in-out 3;
 }
 
 .switchbar-state {
@@ -3115,7 +3115,7 @@ input[type="checkbox"] {
   /* A query with unread messages keeps blinking until it is opened, even when Windows animation effects are off. */
   .channel-item.is-attention,
   .switchbar-tab.is-attention {
-    animation: attention-pulse 1.2s ease-in-out infinite !important;
+    animation: attention-pulse 1.2s ease-in-out 3 !important;
   }
 
   /* The scrolling ticker is an explicit choice in the options, so it keeps running. */
@@ -4130,7 +4130,8 @@ input[type="checkbox"] {
    Fluent Design Theme (Cross-Platform CSS: Windows WebView2 + Linux WebKitGTK)
    ========================================================================== */
 
-:root[data-style="fluent"] {
+:root[data-style="fluent"],
+:root[data-style="modern-fluent"] {
   --sans: "Segoe UI Variable", "Segoe UI", "Inter", "Ubuntu", "Cantarell", "Noto Sans", system-ui, sans-serif;
   --mono: "Cascadia Code", "Cascadia Mono", "JetBrains Mono", "Ubuntu Mono", Consolas, monospace;
   --font-mono: var(--mono);
@@ -4207,20 +4208,29 @@ input[type="checkbox"] {
   --fluent-shadow-sm: 0 4px 12px rgba(15, 23, 42, 0.1);
 }
 
+.app-brand,
+.topic-sep {
+  display: none;
+}
+
 :root[data-style="fluent"] .app-menu-bar {
   gap: 2px;
   padding: 2px 6px;
   border-bottom: 1px solid var(--line);
 }
 
-:root[data-style="fluent"] .menu-dropdown > summary {
+:root[data-style="fluent"] .menu-dropdown > summary,
+:root[data-style="modern-fluent"] .menu-dropdown > summary {
   border-radius: var(--fluent-radius-sm);
   padding: 4px 9px;
 }
 
 :root[data-style="fluent"] .menu-popover,
 :root[data-style="fluent"] .context-menu,
-:root[data-style="fluent"] .reference-flyout {
+:root[data-style="fluent"] .reference-flyout,
+:root[data-style="modern-fluent"] .menu-popover,
+:root[data-style="modern-fluent"] .context-menu,
+:root[data-style="modern-fluent"] .reference-flyout {
   border-radius: var(--fluent-radius-md);
   border: 1px solid var(--line-dark);
   padding: 4px;
@@ -4228,7 +4238,9 @@ input[type="checkbox"] {
 }
 
 :root[data-style="fluent"] .menu-popover button,
-:root[data-style="fluent"] .context-menu-item {
+:root[data-style="fluent"] .context-menu-item,
+:root[data-style="modern-fluent"] .menu-popover button,
+:root[data-style="modern-fluent"] .context-menu-item {
   border-radius: 4px;
 }
 
@@ -4238,22 +4250,27 @@ input[type="checkbox"] {
   border-bottom: 1px solid var(--line);
 }
 
-:root[data-style="fluent"] .toolbar-button {
+:root[data-style="fluent"] .toolbar-button,
+:root[data-style="modern-fluent"] .toolbar-button {
   border-radius: var(--fluent-radius-sm);
   border: 1px solid transparent;
 }
 
-:root[data-style="fluent"] .toolbar-button:hover:not(:disabled) {
+:root[data-style="fluent"] .toolbar-button:hover:not(:disabled),
+:root[data-style="modern-fluent"] .toolbar-button:hover:not(:disabled) {
   background: var(--hover);
   border-color: var(--line);
 }
 
 :root[data-style="fluent"] .chat-container,
-:root[data-style="fluent"] .messages-log {
+:root[data-style="fluent"] .messages-log,
+:root[data-style="modern-fluent"] .chat-container,
+:root[data-style="modern-fluent"] .messages-log {
   background-color: var(--paper);
 }
 
-:root[data-style="fluent"] .chat-input {
+:root[data-style="fluent"] .chat-input,
+:root[data-style="modern-fluent"] .chat-input {
   color: var(--text);
 }
 
@@ -4269,7 +4286,8 @@ input[type="checkbox"] {
   box-shadow: none;
 }
 
-:root[data-style="fluent"] .toolbar-rss {
+:root[data-style="fluent"] .toolbar-rss,
+:root[data-style="modern-fluent"] .toolbar-rss {
   border-radius: var(--fluent-radius-sm);
   border-color: var(--line-dark);
   background: var(--field);
@@ -4277,11 +4295,14 @@ input[type="checkbox"] {
 }
 
 :root[data-style="fluent"] .badge,
-:root[data-style="fluent"] .fish-status-badge {
+:root[data-style="fluent"] .fish-status-badge,
+:root[data-style="modern-fluent"] .badge,
+:root[data-style="modern-fluent"] .fish-status-badge {
   border-radius: var(--fluent-radius-sm);
 }
 
-:root[data-style="fluent"][data-theme="dark"] .msg-row.highlight {
+:root[data-style="fluent"][data-theme="dark"] .msg-row.highlight,
+:root[data-style="modern-fluent"][data-theme="dark"] .msg-row.highlight {
   background: color-mix(in srgb, var(--col-highlight, var(--accent)) 11%, transparent);
 }
 
@@ -4335,7 +4356,8 @@ input[type="checkbox"] {
   gap: 4px;
 }
 
-:root[data-style="fluent"] .switchbar-tab {
+:root[data-style="fluent"] .switchbar-tab,
+:root[data-style="modern-fluent"] .switchbar-tab {
   border-radius: var(--fluent-radius-sm);
   border: 1px solid transparent;
 }
@@ -4359,12 +4381,381 @@ input[type="checkbox"] {
   box-shadow: inset 0 -2px 0 var(--focus);
 }
 
+/* ==========================================================================
+   Modern Fluent Design Theme (Variation 4 - Modern Workspace)
+   ========================================================================== */
+
+:root[data-style="modern-fluent"] {
+  --bg: #0b0c0d;
+  --surface: #141618;
+  --panel: #1a1d20;
+  --border: rgba(255, 255, 255, 0.08);
+  --ink: #e2e8f0;
+  --font-sans: "Inter", "Segoe UI Variable", "Segoe UI", "Ubuntu", "Cantarell", "Noto Sans", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", "Cascadia Code", "Cascadia Mono", "Ubuntu Mono", Consolas, monospace;
+  --sans: var(--font-sans);
+  --mono: var(--font-mono);
+  --fluent-radius-sm: 6px;
+  --fluent-radius-md: 8px;
+}
+
+:root[data-style="modern-fluent"][data-theme="dark"] {
+  --bg: #0b0c0d;
+  --surface: #141618;
+  --panel: #1a1d20;
+  --border: rgba(255, 255, 255, 0.08);
+  --ink: #e2e8f0;
+  --chrome: #141618;
+  --chrome-light: #1a1d20;
+  --sidebar: #141618;
+  --paper: #0b0c0d;
+  --field: #141618;
+  --line: rgba(255, 255, 255, 0.08);
+  --line-dark: rgba(255, 255, 255, 0.14);
+  --text: #e2e8f0;
+  --muted: #64748b;
+  --dim: #64748b;
+  --stamp: #64748b;
+  --blue: #38bdf8;
+  --blue-soft: rgba(56, 189, 248, 0.14);
+  --accent: #38bdf8;
+  --focus: #38bdf8;
+  --hover: rgba(255, 255, 255, 0.06);
+  --menu-open: rgba(255, 255, 255, 0.1);
+  --sel-bg: #38bdf8;
+  --sel-fg: #0b0c0d;
+  --menu-bg: #1a1d20;
+  --dialog: #1a1d20;
+  --dialog-title: #141618;
+  --ctl-bg: rgba(255, 255, 255, 0.06);
+  --ctl-border: rgba(255, 255, 255, 0.12);
+  --ctl-hover: rgba(255, 255, 255, 0.1);
+  --ctl-primary-border: rgba(56, 189, 248, 0.55);
+  --scrim: rgba(8, 10, 14, 0.65);
+  --edge-light: rgba(255, 255, 255, 0.06);
+  --edge-shadow: rgba(0, 0, 0, 0.4);
+  --fluent-shadow-lg: 0 12px 28px rgba(0, 0, 0, 0.5);
+  --fluent-shadow-sm: 0 4px 12px rgba(0, 0, 0, 0.35);
+}
+
+:root[data-style="modern-fluent"][data-theme="light"] {
+  --bg: #ffffff;
+  --surface: #f3f5f8;
+  --panel: #f8fafc;
+  --border: rgba(15, 23, 42, 0.09);
+  --ink: #1b2028;
+  --chrome: #f3f5f8;
+  --chrome-light: #f9fafc;
+  --sidebar: #eef1f5;
+  --paper: #ffffff;
+  --field: #ffffff;
+  --line: rgba(15, 23, 42, 0.09);
+  --line-dark: rgba(15, 23, 42, 0.16);
+  --text: #1b2028;
+  --muted: #525d6d;
+  --dim: #737e8e;
+  --stamp: #647080;
+  --blue: #0067c0;
+  --blue-soft: rgba(0, 103, 192, 0.1);
+  --accent: #0067c0;
+  --focus: #0067c0;
+  --hover: rgba(15, 23, 42, 0.05);
+  --menu-open: rgba(15, 23, 42, 0.09);
+  --sel-bg: #0067c0;
+  --sel-fg: #ffffff;
+  --menu-bg: #fcfdff;
+  --dialog: #f7f8fa;
+  --dialog-title: #eef1f5;
+  --ctl-bg: #ffffff;
+  --ctl-border: rgba(15, 23, 42, 0.15);
+  --ctl-hover: #f1f5f9;
+  --ctl-primary-border: #005a9e;
+  --scrim: rgba(15, 23, 42, 0.28);
+  --edge-light: rgba(255, 255, 255, 0.8);
+  --edge-shadow: rgba(15, 23, 42, 0.08);
+  --fluent-shadow-lg: 0 10px 24px rgba(15, 23, 42, 0.14);
+  --fluent-shadow-sm: 0 4px 12px rgba(15, 23, 42, 0.1);
+}
+
+:root[data-style="modern-fluent"] .app-brand {
+  display: inline-flex;
+  align-items: center;
+  font-weight: 800;
+  font-size: 1.15rem;
+  letter-spacing: -0.05em;
+  color: var(--text);
+  margin-right: 12px;
+  user-select: none;
+}
+
+:root[data-style="modern-fluent"] .topic-sep {
+  display: inline;
+  color: var(--muted);
+  margin: 0 6px;
+}
+
+:root[data-style="modern-fluent"] .toolbar-product {
+  display: none;
+}
+
+:root[data-style="modern-fluent"] .app-menu-bar {
+  height: 44px;
+  min-height: 44px;
+  flex: 0 0 44px;
+  gap: 4px;
+  padding: 0 16px;
+  background: var(--chrome);
+  border-bottom: 1px solid var(--line);
+}
+
+:root[data-style="modern-fluent"] .app-toolbar {
+  padding: 4px 16px;
+  gap: 4px;
+  background: var(--chrome);
+  border-bottom: 1px solid var(--line);
+  box-shadow: none;
+}
+
+:root[data-style="modern-fluent"] .messages-log {
+  padding: 4px 20px;
+}
+
+:root[data-style="modern-fluent"] .msg-time {
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+  line-height: 1;
+}
+
+:root[data-style="modern-fluent"] .msg-sender {
+  font-weight: 700;
+  color: var(--accent);
+}
+
+:root[data-style="modern-fluent"] .chat-input {
+  width: 100%;
+  background: var(--chrome);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 10px 12px;
+  height: auto;
+  min-height: 38px;
+  color: var(--text);
+  resize: none;
+}
+
+:root[data-style="modern-fluent"] .chat-input:focus {
+  border-color: var(--focus);
+  box-shadow: 0 0 0 1px var(--focus);
+}
+
+:root[data-style="modern-fluent"] .sidebar {
+  background: var(--sidebar);
+  border-right: 1px solid var(--line);
+  box-shadow: none;
+}
+
+:root[data-style="modern-fluent"] .nav-section {
+  padding: 12px;
+}
+
+:root[data-style="modern-fluent"] .tree-net:not(.is-collapsed) > .network-header::after,
+:root[data-style="modern-fluent"] .channel-item::before,
+:root[data-style="modern-fluent"] .channel-item::after,
+:root[data-style="modern-fluent"] .chan-icon,
+:root[data-style="modern-fluent"] .tree-twisty {
+  display: none;
+}
+
+:root[data-style="modern-fluent"] .tree-children {
+  margin-left: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+:root[data-style="modern-fluent"] .nicklist {
+  background: var(--sidebar);
+  border-left: 1px solid var(--line);
+  box-shadow: none;
+}
+
+:root[data-style="modern-fluent"] .sidebar-heading {
+  border-bottom: 1px solid var(--line);
+  box-shadow: none;
+}
+
+:root[data-style="modern-fluent"] .nicklist-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 12px 4px;
+  height: auto;
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+  font-weight: 700;
+  background: transparent;
+  border-bottom: 0;
+  box-shadow: none;
+}
+
+:root[data-style="modern-fluent"] .nicklist-items {
+  padding: 4px 12px 12px;
+  font-size: 0.85rem;
+}
+
+:root[data-style="modern-fluent"] .topic-bar {
+  height: 48px;
+  min-height: 48px;
+  padding: 0 20px;
+  background: var(--paper);
+  border-bottom: 1px solid var(--line);
+  box-shadow: none;
+}
+
+:root[data-style="modern-fluent"] .active-title {
+  font-size: 0.95rem;
+  font-weight: 700;
+  color: var(--text);
+}
+
+:root[data-style="modern-fluent"] .topic-text {
+  color: var(--muted);
+}
+
+:root[data-style="modern-fluent"] .app-status {
+  height: 24px;
+  min-height: 24px;
+  flex: 0 0 24px;
+  border-top: 1px solid var(--line);
+  background: var(--chrome);
+  padding: 0 12px;
+  font-size: 0.7rem;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  box-shadow: none;
+}
+
+:root[data-style="modern-fluent"] .status-cell {
+  border: 0;
+  box-shadow: none;
+  color: var(--muted);
+}
+
+:root[data-style="modern-fluent"] .network-header {
+  position: relative;
+  margin: 6px 0 6px;
+  padding: 4px 6px;
+  height: auto;
+  border-radius: var(--fluent-radius-sm);
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+  font-weight: 700;
+}
+
+:root[data-style="modern-fluent"] .network-header .network-name {
+  padding: 0;
+}
+
+:root[data-style="modern-fluent"] .channel-item {
+  position: relative;
+  margin: 0;
+  padding: 6px 8px;
+  height: auto;
+  border-radius: 6px;
+  font-size: 0.9rem;
+  color: var(--text);
+  transition: background 0.18s var(--fluent-ease), color 0.18s var(--fluent-ease);
+}
+
+:root[data-style="modern-fluent"] .channel-item:hover {
+  background: var(--line);
+}
+
+:root[data-style="modern-fluent"] .channel-item .chan-label {
+  padding: 0;
+  background: transparent;
+  color: inherit;
+}
+
+:root[data-style="modern-fluent"] .nick-item {
+  position: relative;
+  margin: 0;
+  padding: 4px 4px;
+  height: auto;
+  border-radius: 4px;
+  color: var(--muted);
+}
+
+:root[data-style="modern-fluent"] .nick-item .nick-name {
+  color: inherit;
+}
+
+:root[data-style="modern-fluent"] .network-header.is-current .network-name {
+  color: var(--accent);
+  font-weight: 700;
+  text-decoration: none;
+}
+
+:root[data-style="modern-fluent"] .channel-item.active,
+:root[data-style="modern-fluent"] .network-header.is-status-active {
+  background: var(--accent);
+  color: var(--sel-fg);
+  font-weight: 600;
+  border-radius: 6px;
+}
+
+:root[data-style="modern-fluent"] .channel-item.active .chan-label,
+:root[data-style="modern-fluent"] .network-header.is-status-active .network-name {
+  color: var(--sel-fg);
+  background: transparent;
+}
+
+:root[data-style="modern-fluent"] .switchbar {
+  padding: 4px 12px;
+  gap: 4px;
+  background: var(--chrome);
+  border-top: 1px solid var(--line);
+}
+
+:root[data-style="modern-fluent"] .switchbar-tab.active {
+  background: var(--blue-soft);
+  border-color: var(--line-dark);
+  color: var(--accent);
+}
+
+:root[data-style="modern-fluent"] .input-area {
+  margin: 0;
+  padding: 14px 20px;
+  border: 0;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+  background: var(--paper);
+  box-shadow: none;
+}
+
+:root[data-style="modern-fluent"] .input-area:focus-within {
+  border-color: var(--line);
+  box-shadow: none;
+}
+
 :root[data-style="fluent"] .modal-card,
 :root[data-style="fluent"] .options-modal-card,
 :root[data-style="fluent"] .server-modal-card,
 :root[data-style="fluent"] .fish-modal-card,
 :root[data-style="fluent"] .colors-modal-card,
-:root[data-style="fluent"] .ab-modal-card {
+:root[data-style="fluent"] .ab-modal-card,
+:root[data-style="modern-fluent"] .modal-card,
+:root[data-style="modern-fluent"] .options-modal-card,
+:root[data-style="modern-fluent"] .server-modal-card,
+:root[data-style="modern-fluent"] .fish-modal-card,
+:root[data-style="modern-fluent"] .colors-modal-card,
+:root[data-style="modern-fluent"] .ab-modal-card {
   border-radius: var(--fluent-radius-md);
   border: 1px solid var(--line-dark);
   box-shadow: var(--fluent-shadow-lg);
@@ -4372,43 +4763,56 @@ input[type="checkbox"] {
 }
 
 :root[data-style="fluent"] .btn,
-:root[data-style="fluent"] .btn-icon-sm {
+:root[data-style="fluent"] .btn-icon-sm,
+:root[data-style="modern-fluent"] .btn,
+:root[data-style="modern-fluent"] .btn-icon-sm {
   border-radius: var(--fluent-radius-sm);
 }
 
-:root[data-style="fluent"] .btn:active:not(:disabled) {
+:root[data-style="fluent"] .btn:active:not(:disabled),
+:root[data-style="modern-fluent"] .btn:active:not(:disabled) {
   transform: scale(0.985);
 }
 
-:root[data-style="fluent"] .btn-primary {
+:root[data-style="fluent"] .btn-primary,
+:root[data-style="modern-fluent"] .btn-primary {
   background: var(--blue);
   border-color: var(--ctl-primary-border);
   color: #ffffff;
 }
 
-:root[data-style="fluent"] .btn-primary:hover:not(:disabled) {
+:root[data-style="fluent"] .btn-primary:hover:not(:disabled),
+:root[data-style="modern-fluent"] .btn-primary:hover:not(:disabled) {
   box-shadow: inset 0 0 0 99px var(--hover);
 }
 
 :root[data-style="fluent"] .form-input,
 :root[data-style="fluent"] select,
-:root[data-style="fluent"] textarea:not(.chat-input) {
+:root[data-style="fluent"] textarea:not(.chat-input),
+:root[data-style="modern-fluent"] .form-input,
+:root[data-style="modern-fluent"] select,
+:root[data-style="modern-fluent"] textarea:not(.chat-input) {
   border-radius: var(--fluent-radius-sm);
   border-color: var(--ctl-border);
 }
 
 :root[data-style="fluent"] .form-input:focus,
 :root[data-style="fluent"] select:focus,
-:root[data-style="fluent"] textarea:not(.chat-input):focus {
+:root[data-style="fluent"] textarea:not(.chat-input):focus,
+:root[data-style="modern-fluent"] .form-input:focus,
+:root[data-style="modern-fluent"] select:focus,
+:root[data-style="modern-fluent"] textarea:not(.chat-input):focus {
   border-color: var(--focus);
   box-shadow: 0 0 0 1px var(--focus);
 }
 
-:root[data-style="fluent"] input[type="checkbox"] {
+:root[data-style="fluent"] input[type="checkbox"],
+:root[data-style="modern-fluent"] input[type="checkbox"] {
   accent-color: var(--blue);
 }
 
-:root[data-style="fluent"] .options-toggle input[type="checkbox"] {
+:root[data-style="fluent"] .options-toggle input[type="checkbox"],
+:root[data-style="modern-fluent"] .options-toggle input[type="checkbox"] {
   appearance: none;
   -webkit-appearance: none;
   position: relative;
@@ -4422,7 +4826,8 @@ input[type="checkbox"] {
   transition: background-color 140ms var(--fluent-ease), border-color 140ms var(--fluent-ease);
 }
 
-:root[data-style="fluent"] .options-toggle input[type="checkbox"]::after {
+:root[data-style="fluent"] .options-toggle input[type="checkbox"]::after,
+:root[data-style="modern-fluent"] .options-toggle input[type="checkbox"]::after {
   content: "";
   position: absolute;
   top: 2px;
@@ -4434,40 +4839,47 @@ input[type="checkbox"] {
   transition: transform 140ms var(--fluent-ease), background-color 140ms var(--fluent-ease);
 }
 
-:root[data-style="fluent"] .options-toggle input[type="checkbox"]:checked {
+:root[data-style="fluent"] .options-toggle input[type="checkbox"]:checked,
+:root[data-style="modern-fluent"] .options-toggle input[type="checkbox"]:checked {
   background: var(--blue);
   border-color: var(--blue);
 }
 
-:root[data-style="fluent"] .options-toggle input[type="checkbox"]:checked::after {
+:root[data-style="fluent"] .options-toggle input[type="checkbox"]:checked::after,
+:root[data-style="modern-fluent"] .options-toggle input[type="checkbox"]:checked::after {
   transform: translateX(16px);
   background: #ffffff;
 }
 
-:root[data-style="fluent"] ::-webkit-scrollbar {
+:root[data-style="fluent"] ::-webkit-scrollbar,
+:root[data-style="modern-fluent"] ::-webkit-scrollbar {
   width: 8px;
   height: 8px;
 }
 
-:root[data-style="fluent"] ::-webkit-scrollbar-track {
+:root[data-style="fluent"] ::-webkit-scrollbar-track,
+:root[data-style="modern-fluent"] ::-webkit-scrollbar-track {
   background: transparent;
 }
 
-:root[data-style="fluent"] ::-webkit-scrollbar-thumb {
+:root[data-style="fluent"] ::-webkit-scrollbar-thumb,
+:root[data-style="modern-fluent"] ::-webkit-scrollbar-thumb {
   background: var(--line-dark);
   border-radius: 999px;
   border: 2px solid transparent;
   background-clip: padding-box;
 }
 
-:root[data-style="fluent"] ::-webkit-scrollbar-thumb:hover {
+:root[data-style="fluent"] ::-webkit-scrollbar-thumb:hover,
+:root[data-style="modern-fluent"] ::-webkit-scrollbar-thumb:hover {
   background: var(--muted);
   border: 2px solid transparent;
   background-clip: padding-box;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  :root[data-style="fluent"] * {
+  :root[data-style="fluent"] *,
+  :root[data-style="modern-fluent"] * {
     transition: none !important;
   }
 }

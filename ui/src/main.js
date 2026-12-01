@@ -2,8 +2,8 @@ import { unlockServers } from "./serverStore.js";
 import { t, tp, has, applyI18n, setLanguage, getLanguage, getLanguageChoice, getAvailableLanguages, onLanguageChange, translateBackend, formatDateTime, formatTime, validateLocale, registerLocale, unregisterLocale, languageTemplate } from "./i18n/index.js";
 import { askText } from "./textPrompt.js";
 import { renderSpansToHtml, parseIrcToHtml, sliceRawIrcText, sliceSpansToRawIrc, escapeHtml, IRC_COLORS } from "./utils/ircColors.js";
-import { reconcileHistoryLog } from "./utils/logReconcile.js";
-import { applyRemoteGuiPreference, effectiveRssMode, resolveRemoteGuiFlag } from "./utils/remoteGui.js";
+import { reconcileHistoryLog, setBoundedCache, trimTopRows, updateSidebarInPlace, updateSwitchbarInPlace } from "./utils/logReconcile.js";
+import { applyRemoteGuiPreference, createVisibilitySyncGate, effectiveRssMode, resolveRemoteGuiFlag, resolveUiStylePreference } from "./utils/remoteGui.js";
 import { fetchScriptMenuNodes, renderScriptMenuNodes, bindScriptMenuItems, runScriptMenuNode } from "./scriptMenus.js";
 import { icons } from "./icons.js";
 import { openChannelCentral, closeChannelCentral, refreshChannelCentral, redrawChannelCentral, channelCentralTarget } from "./channelCentral.js";
@@ -58,6 +58,7 @@ const scriptEditor = {
 if (!isTauri) editorLoading = import("./scriptEditor.js").then(createScriptEditor);
 const THEME_STORAGE_KEY = "ferric-theme";
 const UI_STYLE_STORAGE_KEY = "ferric-ui-style";
+const nickCollator = new Intl.Collator();
 
 function readThemePreference() {
   try {
@@ -69,10 +70,9 @@ function readThemePreference() {
 
 function readUiStylePreference() {
   try {
-    const saved = localStorage.getItem(UI_STYLE_STORAGE_KEY);
-    if (saved === "fluent" || saved === "classic") return saved;
+    return resolveUiStylePreference(localStorage.getItem(UI_STYLE_STORAGE_KEY));
   } catch { }
-  return "fluent";
+  return resolveUiStylePreference(null);
 }
 
 const SWITCHBAR_STORAGE_KEY = "ferric-switchbar";
@@ -411,14 +411,16 @@ function applyTheme(theme, persist = true) {
 }
 
 function applyUiStyle(style, persist = true) {
-  activeUiStyle = style === "classic" ? "classic" : "fluent";
+  activeUiStyle = (style === "classic" || style === "fluent" || style === "modern-fluent") ? style : "modern-fluent";
   document.documentElement.dataset.style = activeUiStyle;
   if (persist) {
     try {
       localStorage.setItem(UI_STYLE_STORAGE_KEY, activeUiStyle);
     } catch { }
   }
-  syncViewMenu();
+  applyWorkspaceWidths();
+  rendered.sidebarStructure = null;
+  render();
 }
 
 function syncDarkModeCheckbox() {
@@ -565,7 +567,8 @@ function mountAppShell() {
   if (!app) return;
 
   app.innerHTML = `
-    <div class="app-menu-bar" role="menubar" aria-label="Application menu" data-i18n-aria-label="menu.aria">
+    <header class="app-menu-bar" role="menubar" aria-label="Application menu" data-i18n-aria-label="menu.aria">
+      <div class="app-brand">FERRIC</div>
       <details class="menu-dropdown">
         <summary role="menuitem" data-i18n="menu.file">File</summary>
         <div class="menu-popover" role="menu">
@@ -612,7 +615,7 @@ function mountAppShell() {
           <button type="button" role="menuitem" data-menu-action="open-fish" data-i18n="menu.fish">FiSH key manager…</button>
         </div>
       </details>
-    </div>
+    </header>
 
     <div class="app-toolbar main-toolbar" role="toolbar" aria-label="IRC actions" data-i18n-aria-label="tb.aria">
       <div class="toolbar-group">
@@ -658,7 +661,8 @@ function mountAppShell() {
       <main class="chat-container">
         <header class="topic-bar">
           <div class="topic-heading">
-            <span id="topic-title" class="active-title" data-i18n="ws.noBuffer">No buffer</span>
+            <strong id="topic-title" class="active-title" data-i18n="ws.noBuffer">No buffer</strong>
+            <span class="topic-sep" aria-hidden="true">—</span>
             <span id="topic-text" class="topic-text" data-i18n="ws.connectHint">Connect to a server to start chatting.</span>
           </div>
           <div class="topic-actions">
@@ -688,7 +692,7 @@ function mountAppShell() {
 
       <aside class="nicklist" id="nicklist" aria-label="Nick list" data-i18n-aria-label="ws.nickList">
         <div class="nicklist-header">
-          <span data-i18n="ws.nickList">Nick list</span>
+          <span class="network-header-label" data-i18n="ws.nickList">Users</span>
           <span id="nicklist-count">0</span>
         </div>
         <div id="nicklist-users" class="nicklist-users"></div>
@@ -841,9 +845,19 @@ function refreshOpenChannelCentral() {
 const SIDEBAR_WIDTH_KEY = "ferric-sidebar-width";
 const NICKLIST_WIDTH_KEY = "ferric-nicklist-width";
 const DEFAULT_SIDEBAR_WIDTH = 176;
-const DEFAULT_NICKLIST_WIDTH = 120;
+const DEFAULT_NICKLIST_WIDTH = 148;
+const MODERN_SIDEBAR_WIDTH = 240;
+const MODERN_NICKLIST_WIDTH = 200;
 const MIN_SIDEBAR_WIDTH = 100;
 const MIN_NICKLIST_WIDTH = 80;
+
+function defaultSidebarWidth() {
+  return activeUiStyle === "modern-fluent" ? MODERN_SIDEBAR_WIDTH : DEFAULT_SIDEBAR_WIDTH;
+}
+
+function defaultNicklistWidth() {
+  return activeUiStyle === "modern-fluent" ? MODERN_NICKLIST_WIDTH : DEFAULT_NICKLIST_WIDTH;
+}
 
 function readSavedWidth(key, fallback) {
   try {
@@ -854,8 +868,8 @@ function readSavedWidth(key, fallback) {
 }
 
 function applyWorkspaceWidths() {
-  const sbWidth = readSavedWidth(SIDEBAR_WIDTH_KEY, DEFAULT_SIDEBAR_WIDTH);
-  const nlWidth = readSavedWidth(NICKLIST_WIDTH_KEY, DEFAULT_NICKLIST_WIDTH);
+  const sbWidth = readSavedWidth(SIDEBAR_WIDTH_KEY, defaultSidebarWidth());
+  const nlWidth = readSavedWidth(NICKLIST_WIDTH_KEY, defaultNicklistWidth());
   document.documentElement.style.setProperty("--sidebar-width", `${sbWidth}px`);
   document.documentElement.style.setProperty("--nicklist-width", `${nlWidth}px`);
 }
@@ -866,7 +880,7 @@ function initWorkspaceResizers() {
   const sidebarEl = document.getElementById("sidebar");
   const nicklistEl = document.getElementById("nicklist");
 
-  function setupResizer(resizer, targetEl, side, storageKey, defaultWidth, minWidth) {
+  function setupResizer(resizer, targetEl, side, storageKey, defaultWidthFn, minWidth) {
     if (!resizer || !targetEl) return;
 
     let isDragging = false;
@@ -912,9 +926,10 @@ function initWorkspaceResizers() {
     resizer.addEventListener("pointercancel", onPointerUp);
 
     resizer.addEventListener("dblclick", () => {
+      const defaultWidth = typeof defaultWidthFn === "function" ? defaultWidthFn() : defaultWidthFn;
       const cssVar = side === "left" ? "--sidebar-width" : "--nicklist-width";
       document.documentElement.style.setProperty(cssVar, `${defaultWidth}px`);
-      try { localStorage.setItem(storageKey, String(defaultWidth)); } catch { }
+      try { localStorage.removeItem(storageKey); } catch { }
     });
 
     resizer.addEventListener("keydown", (e) => {
@@ -931,8 +946,8 @@ function initWorkspaceResizers() {
     });
   }
 
-  setupResizer(sidebarResizer, sidebarEl, "left", SIDEBAR_WIDTH_KEY, DEFAULT_SIDEBAR_WIDTH, MIN_SIDEBAR_WIDTH);
-  setupResizer(nicklistResizer, nicklistEl, "right", NICKLIST_WIDTH_KEY, DEFAULT_NICKLIST_WIDTH, MIN_NICKLIST_WIDTH);
+  setupResizer(sidebarResizer, sidebarEl, "left", SIDEBAR_WIDTH_KEY, defaultSidebarWidth, MIN_SIDEBAR_WIDTH);
+  setupResizer(nicklistResizer, nicklistEl, "right", NICKLIST_WIDTH_KEY, defaultNicklistWidth, MIN_NICKLIST_WIDTH);
 }
 
 // Input line history kept for the Up and Down keys.
@@ -1634,14 +1649,16 @@ async function loadBufferHistory(networkId, key) {
     // Reconcile against what is already in #messages-log so opening a channel never wipes and
     // rebuilds the visible tail rows a second time when full scrollback arrives from the backend.
     const bufKey = `${networkId}/${buf.name}`;
+    const logEl = document.getElementById("messages-log");
+    const wasAtBottom = !logEl || logEl.scrollHeight - logEl.scrollTop - logEl.clientHeight < 80;
     const plan = reconcileHistoryLog(rendered.log, bufKey, buf.messages, rowSig);
     if (plan.action === "keep") {
       rendered.log = plan.nextLog;
-      if (plan.needFill) scheduleLogFill(bufKey);
+      if (plan.needFill) scheduleLogFill(bufKey, wasAtBottom);
     } else if (plan.action === "append") {
       rendered.log = plan.nextLog;
       render();
-      if (plan.needFill) scheduleLogFill(bufKey);
+      if (plan.needFill) scheduleLogFill(bufKey, wasAtBottom);
     } else {
       invalidateLog();
       render();
@@ -1898,6 +1915,7 @@ function flushRestores() {
   for (const fn of list) fn();
 }
 
+
 // Runs a full render after the browser has painted the current frame.
 let renderQueued = false;
 function renderSoon() {
@@ -2043,7 +2061,7 @@ function updateSidebar() {
   if (!navSection) return;
 
   const networks = sortedNetworks();
-  const structureKey = networks.map((net) => {
+  const structureKey = `${activeUiStyle}|` + networks.map((net) => {
     const isCollapsed = Boolean(state.collapsedNets[net.id]);
     const bufs = Object.values(net.buffers).map((buf) => `${buf.name}:${buf.is_channel ? 1 : 0}`).join(",");
     return `${net.id}:${isCollapsed ? 1 : 0}:${bufs}`;
@@ -2052,67 +2070,28 @@ function updateSidebar() {
   // In-place update: if networks, buffers and collapse states are unchanged, mutate DOM nodes in-place.
   // This preserves element identity so mouse hover highlights (:hover) never flicker during message activity.
   if (rendered.sidebarStructure === structureKey && navSection.firstElementChild) {
-    const headerMap = new Map();
-    for (const el of navSection.querySelectorAll(".network-header")) {
-      headerMap.set(el.dataset.net, el);
-    }
-    const itemMap = new Map();
-    for (const el of navSection.querySelectorAll(".channel-item")) {
-      itemMap.set(`${el.dataset.net}/${(el.dataset.buf || "").toLowerCase()}`, el);
-    }
-
-    for (const net of networks) {
-      const isCurNet = state.active_network === net.id;
-      const head = headerMap.get(net.id);
-      if (head) {
-        head.classList.toggle("is-current", isCurNet);
-        head.classList.toggle("is-status-active", isCurNet && net.active_buffer === "status");
-        const netState = head.querySelector(".net-state");
-        if (netState) {
-          netState.classList.toggle("is-on", net.connected);
-          netState.classList.toggle("is-off", !net.connected);
-          netState.title = net.connected ? t("net.stateOn") : t("net.stateOff");
-        }
+    let headerMap = rendered.sidebarHeaderMap;
+    let itemMap = rendered.sidebarItemMap;
+    if (!headerMap || !itemMap) {
+      headerMap = new Map();
+      for (const el of navSection.querySelectorAll(".network-header")) {
+        headerMap.set(el.dataset.net, el);
       }
-
-      for (const buf of Object.values(net.buffers)) {
-        const item = itemMap.get(`${net.id}/${buf.name.toLowerCase()}`);
-        if (!item) continue;
-
-        const isActive = isCurNet && net.active_buffer === buf.name.toLowerCase();
-        const activity = buf.highlight_count > 0 ? "act-highlight" : (buf.unread_count > 0 ? "act-unread" : "act-idle");
-        const attention = state.attention.has(`${net.id}/${buf.name.toLowerCase()}`);
-
-        item.classList.toggle("active", isActive);
-        item.classList.toggle("is-attention", attention);
-        if (!item.classList.contains(activity)) {
-          item.classList.remove("act-idle", "act-unread", "act-highlight");
-          item.classList.add(activity);
-        }
-
-        const right = item.querySelector(".channel-right");
-        if (right) {
-          let badge = right.querySelector(".badge");
-          if (buf.unread_count > 0) {
-            const isHl = buf.highlight_count > 0;
-            if (!badge) {
-              badge = document.createElement("span");
-              right.prepend(badge);
-            }
-            const badgeCls = `badge ${isHl ? "highlight" : ""}`;
-            if (badge.className !== badgeCls) badge.className = badgeCls;
-            const unreadStr = String(buf.unread_count);
-            if (badge.textContent !== unreadStr) badge.textContent = unreadStr;
-          } else if (badge) {
-            badge.remove();
-          }
-        }
+      itemMap = new Map();
+      for (const el of navSection.querySelectorAll(".channel-item")) {
+        itemMap.set(`${el.dataset.net}/${(el.dataset.buf || "").toLowerCase()}`, el);
       }
+      rendered.sidebarHeaderMap = headerMap;
+      rendered.sidebarItemMap = itemMap;
     }
+
+    updateSidebarInPlace(networks, state, headerMap, itemMap, getLanguage(), t);
     return;
   }
 
   rendered.sidebarStructure = structureKey;
+  rendered.sidebarHeaderMap = null;
+  rendered.sidebarItemMap = null;
   const html = networks.map((net) => {
     const isCurNet = state.active_network === net.id;
     const isCollapsed = Boolean(state.collapsedNets[net.id]);
@@ -2121,7 +2100,7 @@ function updateSidebar() {
       const isActive = isCurNet && net.active_buffer === buf.name.toLowerCase();
       const isQuery = !buf.is_channel && buf.name.toLowerCase() !== "status";
       const iconClass = buf.is_channel ? "icon-chan" : (isQuery ? "icon-query" : "icon-status");
-      const displayName = buf.is_channel ? buf.name.replace(/^#/, "") : buf.name;
+      const displayName = activeUiStyle === "modern-fluent" ? buf.name : (buf.is_channel ? buf.name.replace(/^#+/, "") : buf.name);
       const activity = buf.highlight_count > 0 ? "act-highlight" : (buf.unread_count > 0 ? "act-unread" : "act-idle");
       const attention = state.attention.has(`${net.id}/${buf.name.toLowerCase()}`);
 
@@ -2163,56 +2142,31 @@ function updateSwitchbar() {
     Object.values(net.buffers).map((buf) => ({ net, buf }))
   );
   buffers.sort((a, b) => {
-    if (a.net.id !== b.net.id) return a.net.id.localeCompare(b.net.id);
+    if (a.net.id !== b.net.id) return nickCollator.compare(a.net.id, b.net.id);
     if (a.buf.name.toLowerCase() === "status") return -1;
     if (b.buf.name.toLowerCase() === "status") return 1;
-    return a.buf.name.localeCompare(b.buf.name);
+    return nickCollator.compare(a.buf.name, b.buf.name);
   });
 
   const structureKey = buffers.map(({ net, buf }) => `${net.id}:${buf.name}`).join(";");
 
   // In-place update: if switchbar tabs have not changed structure, mutate DOM nodes in-place.
   if (rendered.switchbarStructure === structureKey && switchbar.firstElementChild && !switchbar.querySelector(".switchbar-empty")) {
-    const tabMap = new Map();
-    for (const el of switchbar.querySelectorAll(".switchbar-tab")) {
-      tabMap.set(`${el.dataset.net}/${(el.dataset.buf || "").toLowerCase()}`, el);
+    let tabMap = rendered.switchbarTabMap;
+    if (!tabMap) {
+      tabMap = new Map();
+      for (const el of switchbar.querySelectorAll(".switchbar-tab")) {
+        tabMap.set(`${el.dataset.net}/${(el.dataset.buf || "").toLowerCase()}`, el);
+      }
+      rendered.switchbarTabMap = tabMap;
     }
 
-    for (const { net, buf } of buffers) {
-      const tab = tabMap.get(`${net.id}/${buf.name.toLowerCase()}`);
-      if (!tab) continue;
-
-      const isActive = state.active_network === net.id && net.active_buffer === buf.name.toLowerCase();
-      const attention = state.attention.has(`${net.id}/${buf.name.toLowerCase()}`);
-
-      tab.classList.toggle("active", isActive);
-      tab.classList.toggle("is-attention", attention);
-      if (isActive) tab.setAttribute("aria-current", "page");
-      else tab.removeAttribute("aria-current");
-
-      const stateDot = tab.querySelector(".switchbar-state");
-      if (stateDot) {
-        stateDot.classList.toggle("connected", net.connected);
-        stateDot.classList.toggle("disconnected", !net.connected);
-      }
-
-      let unreadEl = tab.querySelector(".switchbar-unread");
-      if (buf.unread_count > 0) {
-        if (!unreadEl) {
-          unreadEl = document.createElement("span");
-          unreadEl.className = "switchbar-unread";
-          tab.appendChild(unreadEl);
-        }
-        const unreadStr = String(buf.unread_count);
-        if (unreadEl.textContent !== unreadStr) unreadEl.textContent = unreadStr;
-      } else if (unreadEl) {
-        unreadEl.remove();
-      }
-    }
+    updateSwitchbarInPlace(buffers, state, tabMap);
     return;
   }
 
   rendered.switchbarStructure = structureKey;
+  rendered.switchbarTabMap = null;
   const html = buffers.length === 0
     ? `<span class="switchbar-empty">${escapeHtml(t("side.noWindows"))}</span>`
     : buffers.map(({ net, buf }) => {
@@ -2300,8 +2254,9 @@ const scheduleTransitionFrame = (fn) => (
 
 // Draws the older lines of the shown buffer above the drawn ones in vsync-aligned batches.
 // A new draw of the log or another buffer cancels the job.
-function scheduleLogFill(bufKey) {
+function scheduleLogFill(bufKey, stickBottom = false) {
   const job = ++logFillJob;
+  let keepBottom = stickBottom;
   const step = () => {
     if (job !== logFillJob) return;
     const log = document.getElementById("messages-log");
@@ -2316,7 +2271,8 @@ function scheduleLogFill(bufKey) {
     tpl.innerHTML = html;
     const oldHeight = log.scrollHeight;
     const oldTop = log.scrollTop;
-    const atBottom = oldHeight - oldTop - log.clientHeight < 80;
+    const atBottom = keepBottom || (oldHeight - oldTop - log.clientHeight < 80);
+    keepBottom = atBottom;
     log.prepend(tpl.content);
     log.scrollTop = atBottom ? log.scrollHeight : oldTop + (log.scrollHeight - oldHeight);
     cur.drawnFrom = from;
@@ -2328,21 +2284,6 @@ function scheduleLogFill(bufKey) {
 
 function rowSig(msg) {
   return `${msg.id}|${msg.timestamp}|${msg.sender}|${msg.text}`;
-}
-
-// Removes the oldest rows beyond `max`. When the reader is scrolled up, the removed height is taken
-// off the scroll position, so the rows on screen stay where they are.
-function trimTopRows(log, max, scrolledUp) {
-  const rows = log.querySelectorAll(":scope > [data-msg-id]");
-  const excess = rows.length - max;
-  if (excess <= 0) return 0;
-  let px = 0;
-  for (let i = 0; i < excess; i++) {
-    px += rows[i].offsetHeight;
-    rows[i].remove();
-  }
-  if (scrolledUp) log.scrollTop = Math.max(0, log.scrollTop - px);
-  return excess;
 }
 
 function selectedRangeTextIn(container, selRange) {
@@ -2507,11 +2448,8 @@ function updateMessages(activeBuf, wasAtBottom = true) {
     let tailHtml = tailHtmlCache.get(tailKey);
     if (tailHtml === undefined) {
       tailHtml = renderMessageRows(msgs.slice(drawnFrom));
-      if (tailHtmlCache.size >= TAIL_CACHE_MAX) tailHtmlCache.delete(tailHtmlCache.keys().next().value);
-    } else {
-      tailHtmlCache.delete(tailKey);
     }
-    tailHtmlCache.set(tailKey, tailHtml);
+    setBoundedCache(tailHtmlCache, TAIL_CACHE_MAX, tailKey, tailHtml);
     log.innerHTML = tailHtml;
     if (!switched && !isAtBottom) {
       pendingRestores.push(() => {
@@ -2526,7 +2464,7 @@ function updateMessages(activeBuf, wasAtBottom = true) {
       drawnFrom,
       drawnFirst,
     };
-    if (drawnFrom > 0) scheduleLogFill(bufKey);
+    if (drawnFrom > 0) scheduleLogFill(bufKey, isAtBottom || switched);
   }
   return isAtBottom || switched;
 }
@@ -2574,28 +2512,33 @@ function classifyMessage(msg) {
 // Rows are only hidden at render time; the messages stay in state.
 function renderMessageRows(list) {
   const ignored = new Set(readIgnoreList());
-  // Many rows share a sender: the ignore check runs once per sender in this render, not once per row.
-  const hiddenBySender = new Map();
+  // Many rows share a sender: ignore check, nick color and mode prefix run once per sender in this render, not once per row.
+  const senderMetaMap = new Map();
   return list.map((msg) => {
     const sender = String(msg.sender);
-    let hidden = hiddenBySender.get(sender);
-    if (hidden === undefined) {
-      hidden = (ignored.size && ignored.has(sender.toLowerCase())) || isUserIgnored(msg.sender, state.active_network || "", senderHostFor(msg.sender));
-      hiddenBySender.set(sender, Boolean(hidden));
+    let meta = senderMetaMap.get(sender);
+    if (meta === undefined) {
+      const hidden = Boolean((ignored.size && ignored.has(sender.toLowerCase())) || isUserIgnored(msg.sender, state.active_network || "", senderHostFor(msg.sender)));
+      meta = { hidden, nickColor: null, modePrefix: null };
+      senderMetaMap.set(sender, meta);
     }
-    if (hidden) {
+    if (meta.hidden) {
       const kind = classifyMessage(msg);
       if (kind === "chat" || kind === "action" || kind === "notice") return "";
     }
-    return renderMessageRow(msg);
+    if (meta.nickColor === null) {
+      meta.nickColor = senderColor(msg.sender);
+      meta.modePrefix = senderUser(msg.sender)?.prefix || "";
+    }
+    return renderMessageRow(msg, meta);
   }).join("");
 }
 
 // Row markup is a pure function of the message, the sender's colour and mode prefix. Switching
 // back to a buffer, or re-rendering after an ignore change, reuses it instead of re-parsing
-// every IRC colour code. Bounded: dropped wholesale when full.
+// every IRC colour code. Bounded: oldest evicted first when full.
 const rowHtmlCache = new Map();
-const ROW_CACHE_MAX = 4000;
+const ROW_CACHE_MAX = 800;
 const tailHtmlCache = new Map();
 const TAIL_CACHE_MAX = 24;
 let tailCacheEpoch = 0;
@@ -2615,18 +2558,16 @@ function eventText(msg) {
   return t(key, shown);
 }
 
-function renderMessageRow(msg) {
-  const nickColor = senderColor(msg.sender);
-  const modePrefix = senderUser(msg.sender)?.prefix || "";
+function renderMessageRow(msg, meta) {
+  const nickColor = meta ? meta.nickColor : senderColor(msg.sender);
+  const modePrefix = meta ? meta.modePrefix : (senderUser(msg.sender)?.prefix || "");
   const fmtKey = typeof appOptions !== "undefined" ? `${appOptions.timestampEvents ? 1 : 0}:${appOptions.timestampFormat}:${appOptions.prefixShowModes ? 1 : 0}` : "";
   const cacheKey = `${getLanguage()}|${msg.id}|${msg.timestamp}|${fmtKey}|${msg.sender}|${msg.is_notice ? 1 : 0}${msg.is_action ? 1 : 0}${msg.is_highlight ? 1 : 0}|${msg.spans ? msg.spans.length : 0}|${nickColor}|${modePrefix}|${state.nickColors ? 1 : 0}|${state.networks[state.active_network]?.nick || ""}|${state.networks[state.active_network]?.active_buffer || ""}`;
   const hit = rowHtmlCache.get(cacheKey);
   if (hit !== undefined) return hit;
   const html = buildMessageRow(msg, nickColor, modePrefix);
   // Oldest entry out first (Map keeps insertion order); the rest of the cache stays warm.
-  if (rowHtmlCache.size >= ROW_CACHE_MAX) rowHtmlCache.delete(rowHtmlCache.keys().next().value);
-  rowHtmlCache.set(cacheKey, html);
-  return html;
+  return setBoundedCache(rowHtmlCache, ROW_CACHE_MAX, cacheKey, html);
 }
 
 function buildMessageRow(msg, nickColor, modePrefix) {
@@ -2816,7 +2757,7 @@ function senderColor(sender) {
   if (user) {
     const abColor = matchNickColor(user, ownNick);
     if (abColor) return abColor;
-    if (user.prefix) return nickColorFor(user);
+    if (user.prefix) return NICK_COLOR_RULES.find((rule) => rule.test(user))?.color || "var(--nicklist-text)";
   } else {
     const abColor = matchNickColor({ nick: sender, prefix: "" }, ownNick);
     if (abColor) return abColor;
@@ -2824,12 +2765,13 @@ function senderColor(sender) {
   return "var(--text)";
 }
 
+const USER_RANKS = { "~": 5, "&": 4, "@": 3, "%": 2, "+": 1 };
+
 function compareUsers(a, b) {
-  const ranks = { "~": 5, "&": 4, "@": 3, "%": 2, "+": 1 };
-  const rA = ranks[a.prefix] || 0;
-  const rB = ranks[b.prefix] || 0;
+  const rA = USER_RANKS[a.prefix] || 0;
+  const rB = USER_RANKS[b.prefix] || 0;
   if (rA !== rB) return rB - rA;
-  return a.nick.localeCompare(b.nick);
+  return nickCollator.compare(a.nick, b.nick);
 }
 
 // Query management
@@ -5624,6 +5566,8 @@ function renderOptionsPage() {
   }
   if (state.optionsPage === "themes") {
     const presets = [
+      { id: "modern-fluent-dark", style: "modern-fluent", theme: "dark", bg: "linear-gradient(135deg, #0b0c0d 55%, #38bdf8 55%)" },
+      { id: "modern-fluent-light", style: "modern-fluent", theme: "light", bg: "linear-gradient(135deg, #f3f5f8 55%, #0067c0 55%)" },
       { id: "fluent-dark", style: "fluent", theme: "dark", bg: "linear-gradient(135deg, #1c1f24 55%, #0078d4 55%)" },
       { id: "fluent-light", style: "fluent", theme: "light", bg: "linear-gradient(135deg, #f3f5f8 55%, #0067c0 55%)" },
       { id: "classic-dark", style: "classic", theme: "dark", bg: "linear-gradient(135deg, #000000 55%, #1f78d1 55%)" },
@@ -6776,13 +6720,19 @@ async function initTauri() {
       await applyQueryAutoKeyxSetting();
       await applyMinimizeToTraySetting();
 
-      // Periodically sync backend state (1500ms) without replacing input or disrupting scroll
-      // Started once. A tick is skipped while a sync is still running (it would only queue
-      // another full copy of the state) and while the window is hidden; irc-event syncs still run.
+      // Periodically sync backend state (1500ms) without replacing input or disrupting scroll.
+      // When the window is hidden/minimized (e.g. in system tray), both timer and irc-event syncs
+      // pause to avoid JSON/V8 heap churn and catch up immediately when the window becomes visible.
+      const visibilitySyncGate = createVisibilitySyncGate(() => {
+        void syncFromBackend();
+      });
       if (!syncTimer) {
         syncTimer = setInterval(() => {
-          if (!syncRunning && !document.hidden) void syncFromBackend();
+          visibilitySyncGate.onTimerTick(Boolean(syncRunning), document.hidden);
         }, 1500);
+        document.addEventListener("visibilitychange", () => {
+          visibilitySyncGate.onVisibilityChange(document.hidden);
+        });
       }
       try {
         await listen("irc-event", (event) => {
@@ -6813,7 +6763,7 @@ async function initTauri() {
               opened: openNewQuery,
             });
           }
-          void syncFromBackend();
+          visibilitySyncGate.onIrcEvent(document.hidden);
         });
       } catch (err) {
         console.warn("IRC event listener setup failed:", err);

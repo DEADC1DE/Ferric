@@ -539,7 +539,7 @@ impl AppState {
                 let (mode, messages) = match (seen, newest) {
                     (_, None) => ("full", Vec::new()),
                     (Some(seen_id), Some(newest_id)) if seen_id == newest_id => ("same", Vec::new()),
-                    (Some(seen_id), Some(_)) => match buffer.messages.iter().position(|m| m.id == seen_id) {
+                    (Some(seen_id), Some(_)) => match buffer.messages.iter().rposition(|m| m.id == seen_id) {
                         Some(pos) => {
                             let fresh = &buffer.messages[pos + 1..];
                             let skip = fresh.len().saturating_sub(UI_TAIL_MESSAGES);
