@@ -195,6 +195,48 @@ test("an IRC event refreshes the active chat from the backend state", async ({ p
   await expect(page.locator("#messages-log")).toContainText("incoming IRC event");
 });
 
+test("defers IRC event sync while document is hidden and catches up on visibility restore", async ({ page }) => {
+  await openTauriUi(page);
+  await page.evaluate(() => {
+    Object.defineProperty(document, "hidden", { value: true, configurable: true });
+    const { state, listeners } = window.__testTauri;
+    state.networks.local.buffers["#room"].messages.push({
+      id: state.next_msg_id++,
+      sender: "Bob",
+      text: "deferred while hidden",
+      spans: [],
+      is_notice: false,
+      is_action: false,
+      is_encrypted: false,
+      is_highlight: false,
+      timestamp: Date.now(),
+    });
+    state.revision++;
+    listeners.get("irc-event")({
+      event: "irc-event",
+      id: 2,
+      payload: {
+        type: "Message",
+        payload: {
+          network: "local",
+          target: "#room",
+          sender: "Bob",
+          text: "deferred while hidden",
+          is_notice: false,
+        },
+      },
+    });
+  });
+  await expect(page.locator("#messages-log")).not.toContainText("deferred while hidden");
+
+  await page.evaluate(() => {
+    Object.defineProperty(document, "hidden", { value: false, configurable: true });
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await expect(page.locator("#messages-log")).toContainText("deferred while hidden");
+});
+
+
 test("a locked server list asks for the master password before connecting on start", async ({ page }) => {
   await openTauriUi(page, { locked: true });
   const input = page.locator(".text-prompt-input");

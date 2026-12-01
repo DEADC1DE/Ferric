@@ -91,3 +91,11 @@ test("history recall puts the caret at the end of the line", async ({ page }) =>
   await input.press("ArrowDown");
   expect(await input.evaluate((el) => [el.value, el.selectionStart])).toEqual(["second", 6]);
 });
+
+test("defaults to modern-fluent style and preserves saved classic fluent style", async ({ page }) => {
+  expect(await page.evaluate(() => document.documentElement.dataset.style)).toBe("modern-fluent");
+  await page.evaluate(() => localStorage.setItem("ferric-ui-style", "fluent"));
+  await page.reload();
+  expect(await page.evaluate(() => document.documentElement.dataset.style)).toBe("fluent");
+});
+

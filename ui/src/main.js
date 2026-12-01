@@ -3,7 +3,7 @@ import { t, tp, has, applyI18n, setLanguage, getLanguage, getLanguageChoice, get
 import { askText } from "./textPrompt.js";
 import { renderSpansToHtml, parseIrcToHtml, sliceRawIrcText, sliceSpansToRawIrc, escapeHtml, IRC_COLORS } from "./utils/ircColors.js";
 import { reconcileHistoryLog } from "./utils/logReconcile.js";
-import { applyRemoteGuiPreference, effectiveRssMode, resolveRemoteGuiFlag } from "./utils/remoteGui.js";
+import { applyRemoteGuiPreference, createVisibilitySyncGate, effectiveRssMode, resolveRemoteGuiFlag, resolveUiStylePreference } from "./utils/remoteGui.js";
 import { fetchScriptMenuNodes, renderScriptMenuNodes, bindScriptMenuItems, runScriptMenuNode } from "./scriptMenus.js";
 import { icons } from "./icons.js";
 import { openChannelCentral, closeChannelCentral, refreshChannelCentral, redrawChannelCentral, channelCentralTarget } from "./channelCentral.js";
@@ -58,6 +58,7 @@ const scriptEditor = {
 if (!isTauri) editorLoading = import("./scriptEditor.js").then(createScriptEditor);
 const THEME_STORAGE_KEY = "ferric-theme";
 const UI_STYLE_STORAGE_KEY = "ferric-ui-style";
+const nickCollator = new Intl.Collator();
 
 function readThemePreference() {
   try {
@@ -69,10 +70,9 @@ function readThemePreference() {
 
 function readUiStylePreference() {
   try {
-    const saved = localStorage.getItem(UI_STYLE_STORAGE_KEY);
-    if (saved === "modern-fluent" || saved === "fluent" || saved === "classic") return saved;
+    return resolveUiStylePreference(localStorage.getItem(UI_STYLE_STORAGE_KEY));
   } catch { }
-  return "modern-fluent";
+  return resolveUiStylePreference(null);
 }
 
 const SWITCHBAR_STORAGE_KEY = "ferric-switchbar";
@@ -2881,7 +2881,6 @@ function senderColor(sender) {
   return "var(--text)";
 }
 
-const nickCollator = new Intl.Collator();
 const USER_RANKS = { "~": 5, "&": 4, "@": 3, "%": 2, "+": 1 };
 
 function compareUsers(a, b) {
@@ -6840,16 +6839,15 @@ async function initTauri() {
       // Periodically sync backend state (1500ms) without replacing input or disrupting scroll.
       // When the window is hidden/minimized (e.g. in system tray), both timer and irc-event syncs
       // pause to avoid JSON/V8 heap churn and catch up immediately when the window becomes visible.
-      let syncDeferredWhileHidden = false;
+      const visibilitySyncGate = createVisibilitySyncGate(() => {
+        void syncFromBackend();
+      });
       if (!syncTimer) {
         syncTimer = setInterval(() => {
-          if (!syncRunning && !document.hidden) void syncFromBackend();
+          visibilitySyncGate.onTimerTick(Boolean(syncRunning), document.hidden);
         }, 1500);
         document.addEventListener("visibilitychange", () => {
-          if (!document.hidden && syncDeferredWhileHidden) {
-            syncDeferredWhileHidden = false;
-            void syncFromBackend();
-          }
+          visibilitySyncGate.onVisibilityChange(document.hidden);
         });
       }
       try {
@@ -6881,11 +6879,7 @@ async function initTauri() {
               opened: openNewQuery,
             });
           }
-          if (document.hidden) {
-            syncDeferredWhileHidden = true;
-            return;
-          }
-          void syncFromBackend();
+          visibilitySyncGate.onIrcEvent(document.hidden);
         });
       } catch (err) {
         console.warn("IRC event listener setup failed:", err);

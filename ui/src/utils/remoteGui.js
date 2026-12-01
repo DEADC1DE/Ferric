@@ -16,3 +16,43 @@ export function effectiveRssMode(requestedMode, optimizeRemoteGui) {
   if (optimizeRemoteGui) return "fixed";
   return requestedMode === "scroll" ? "scroll" : "fixed";
 }
+
+export function resolveUiStylePreference(saved) {
+  if (saved === "modern-fluent" || saved === "fluent" || saved === "classic") {
+    return saved;
+  }
+  return "modern-fluent";
+}
+
+export function createVisibilitySyncGate(onSync) {
+  let deferredWhileHidden = false;
+  return {
+    isDeferred() {
+      return deferredWhileHidden;
+    },
+    onTimerTick(syncRunning, hidden) {
+      if (!syncRunning && !hidden) {
+        onSync();
+        return true;
+      }
+      return false;
+    },
+    onIrcEvent(hidden) {
+      if (hidden) {
+        deferredWhileHidden = true;
+        return false;
+      }
+      onSync();
+      return true;
+    },
+    onVisibilityChange(hidden) {
+      if (!hidden && deferredWhileHidden) {
+        deferredWhileHidden = false;
+        onSync();
+        return true;
+      }
+      return false;
+    },
+  };
+}
+

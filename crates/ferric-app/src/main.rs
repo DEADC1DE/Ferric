@@ -877,8 +877,13 @@ fn set_query_auto_keyx(value: bool, state: State<'_, Arc<AppSharedState>>) {
     state.query_auto_keyx.store(value, Ordering::Relaxed);
 }
 
+static WEBVIEW_LOW_MEMORY: AtomicBool = AtomicBool::new(false);
+
 #[cfg(target_os = "windows")]
 fn set_webview_low_memory(window: &tauri::WebviewWindow, low: bool) {
+    if WEBVIEW_LOW_MEMORY.swap(low, Ordering::Relaxed) == low {
+        return;
+    }
     let _ = window.with_webview(move |webview| {
         use webview2_com::Microsoft::Web::WebView2::Win32::{
             ICoreWebView2_19, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
@@ -901,7 +906,9 @@ fn set_webview_low_memory(window: &tauri::WebviewWindow, low: bool) {
 }
 
 #[cfg(not(target_os = "windows"))]
-fn set_webview_low_memory(_window: &tauri::WebviewWindow, _low: bool) {}
+fn set_webview_low_memory(_window: &tauri::WebviewWindow, low: bool) {
+    WEBVIEW_LOW_MEMORY.store(low, Ordering::Relaxed);
+}
 
 fn restore_main_window(app: &tauri::AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
@@ -3224,14 +3231,16 @@ async fn main() {
                 }
                 WindowEvent::Resized(_) => {
                     let minimized = window.is_minimized().unwrap_or(false);
-                    if let Some(win) = window.app_handle().get_webview_window(window.label()) {
-                        set_webview_low_memory(&win, minimized);
-                    }
-                    if minimized {
-                        if let Some(state) = window.try_state::<Arc<AppSharedState>>() {
-                            if state.minimize_to_tray.load(Ordering::Relaxed) {
-                                let _ = window.set_skip_taskbar(true);
-                                let _ = window.hide();
+                    if WEBVIEW_LOW_MEMORY.load(Ordering::Relaxed) != minimized {
+                        if let Some(win) = window.app_handle().get_webview_window(window.label()) {
+                            set_webview_low_memory(&win, minimized);
+                        }
+                        if minimized {
+                            if let Some(state) = window.try_state::<Arc<AppSharedState>>() {
+                                if state.minimize_to_tray.load(Ordering::Relaxed) {
+                                    let _ = window.set_skip_taskbar(true);
+                                    let _ = window.hide();
+                                }
                             }
                         }
                     }
