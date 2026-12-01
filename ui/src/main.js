@@ -2,7 +2,7 @@ import { unlockServers } from "./serverStore.js";
 import { t, tp, has, applyI18n, setLanguage, getLanguage, getLanguageChoice, getAvailableLanguages, onLanguageChange, translateBackend, formatDateTime, formatTime, validateLocale, registerLocale, unregisterLocale, languageTemplate } from "./i18n/index.js";
 import { askText } from "./textPrompt.js";
 import { renderSpansToHtml, parseIrcToHtml, sliceRawIrcText, sliceSpansToRawIrc, escapeHtml, IRC_COLORS } from "./utils/ircColors.js";
-import { reconcileHistoryLog } from "./utils/logReconcile.js";
+import { reconcileHistoryLog, setBoundedCache, trimTopRows, updateSidebarInPlace, updateSwitchbarInPlace } from "./utils/logReconcile.js";
 import { applyRemoteGuiPreference, createVisibilitySyncGate, effectiveRssMode, resolveRemoteGuiFlag, resolveUiStylePreference } from "./utils/remoteGui.js";
 import { fetchScriptMenuNodes, renderScriptMenuNodes, bindScriptMenuItems, runScriptMenuNode } from "./scriptMenus.js";
 import { icons } from "./icons.js";
@@ -2085,66 +2085,7 @@ function updateSidebar() {
       rendered.sidebarItemMap = itemMap;
     }
 
-    for (const net of networks) {
-      const isCurNet = state.active_network === net.id;
-      const isStatusActive = isCurNet && net.active_buffer === "status";
-      const head = headerMap.get(net.id);
-      if (head) {
-        const headSig = `${isCurNet ? 1 : 0}|${isStatusActive ? 1 : 0}|${net.connected ? 1 : 0}|${getLanguage()}`;
-        if (head._sig !== headSig) {
-          head._sig = headSig;
-          head.classList.toggle("is-current", isCurNet);
-          head.classList.toggle("is-status-active", isStatusActive);
-          const netState = head.querySelector(".net-state");
-          if (netState) {
-            netState.classList.toggle("is-on", net.connected);
-            netState.classList.toggle("is-off", !net.connected);
-            netState.title = net.connected ? t("net.stateOn") : t("net.stateOff");
-          }
-        }
-      }
-
-      for (const buf of Object.values(net.buffers)) {
-        const bufLower = buf.name.toLowerCase();
-        const item = itemMap.get(`${net.id}/${bufLower}`);
-        if (!item) continue;
-
-        const isActive = isCurNet && net.active_buffer === bufLower;
-        const unread = buf.unread_count || 0;
-        const highlight = buf.highlight_count || 0;
-        const attention = state.attention.has(`${net.id}/${bufLower}`);
-        const itemSig = `${isActive ? 1 : 0}|${attention ? 1 : 0}|${unread}|${highlight}`;
-        if (item._sig === itemSig) continue;
-        item._sig = itemSig;
-
-        const activity = highlight > 0 ? "act-highlight" : (unread > 0 ? "act-unread" : "act-idle");
-
-        item.classList.toggle("active", isActive);
-        item.classList.toggle("is-attention", attention);
-        if (!item.classList.contains(activity)) {
-          item.classList.remove("act-idle", "act-unread", "act-highlight");
-          item.classList.add(activity);
-        }
-
-        const right = item.querySelector(".channel-right");
-        if (right) {
-          let badge = right.querySelector(".badge");
-          if (unread > 0) {
-            const isHl = highlight > 0;
-            if (!badge) {
-              badge = document.createElement("span");
-              right.prepend(badge);
-            }
-            const badgeCls = `badge ${isHl ? "highlight" : ""}`;
-            if (badge.className !== badgeCls) badge.className = badgeCls;
-            const unreadStr = String(unread);
-            if (badge.textContent !== unreadStr) badge.textContent = unreadStr;
-          } else if (badge) {
-            badge.remove();
-          }
-        }
-      }
-    }
+    updateSidebarInPlace(networks, state, headerMap, itemMap, getLanguage(), t);
     return;
   }
 
@@ -2220,42 +2161,7 @@ function updateSwitchbar() {
       rendered.switchbarTabMap = tabMap;
     }
 
-    for (const { net, buf } of buffers) {
-      const bufLower = buf.name.toLowerCase();
-      const tab = tabMap.get(`${net.id}/${bufLower}`);
-      if (!tab) continue;
-
-      const isActive = state.active_network === net.id && net.active_buffer === bufLower;
-      const attention = state.attention.has(`${net.id}/${bufLower}`);
-      const unread = buf.unread_count || 0;
-      const tabSig = `${isActive ? 1 : 0}|${attention ? 1 : 0}|${net.connected ? 1 : 0}|${unread}`;
-      if (tab._sig === tabSig) continue;
-      tab._sig = tabSig;
-
-      tab.classList.toggle("active", isActive);
-      tab.classList.toggle("is-attention", attention);
-      if (isActive) tab.setAttribute("aria-current", "page");
-      else tab.removeAttribute("aria-current");
-
-      const stateDot = tab.querySelector(".switchbar-state");
-      if (stateDot) {
-        stateDot.classList.toggle("connected", net.connected);
-        stateDot.classList.toggle("disconnected", !net.connected);
-      }
-
-      let unreadEl = tab.querySelector(".switchbar-unread");
-      if (unread > 0) {
-        if (!unreadEl) {
-          unreadEl = document.createElement("span");
-          unreadEl.className = "switchbar-unread";
-          tab.appendChild(unreadEl);
-        }
-        const unreadStr = String(unread);
-        if (unreadEl.textContent !== unreadStr) unreadEl.textContent = unreadStr;
-      } else if (unreadEl) {
-        unreadEl.remove();
-      }
-    }
+    updateSwitchbarInPlace(buffers, state, tabMap);
     return;
   }
 
@@ -2378,25 +2284,6 @@ function scheduleLogFill(bufKey, stickBottom = false) {
 
 function rowSig(msg) {
   return `${msg.id}|${msg.timestamp}|${msg.sender}|${msg.text}`;
-}
-
-// Removes the oldest rows beyond `max`. When the reader is scrolled up, the removed height is taken
-// off the scroll position, so the rows on screen stay where they are.
-function trimTopRows(log, max, scrolledUp) {
-  const rows = log.querySelectorAll(":scope > [data-msg-id]");
-  const excess = rows.length - max;
-  if (excess <= 0) return 0;
-  let px = 0;
-  if (scrolledUp) {
-    for (let i = 0; i < excess; i++) {
-      px += rows[i].offsetHeight;
-    }
-  }
-  for (let i = 0; i < excess; i++) {
-    rows[i].remove();
-  }
-  if (scrolledUp) log.scrollTop = Math.max(0, log.scrollTop - px);
-  return excess;
 }
 
 function selectedRangeTextIn(container, selRange) {
@@ -2561,11 +2448,8 @@ function updateMessages(activeBuf, wasAtBottom = true) {
     let tailHtml = tailHtmlCache.get(tailKey);
     if (tailHtml === undefined) {
       tailHtml = renderMessageRows(msgs.slice(drawnFrom));
-      if (tailHtmlCache.size >= TAIL_CACHE_MAX) tailHtmlCache.delete(tailHtmlCache.keys().next().value);
-    } else {
-      tailHtmlCache.delete(tailKey);
     }
-    tailHtmlCache.set(tailKey, tailHtml);
+    setBoundedCache(tailHtmlCache, TAIL_CACHE_MAX, tailKey, tailHtml);
     log.innerHTML = tailHtml;
     if (!switched && !isAtBottom) {
       pendingRestores.push(() => {
@@ -2635,14 +2519,16 @@ function renderMessageRows(list) {
     let meta = senderMetaMap.get(sender);
     if (meta === undefined) {
       const hidden = Boolean((ignored.size && ignored.has(sender.toLowerCase())) || isUserIgnored(msg.sender, state.active_network || "", senderHostFor(msg.sender)));
-      const nickColor = hidden ? "var(--text)" : senderColor(msg.sender);
-      const modePrefix = hidden ? "" : (senderUser(msg.sender)?.prefix || "");
-      meta = { hidden, nickColor, modePrefix };
+      meta = { hidden, nickColor: null, modePrefix: null };
       senderMetaMap.set(sender, meta);
     }
     if (meta.hidden) {
       const kind = classifyMessage(msg);
       if (kind === "chat" || kind === "action" || kind === "notice") return "";
+    }
+    if (meta.nickColor === null) {
+      meta.nickColor = senderColor(msg.sender);
+      meta.modePrefix = senderUser(msg.sender)?.prefix || "";
     }
     return renderMessageRow(msg, meta);
   }).join("");
@@ -2652,9 +2538,9 @@ function renderMessageRows(list) {
 // back to a buffer, or re-rendering after an ignore change, reuses it instead of re-parsing
 // every IRC colour code. Bounded: oldest evicted first when full.
 const rowHtmlCache = new Map();
-const ROW_CACHE_MAX = 4000;
+const ROW_CACHE_MAX = 800;
 const tailHtmlCache = new Map();
-const TAIL_CACHE_MAX = 80;
+const TAIL_CACHE_MAX = 24;
 let tailCacheEpoch = 0;
 
 // The text of a system line in the active language. A line without an event, or with an event
@@ -2681,9 +2567,7 @@ function renderMessageRow(msg, meta) {
   if (hit !== undefined) return hit;
   const html = buildMessageRow(msg, nickColor, modePrefix);
   // Oldest entry out first (Map keeps insertion order); the rest of the cache stays warm.
-  if (rowHtmlCache.size >= ROW_CACHE_MAX) rowHtmlCache.delete(rowHtmlCache.keys().next().value);
-  rowHtmlCache.set(cacheKey, html);
-  return html;
+  return setBoundedCache(rowHtmlCache, ROW_CACHE_MAX, cacheKey, html);
 }
 
 function buildMessageRow(msg, nickColor, modePrefix) {
