@@ -1,6 +1,6 @@
 [package]
 name = "ferric-app"
-version = "0.1.6"
+version = "0.1.7"
 edition = "2021"
 authors = ["DEADC0DE"]
 description = "Ferric Desktop Application"
@@ -18,3 +18,7 @@ tauri-build = { version = "2.0", features = [] }
 
 [dev-dependencies]
 tauri = { version = "2.2", features = ["test"] }
+
+[target.'cfg(windows)'.dependencies]
+webview2-com = "0.39"
+windows-core = "0.62"
