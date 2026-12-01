@@ -70,9 +70,9 @@ function readThemePreference() {
 function readUiStylePreference() {
   try {
     const saved = localStorage.getItem(UI_STYLE_STORAGE_KEY);
-    if (saved === "fluent" || saved === "classic") return saved;
+    if (saved === "modern-fluent" || saved === "fluent" || saved === "classic") return saved;
   } catch { }
-  return "fluent";
+  return "modern-fluent";
 }
 
 const SWITCHBAR_STORAGE_KEY = "ferric-switchbar";
@@ -411,14 +411,16 @@ function applyTheme(theme, persist = true) {
 }
 
 function applyUiStyle(style, persist = true) {
-  activeUiStyle = style === "classic" ? "classic" : "fluent";
+  activeUiStyle = (style === "classic" || style === "fluent" || style === "modern-fluent") ? style : "modern-fluent";
   document.documentElement.dataset.style = activeUiStyle;
   if (persist) {
     try {
       localStorage.setItem(UI_STYLE_STORAGE_KEY, activeUiStyle);
     } catch { }
   }
-  syncViewMenu();
+  applyWorkspaceWidths();
+  rendered.sidebarStructure = null;
+  render();
 }
 
 function syncDarkModeCheckbox() {
@@ -842,10 +844,20 @@ function refreshOpenChannelCentral() {
 
 const SIDEBAR_WIDTH_KEY = "ferric-sidebar-width";
 const NICKLIST_WIDTH_KEY = "ferric-nicklist-width";
-const DEFAULT_SIDEBAR_WIDTH = 240;
-const DEFAULT_NICKLIST_WIDTH = 200;
+const DEFAULT_SIDEBAR_WIDTH = 176;
+const DEFAULT_NICKLIST_WIDTH = 148;
+const MODERN_SIDEBAR_WIDTH = 240;
+const MODERN_NICKLIST_WIDTH = 200;
 const MIN_SIDEBAR_WIDTH = 100;
 const MIN_NICKLIST_WIDTH = 80;
+
+function defaultSidebarWidth() {
+  return activeUiStyle === "modern-fluent" ? MODERN_SIDEBAR_WIDTH : DEFAULT_SIDEBAR_WIDTH;
+}
+
+function defaultNicklistWidth() {
+  return activeUiStyle === "modern-fluent" ? MODERN_NICKLIST_WIDTH : DEFAULT_NICKLIST_WIDTH;
+}
 
 function readSavedWidth(key, fallback) {
   try {
@@ -856,8 +868,8 @@ function readSavedWidth(key, fallback) {
 }
 
 function applyWorkspaceWidths() {
-  const sbWidth = readSavedWidth(SIDEBAR_WIDTH_KEY, DEFAULT_SIDEBAR_WIDTH);
-  const nlWidth = readSavedWidth(NICKLIST_WIDTH_KEY, DEFAULT_NICKLIST_WIDTH);
+  const sbWidth = readSavedWidth(SIDEBAR_WIDTH_KEY, defaultSidebarWidth());
+  const nlWidth = readSavedWidth(NICKLIST_WIDTH_KEY, defaultNicklistWidth());
   document.documentElement.style.setProperty("--sidebar-width", `${sbWidth}px`);
   document.documentElement.style.setProperty("--nicklist-width", `${nlWidth}px`);
 }
@@ -868,7 +880,7 @@ function initWorkspaceResizers() {
   const sidebarEl = document.getElementById("sidebar");
   const nicklistEl = document.getElementById("nicklist");
 
-  function setupResizer(resizer, targetEl, side, storageKey, defaultWidth, minWidth) {
+  function setupResizer(resizer, targetEl, side, storageKey, defaultWidthFn, minWidth) {
     if (!resizer || !targetEl) return;
 
     let isDragging = false;
@@ -914,9 +926,10 @@ function initWorkspaceResizers() {
     resizer.addEventListener("pointercancel", onPointerUp);
 
     resizer.addEventListener("dblclick", () => {
+      const defaultWidth = typeof defaultWidthFn === "function" ? defaultWidthFn() : defaultWidthFn;
       const cssVar = side === "left" ? "--sidebar-width" : "--nicklist-width";
       document.documentElement.style.setProperty(cssVar, `${defaultWidth}px`);
-      try { localStorage.setItem(storageKey, String(defaultWidth)); } catch { }
+      try { localStorage.removeItem(storageKey); } catch { }
     });
 
     resizer.addEventListener("keydown", (e) => {
@@ -933,8 +946,8 @@ function initWorkspaceResizers() {
     });
   }
 
-  setupResizer(sidebarResizer, sidebarEl, "left", SIDEBAR_WIDTH_KEY, DEFAULT_SIDEBAR_WIDTH, MIN_SIDEBAR_WIDTH);
-  setupResizer(nicklistResizer, nicklistEl, "right", NICKLIST_WIDTH_KEY, DEFAULT_NICKLIST_WIDTH, MIN_NICKLIST_WIDTH);
+  setupResizer(sidebarResizer, sidebarEl, "left", SIDEBAR_WIDTH_KEY, defaultSidebarWidth, MIN_SIDEBAR_WIDTH);
+  setupResizer(nicklistResizer, nicklistEl, "right", NICKLIST_WIDTH_KEY, defaultNicklistWidth, MIN_NICKLIST_WIDTH);
 }
 
 // Input line history kept for the Up and Down keys.
@@ -1636,14 +1649,16 @@ async function loadBufferHistory(networkId, key) {
     // Reconcile against what is already in #messages-log so opening a channel never wipes and
     // rebuilds the visible tail rows a second time when full scrollback arrives from the backend.
     const bufKey = `${networkId}/${buf.name}`;
+    const logEl = document.getElementById("messages-log");
+    const wasAtBottom = !logEl || logEl.scrollHeight - logEl.scrollTop - logEl.clientHeight < 80;
     const plan = reconcileHistoryLog(rendered.log, bufKey, buf.messages, rowSig);
     if (plan.action === "keep") {
       rendered.log = plan.nextLog;
-      if (plan.needFill) scheduleLogFill(bufKey);
+      if (plan.needFill) scheduleLogFill(bufKey, wasAtBottom);
     } else if (plan.action === "append") {
       rendered.log = plan.nextLog;
       render();
-      if (plan.needFill) scheduleLogFill(bufKey);
+      if (plan.needFill) scheduleLogFill(bufKey, wasAtBottom);
     } else {
       invalidateLog();
       render();
@@ -2046,7 +2061,7 @@ function updateSidebar() {
   if (!navSection) return;
 
   const networks = sortedNetworks();
-  const structureKey = networks.map((net) => {
+  const structureKey = `${activeUiStyle}|` + networks.map((net) => {
     const isCollapsed = Boolean(state.collapsedNets[net.id]);
     const bufs = Object.values(net.buffers).map((buf) => `${buf.name}:${buf.is_channel ? 1 : 0}`).join(",");
     return `${net.id}:${isCollapsed ? 1 : 0}:${bufs}`;
@@ -2124,7 +2139,7 @@ function updateSidebar() {
       const isActive = isCurNet && net.active_buffer === buf.name.toLowerCase();
       const isQuery = !buf.is_channel && buf.name.toLowerCase() !== "status";
       const iconClass = buf.is_channel ? "icon-chan" : (isQuery ? "icon-query" : "icon-status");
-      const displayName = buf.name;
+      const displayName = activeUiStyle === "modern-fluent" ? buf.name : (buf.is_channel ? buf.name.replace(/^#+/, "") : buf.name);
       const activity = buf.highlight_count > 0 ? "act-highlight" : (buf.unread_count > 0 ? "act-unread" : "act-idle");
       const attention = state.attention.has(`${net.id}/${buf.name.toLowerCase()}`);
 
@@ -2303,8 +2318,9 @@ const scheduleTransitionFrame = (fn) => (
 
 // Draws the older lines of the shown buffer above the drawn ones in vsync-aligned batches.
 // A new draw of the log or another buffer cancels the job.
-function scheduleLogFill(bufKey) {
+function scheduleLogFill(bufKey, stickBottom = false) {
   const job = ++logFillJob;
+  let keepBottom = stickBottom;
   const step = () => {
     if (job !== logFillJob) return;
     const log = document.getElementById("messages-log");
@@ -2319,7 +2335,8 @@ function scheduleLogFill(bufKey) {
     tpl.innerHTML = html;
     const oldHeight = log.scrollHeight;
     const oldTop = log.scrollTop;
-    const atBottom = oldHeight - oldTop - log.clientHeight < 80;
+    const atBottom = keepBottom || (oldHeight - oldTop - log.clientHeight < 80);
+    keepBottom = atBottom;
     log.prepend(tpl.content);
     log.scrollTop = atBottom ? log.scrollHeight : oldTop + (log.scrollHeight - oldHeight);
     cur.drawnFrom = from;
@@ -2529,7 +2546,7 @@ function updateMessages(activeBuf, wasAtBottom = true) {
       drawnFrom,
       drawnFirst,
     };
-    if (drawnFrom > 0) scheduleLogFill(bufKey);
+    if (drawnFrom > 0) scheduleLogFill(bufKey, isAtBottom || switched);
   }
   return isAtBottom || switched;
 }
@@ -5627,6 +5644,8 @@ function renderOptionsPage() {
   }
   if (state.optionsPage === "themes") {
     const presets = [
+      { id: "modern-fluent-dark", style: "modern-fluent", theme: "dark", bg: "linear-gradient(135deg, #0b0c0d 55%, #38bdf8 55%)" },
+      { id: "modern-fluent-light", style: "modern-fluent", theme: "light", bg: "linear-gradient(135deg, #f3f5f8 55%, #0067c0 55%)" },
       { id: "fluent-dark", style: "fluent", theme: "dark", bg: "linear-gradient(135deg, #1c1f24 55%, #0078d4 55%)" },
       { id: "fluent-light", style: "fluent", theme: "light", bg: "linear-gradient(135deg, #f3f5f8 55%, #0067c0 55%)" },
       { id: "classic-dark", style: "classic", theme: "dark", bg: "linear-gradient(135deg, #000000 55%, #1f78d1 55%)" },
