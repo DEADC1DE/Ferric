@@ -2070,36 +2070,54 @@ function updateSidebar() {
   // In-place update: if networks, buffers and collapse states are unchanged, mutate DOM nodes in-place.
   // This preserves element identity so mouse hover highlights (:hover) never flicker during message activity.
   if (rendered.sidebarStructure === structureKey && navSection.firstElementChild) {
-    const headerMap = new Map();
-    for (const el of navSection.querySelectorAll(".network-header")) {
-      headerMap.set(el.dataset.net, el);
-    }
-    const itemMap = new Map();
-    for (const el of navSection.querySelectorAll(".channel-item")) {
-      itemMap.set(`${el.dataset.net}/${(el.dataset.buf || "").toLowerCase()}`, el);
+    let headerMap = rendered.sidebarHeaderMap;
+    let itemMap = rendered.sidebarItemMap;
+    if (!headerMap || !itemMap) {
+      headerMap = new Map();
+      for (const el of navSection.querySelectorAll(".network-header")) {
+        headerMap.set(el.dataset.net, el);
+      }
+      itemMap = new Map();
+      for (const el of navSection.querySelectorAll(".channel-item")) {
+        itemMap.set(`${el.dataset.net}/${(el.dataset.buf || "").toLowerCase()}`, el);
+      }
+      rendered.sidebarHeaderMap = headerMap;
+      rendered.sidebarItemMap = itemMap;
     }
 
     for (const net of networks) {
       const isCurNet = state.active_network === net.id;
+      const isStatusActive = isCurNet && net.active_buffer === "status";
       const head = headerMap.get(net.id);
       if (head) {
-        head.classList.toggle("is-current", isCurNet);
-        head.classList.toggle("is-status-active", isCurNet && net.active_buffer === "status");
-        const netState = head.querySelector(".net-state");
-        if (netState) {
-          netState.classList.toggle("is-on", net.connected);
-          netState.classList.toggle("is-off", !net.connected);
-          netState.title = net.connected ? t("net.stateOn") : t("net.stateOff");
+        const headSig = `${isCurNet ? 1 : 0}|${isStatusActive ? 1 : 0}|${net.connected ? 1 : 0}|${getLanguage()}`;
+        if (head._sig !== headSig) {
+          head._sig = headSig;
+          head.classList.toggle("is-current", isCurNet);
+          head.classList.toggle("is-status-active", isStatusActive);
+          const netState = head.querySelector(".net-state");
+          if (netState) {
+            netState.classList.toggle("is-on", net.connected);
+            netState.classList.toggle("is-off", !net.connected);
+            netState.title = net.connected ? t("net.stateOn") : t("net.stateOff");
+          }
         }
       }
 
       for (const buf of Object.values(net.buffers)) {
-        const item = itemMap.get(`${net.id}/${buf.name.toLowerCase()}`);
+        const bufLower = buf.name.toLowerCase();
+        const item = itemMap.get(`${net.id}/${bufLower}`);
         if (!item) continue;
 
-        const isActive = isCurNet && net.active_buffer === buf.name.toLowerCase();
-        const activity = buf.highlight_count > 0 ? "act-highlight" : (buf.unread_count > 0 ? "act-unread" : "act-idle");
-        const attention = state.attention.has(`${net.id}/${buf.name.toLowerCase()}`);
+        const isActive = isCurNet && net.active_buffer === bufLower;
+        const unread = buf.unread_count || 0;
+        const highlight = buf.highlight_count || 0;
+        const attention = state.attention.has(`${net.id}/${bufLower}`);
+        const itemSig = `${isActive ? 1 : 0}|${attention ? 1 : 0}|${unread}|${highlight}`;
+        if (item._sig === itemSig) continue;
+        item._sig = itemSig;
+
+        const activity = highlight > 0 ? "act-highlight" : (unread > 0 ? "act-unread" : "act-idle");
 
         item.classList.toggle("active", isActive);
         item.classList.toggle("is-attention", attention);
@@ -2111,15 +2129,15 @@ function updateSidebar() {
         const right = item.querySelector(".channel-right");
         if (right) {
           let badge = right.querySelector(".badge");
-          if (buf.unread_count > 0) {
-            const isHl = buf.highlight_count > 0;
+          if (unread > 0) {
+            const isHl = highlight > 0;
             if (!badge) {
               badge = document.createElement("span");
               right.prepend(badge);
             }
             const badgeCls = `badge ${isHl ? "highlight" : ""}`;
             if (badge.className !== badgeCls) badge.className = badgeCls;
-            const unreadStr = String(buf.unread_count);
+            const unreadStr = String(unread);
             if (badge.textContent !== unreadStr) badge.textContent = unreadStr;
           } else if (badge) {
             badge.remove();
@@ -2131,6 +2149,8 @@ function updateSidebar() {
   }
 
   rendered.sidebarStructure = structureKey;
+  rendered.sidebarHeaderMap = null;
+  rendered.sidebarItemMap = null;
   const html = networks.map((net) => {
     const isCurNet = state.active_network === net.id;
     const isCollapsed = Boolean(state.collapsedNets[net.id]);
@@ -2181,27 +2201,36 @@ function updateSwitchbar() {
     Object.values(net.buffers).map((buf) => ({ net, buf }))
   );
   buffers.sort((a, b) => {
-    if (a.net.id !== b.net.id) return a.net.id.localeCompare(b.net.id);
+    if (a.net.id !== b.net.id) return nickCollator.compare(a.net.id, b.net.id);
     if (a.buf.name.toLowerCase() === "status") return -1;
     if (b.buf.name.toLowerCase() === "status") return 1;
-    return a.buf.name.localeCompare(b.buf.name);
+    return nickCollator.compare(a.buf.name, b.buf.name);
   });
 
   const structureKey = buffers.map(({ net, buf }) => `${net.id}:${buf.name}`).join(";");
 
   // In-place update: if switchbar tabs have not changed structure, mutate DOM nodes in-place.
   if (rendered.switchbarStructure === structureKey && switchbar.firstElementChild && !switchbar.querySelector(".switchbar-empty")) {
-    const tabMap = new Map();
-    for (const el of switchbar.querySelectorAll(".switchbar-tab")) {
-      tabMap.set(`${el.dataset.net}/${(el.dataset.buf || "").toLowerCase()}`, el);
+    let tabMap = rendered.switchbarTabMap;
+    if (!tabMap) {
+      tabMap = new Map();
+      for (const el of switchbar.querySelectorAll(".switchbar-tab")) {
+        tabMap.set(`${el.dataset.net}/${(el.dataset.buf || "").toLowerCase()}`, el);
+      }
+      rendered.switchbarTabMap = tabMap;
     }
 
     for (const { net, buf } of buffers) {
-      const tab = tabMap.get(`${net.id}/${buf.name.toLowerCase()}`);
+      const bufLower = buf.name.toLowerCase();
+      const tab = tabMap.get(`${net.id}/${bufLower}`);
       if (!tab) continue;
 
-      const isActive = state.active_network === net.id && net.active_buffer === buf.name.toLowerCase();
-      const attention = state.attention.has(`${net.id}/${buf.name.toLowerCase()}`);
+      const isActive = state.active_network === net.id && net.active_buffer === bufLower;
+      const attention = state.attention.has(`${net.id}/${bufLower}`);
+      const unread = buf.unread_count || 0;
+      const tabSig = `${isActive ? 1 : 0}|${attention ? 1 : 0}|${net.connected ? 1 : 0}|${unread}`;
+      if (tab._sig === tabSig) continue;
+      tab._sig = tabSig;
 
       tab.classList.toggle("active", isActive);
       tab.classList.toggle("is-attention", attention);
@@ -2215,13 +2244,13 @@ function updateSwitchbar() {
       }
 
       let unreadEl = tab.querySelector(".switchbar-unread");
-      if (buf.unread_count > 0) {
+      if (unread > 0) {
         if (!unreadEl) {
           unreadEl = document.createElement("span");
           unreadEl.className = "switchbar-unread";
           tab.appendChild(unreadEl);
         }
-        const unreadStr = String(buf.unread_count);
+        const unreadStr = String(unread);
         if (unreadEl.textContent !== unreadStr) unreadEl.textContent = unreadStr;
       } else if (unreadEl) {
         unreadEl.remove();
@@ -2231,6 +2260,7 @@ function updateSwitchbar() {
   }
 
   rendered.switchbarStructure = structureKey;
+  rendered.switchbarTabMap = null;
   const html = buffers.length === 0
     ? `<span class="switchbar-empty">${escapeHtml(t("side.noWindows"))}</span>`
     : buffers.map(({ net, buf }) => {
@@ -2357,8 +2387,12 @@ function trimTopRows(log, max, scrolledUp) {
   const excess = rows.length - max;
   if (excess <= 0) return 0;
   let px = 0;
+  if (scrolledUp) {
+    for (let i = 0; i < excess; i++) {
+      px += rows[i].offsetHeight;
+    }
+  }
   for (let i = 0; i < excess; i++) {
-    px += rows[i].offsetHeight;
     rows[i].remove();
   }
   if (scrolledUp) log.scrollTop = Math.max(0, log.scrollTop - px);
@@ -2594,30 +2628,33 @@ function classifyMessage(msg) {
 // Rows are only hidden at render time; the messages stay in state.
 function renderMessageRows(list) {
   const ignored = new Set(readIgnoreList());
-  // Many rows share a sender: the ignore check runs once per sender in this render, not once per row.
-  const hiddenBySender = new Map();
+  // Many rows share a sender: ignore check, nick color and mode prefix run once per sender in this render, not once per row.
+  const senderMetaMap = new Map();
   return list.map((msg) => {
     const sender = String(msg.sender);
-    let hidden = hiddenBySender.get(sender);
-    if (hidden === undefined) {
-      hidden = (ignored.size && ignored.has(sender.toLowerCase())) || isUserIgnored(msg.sender, state.active_network || "", senderHostFor(msg.sender));
-      hiddenBySender.set(sender, Boolean(hidden));
+    let meta = senderMetaMap.get(sender);
+    if (meta === undefined) {
+      const hidden = Boolean((ignored.size && ignored.has(sender.toLowerCase())) || isUserIgnored(msg.sender, state.active_network || "", senderHostFor(msg.sender)));
+      const nickColor = hidden ? "var(--text)" : senderColor(msg.sender);
+      const modePrefix = hidden ? "" : (senderUser(msg.sender)?.prefix || "");
+      meta = { hidden, nickColor, modePrefix };
+      senderMetaMap.set(sender, meta);
     }
-    if (hidden) {
+    if (meta.hidden) {
       const kind = classifyMessage(msg);
       if (kind === "chat" || kind === "action" || kind === "notice") return "";
     }
-    return renderMessageRow(msg);
+    return renderMessageRow(msg, meta);
   }).join("");
 }
 
 // Row markup is a pure function of the message, the sender's colour and mode prefix. Switching
 // back to a buffer, or re-rendering after an ignore change, reuses it instead of re-parsing
-// every IRC colour code. Bounded: dropped wholesale when full.
+// every IRC colour code. Bounded: oldest evicted first when full.
 const rowHtmlCache = new Map();
-const ROW_CACHE_MAX = 800;
+const ROW_CACHE_MAX = 4000;
 const tailHtmlCache = new Map();
-const TAIL_CACHE_MAX = 24;
+const TAIL_CACHE_MAX = 80;
 let tailCacheEpoch = 0;
 
 // The text of a system line in the active language. A line without an event, or with an event
@@ -2635,9 +2672,9 @@ function eventText(msg) {
   return t(key, shown);
 }
 
-function renderMessageRow(msg) {
-  const nickColor = senderColor(msg.sender);
-  const modePrefix = senderUser(msg.sender)?.prefix || "";
+function renderMessageRow(msg, meta) {
+  const nickColor = meta ? meta.nickColor : senderColor(msg.sender);
+  const modePrefix = meta ? meta.modePrefix : (senderUser(msg.sender)?.prefix || "");
   const fmtKey = typeof appOptions !== "undefined" ? `${appOptions.timestampEvents ? 1 : 0}:${appOptions.timestampFormat}:${appOptions.prefixShowModes ? 1 : 0}` : "";
   const cacheKey = `${getLanguage()}|${msg.id}|${msg.timestamp}|${fmtKey}|${msg.sender}|${msg.is_notice ? 1 : 0}${msg.is_action ? 1 : 0}${msg.is_highlight ? 1 : 0}|${msg.spans ? msg.spans.length : 0}|${nickColor}|${modePrefix}|${state.nickColors ? 1 : 0}|${state.networks[state.active_network]?.nick || ""}|${state.networks[state.active_network]?.active_buffer || ""}`;
   const hit = rowHtmlCache.get(cacheKey);
@@ -2836,7 +2873,7 @@ function senderColor(sender) {
   if (user) {
     const abColor = matchNickColor(user, ownNick);
     if (abColor) return abColor;
-    if (user.prefix) return nickColorFor(user);
+    if (user.prefix) return NICK_COLOR_RULES.find((rule) => rule.test(user))?.color || "var(--nicklist-text)";
   } else {
     const abColor = matchNickColor({ nick: sender, prefix: "" }, ownNick);
     if (abColor) return abColor;
@@ -2844,12 +2881,14 @@ function senderColor(sender) {
   return "var(--text)";
 }
 
+const nickCollator = new Intl.Collator();
+const USER_RANKS = { "~": 5, "&": 4, "@": 3, "%": 2, "+": 1 };
+
 function compareUsers(a, b) {
-  const ranks = { "~": 5, "&": 4, "@": 3, "%": 2, "+": 1 };
-  const rA = ranks[a.prefix] || 0;
-  const rB = ranks[b.prefix] || 0;
+  const rA = USER_RANKS[a.prefix] || 0;
+  const rB = USER_RANKS[b.prefix] || 0;
   if (rA !== rB) return rB - rA;
-  return a.nick.localeCompare(b.nick);
+  return nickCollator.compare(a.nick, b.nick);
 }
 
 // Query management
