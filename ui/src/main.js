@@ -1477,6 +1477,30 @@ async function flashForQuery() {
   }
 }
 
+function signalQueryAttention() {
+  if (state.doNotDisturb) return false;
+  if (appOptions.eventsSound) playQuerySound();
+  if (appOptions.flashQuery) void flashForQuery();
+  return true;
+}
+
+function queueQueryFollowUp(job, hidden) {
+  const id = `${job.network}/${job.key}`;
+  const queued = pendingQueryFollowUps.get(id);
+  let notified = Boolean(queued?.notified);
+  // Sound and taskbar flash have to happen while the window is hidden. The sync that
+  // opens the query runs only after it is visible again, and by then the window has focus,
+  // so flashForQuery would no-op.
+  if (hidden && !notified) notified = signalQueryAttention();
+  pendingQueryFollowUps.set(id, {
+    network: job.network,
+    key: job.key,
+    sender: job.sender,
+    opened: Boolean(job.opened || queued?.opened),
+    notified,
+  });
+}
+
 function runQueryFollowUps() {
   if (pendingQueryFollowUps.size === 0) return;
   const jobs = [...pendingQueryFollowUps.values()];
@@ -1489,19 +1513,16 @@ function runQueryFollowUps() {
     if (job.opened) {
       // activateBuffer focuses the chat input; text already typed there is kept.
       activateBuffer(job.network, job.sender);
-      if (!state.doNotDisturb) notifyQuery = true;
+      if (!job.notified) notifyQuery = true;
       continue;
     }
     const viewing = state.active_network === job.network && syncedNet.active_buffer === job.key;
     if (viewing || state.doNotDisturb) continue;
     state.attention.add(`${job.network}/${job.key}`);
-    notifyQuery = true;
+    if (!job.notified) notifyQuery = true;
     dirty = true;
   }
-  if (notifyQuery) {
-    if (appOptions.eventsSound) playQuerySound();
-    if (appOptions.flashQuery) flashForQuery();
-  }
+  if (notifyQuery) signalQueryAttention();
   // One redraw for the whole burst, not one per window.
   if (dirty) render();
 }
@@ -1604,7 +1625,6 @@ function applyMessageMode(prevBuf, buf) {
   }
   const fresh = buf.messages || [];
   for (const m of fresh) {
-    if (m.clock === undefined) m.clock = formatClock(m.timestamp);
     if (m.text && m.text.includes("*** FiSH: ")) {
       buf._lastFishId = m.id;
     }
@@ -1634,9 +1654,6 @@ async function loadBufferHistory(networkId, key) {
 
     const lastId = history.length ? history[history.length - 1].id : 0;
     const later = (buf.messages || []).filter((m) => m.local || m.id > lastId);
-    for (const m of history) {
-      if (m.clock === undefined) m.clock = formatClock(m.timestamp);
-    }
 
     const before = buf.messages || [];
     buf.messages = [...history, ...later]
@@ -1652,11 +1669,12 @@ async function loadBufferHistory(networkId, key) {
     const logEl = document.getElementById("messages-log");
     const wasAtBottom = !logEl || logEl.scrollHeight - logEl.scrollTop - logEl.clientHeight < 80;
     const plan = reconcileHistoryLog(rendered.log, bufKey, buf.messages, rowSig);
+    const clockKey = rendered.log?.clockKey;
     if (plan.action === "keep") {
-      rendered.log = plan.nextLog;
+      rendered.log = { ...plan.nextLog, clockKey };
       if (plan.needFill) scheduleLogFill(bufKey, wasAtBottom);
     } else if (plan.action === "append") {
-      rendered.log = plan.nextLog;
+      rendered.log = { ...plan.nextLog, clockKey };
       render();
       if (plan.needFill) scheduleLogFill(bufKey, wasAtBottom);
     } else {
@@ -2371,6 +2389,11 @@ function extractChatSelectionText(logEl, includeFormatting) {
   return lines.length > 0 ? lines.join("\n") : sel.toString();
 }
 
+function logClockKey() {
+  if (typeof appOptions === "undefined") return "";
+  return `${appOptions.timestampEvents === false ? 0 : 1}|${appOptions.timestampFormat || ""}`;
+}
+
 // Returns true when the caller should scroll the log to the bottom (after all other writes).
 function updateMessages(activeBuf, wasAtBottom = true) {
   const log = document.getElementById("messages-log");
@@ -2393,17 +2416,23 @@ function updateMessages(activeBuf, wasAtBottom = true) {
   const first = count > 0 ? rowSig(msgs[0]) : "";
   const last = count > 0 ? rowSig(msgs[count - 1]) : "";
   const prev = rendered.log && rendered.log !== "empty" ? rendered.log : null;
+  const clockKey = logClockKey();
 
   // Keine Abhängigkeiten mehr von activeBuf.users (kein Komplett-Redraw bei JOIN/PART/QUIT)
   if (prev && prev.key === bufKey && prev.count === count && prev.first === first && prev.last === last) {
-    return false;
+    if (prev.clockKey === undefined) {
+      prev.clockKey = clockKey;
+      return false;
+    }
+    if (prev.clockKey === clockKey) return false;
   }
 
   const isAtBottom = wasAtBottom;
   const switched = !prev || prev.key !== bufKey;
+  const clockChanged = Boolean(prev && prev.clockKey !== undefined && prev.clockKey !== clockKey);
 
   let appendFrom = -1;
-  if (!switched && prev.count > 0) {
+  if (!switched && !clockChanged && prev.count > 0) {
     for (let i = count - 1; i >= 0; i--) {
       if (rowSig(msgs[i]) === prev.last) {
         appendFrom = i + 1;
@@ -2437,6 +2466,7 @@ function updateMessages(activeBuf, wasAtBottom = true) {
       last,
       drawnFrom: nextDrawnFrom,
       drawnFirst: count > nextDrawnFrom ? rowSig(msgs[nextDrawnFrom]) : "",
+      clockKey,
     };
     return isAtBottom || switched;
   } else {
@@ -2444,7 +2474,7 @@ function updateMessages(activeBuf, wasAtBottom = true) {
     const distFromBottom = !switched && !isAtBottom ? (log.scrollHeight - log.scrollTop - log.clientHeight) : 0;
     const drawnFrom = Math.max(0, count - FIRST_DRAW_ROWS);
     const drawnFirst = count > drawnFrom ? rowSig(msgs[drawnFrom]) : "";
-    const tailKey = `${tailCacheEpoch}|${bufKey}|${drawnFirst}|${last}|${count - drawnFrom}|${state.nickColors ? 1 : 0}|${activeBuf.lists_hash ?? ""}`;
+    const tailKey = `${tailCacheEpoch}|${clockKey}|${bufKey}|${drawnFirst}|${last}|${count - drawnFrom}|${state.nickColors ? 1 : 0}|${activeBuf.lists_hash ?? ""}`;
     let tailHtml = tailHtmlCache.get(tailKey);
     if (tailHtml === undefined) {
       tailHtml = renderMessageRows(msgs.slice(drawnFrom));
@@ -2463,6 +2493,7 @@ function updateMessages(activeBuf, wasAtBottom = true) {
       last,
       drawnFrom,
       drawnFirst,
+      clockKey,
     };
     if (drawnFrom > 0) scheduleLogFill(bufKey, isAtBottom || switched);
   }
@@ -2571,7 +2602,7 @@ function renderMessageRow(msg, meta) {
 }
 
 function buildMessageRow(msg, nickColor, modePrefix) {
-  const time = msg.clock !== undefined ? msg.clock : formatClock(msg.timestamp);
+  const time = formatClock(msg.timestamp);
   const kind = classifyMessage(msg);
   const isEvent = kind === "join" || kind === "quit";
 
@@ -6756,12 +6787,12 @@ async function initTauri() {
           const openNewQuery = isQueryMessage && !net.buffers[queryKey];
           const replyToOpenQuery = isQueryMessage && Boolean(net.buffers[queryKey]);
           if (openNewQuery || replyToOpenQuery) {
-            pendingQueryFollowUps.set(`${payload.network}/${queryKey}`, {
+            queueQueryFollowUp({
               network: payload.network,
               key: queryKey,
               sender: payload.sender,
               opened: openNewQuery,
-            });
+            }, document.hidden);
           }
           visibilitySyncGate.onIrcEvent(document.hidden);
         });

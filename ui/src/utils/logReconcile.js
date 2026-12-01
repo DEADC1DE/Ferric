@@ -125,12 +125,15 @@ export function updateSidebarInPlace(networks, state, headerMap, itemMap, lang, 
     const isStatusActive = isCurNet && net.active_buffer === "status";
     const head = headerMap.get(net.id);
     if (head) {
-      const headSig = `${isCurNet ? 1 : 0}|${isStatusActive ? 1 : 0}|${net.connected ? 1 : 0}|${lang}`;
+      const shownName = net.label || net.id;
+      const headSig = `${isCurNet ? 1 : 0}|${isStatusActive ? 1 : 0}|${net.connected ? 1 : 0}|${lang}|${shownName}`;
       if (head._sig !== headSig) {
         head._sig = headSig;
         updatedCount++;
         head.classList.toggle("is-current", isCurNet);
         head.classList.toggle("is-status-active", isStatusActive);
+        const nameEl = head.querySelector(".network-name");
+        if (nameEl && nameEl.textContent !== shownName) nameEl.textContent = shownName;
         const netState = head.querySelector(".net-state");
         if (netState) {
           netState.classList.toggle("is-on", net.connected);
