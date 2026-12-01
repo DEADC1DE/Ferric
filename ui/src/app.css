@@ -1395,6 +1395,11 @@ body.is-resizing * {
   font-variant-numeric: tabular-nums;
 }
 
+/* Without a mode prefix the nick starts at the left edge; only prefixed nicks reserve the column. */
+.nick-prefix:empty {
+  display: none;
+}
+
 .nick-name {
   overflow: hidden;
   text-overflow: ellipsis;

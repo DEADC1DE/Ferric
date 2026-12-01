@@ -1560,7 +1560,65 @@ const frontendPerf = {
   lastSidebarMs: 0,
   lastMessagesMs: 0,
   lastNicklistMs: 0,
+  // Channel switch: click until the log is drawn to the top, history included.
+  switchCount: 0,
+  lastSwitchMs: 0,
+  lastSwitchSyncMs: 0,
+  maxSwitchMs: 0,
+  lastSwitchLongTasks: 0,
+  lastSwitchLongTaskMaxMs: 0,
+  pendingSwitch: null,
+  // Tasks that blocked the UI for more than 50 ms.
+  longTaskCount: 0,
+  maxLongTaskMs: 0,
 };
+
+let longTaskObserver = null;
+
+function handleLongTasks(entries) {
+  for (const entry of entries) {
+    frontendPerf.longTaskCount++;
+    frontendPerf.maxLongTaskMs = Math.max(frontendPerf.maxLongTaskMs, entry.duration);
+    const s = frontendPerf.pendingSwitch;
+    if (s) s.longTaskMaxMs = Math.max(s.longTaskMaxMs, entry.duration);
+  }
+}
+
+function observeLongTasks() {
+  if (typeof PerformanceObserver === "undefined") return;
+  try {
+    longTaskObserver = new PerformanceObserver((list) => handleLongTasks(list.getEntries()));
+    longTaskObserver.observe({ type: "longtask" });
+  } catch {
+    // Not supported by this WebView: the switch timings still work, the long-task counts stay at 0.
+    longTaskObserver = null;
+  }
+}
+observeLongTasks();
+
+// A switch is done when its history has arrived and the log is drawn to the top.
+function markSwitchHistoryDone(pending) {
+  if (frontendPerf.pendingSwitch !== pending) return;
+  pending.historyDone = true;
+  tryFinishSwitch();
+}
+
+function tryFinishSwitch() {
+  const s = frontendPerf.pendingSwitch;
+  if (!s || !s.historyDone) return;
+  const cur = rendered.log;
+  if (cur && typeof cur === "object" && cur.drawnFrom > 0) return;
+  // Long tasks still queued in the observer belong to this switch.
+  if (longTaskObserver) handleLongTasks(longTaskObserver.takeRecords());
+  frontendPerf.pendingSwitch = null;
+  const total = performance.now() - s.startedAt;
+  frontendPerf.switchCount++;
+  frontendPerf.lastSwitchMs = total;
+  frontendPerf.lastSwitchSyncMs = s.syncMs;
+  frontendPerf.lastSwitchLongTasks = frontendPerf.longTaskCount - s.longTasks;
+  frontendPerf.lastSwitchLongTaskMaxMs = s.longTaskMaxMs;
+  frontendPerf.maxSwitchMs = Math.max(frontendPerf.maxSwitchMs, total);
+}
 
 function recordSyncTick() {
   const now = performance.now();
@@ -2372,6 +2430,7 @@ function activateBuffer(networkId, bufferName) {
   const key = bufferName.toLowerCase();
   const buffer = net.buffers[key];
   if (!buffer) return;
+  const switchT0 = performance.now();
 
   const leftNet = state.networks[state.active_network];
   const leftBuf = leftNet ? leftNet.buffers[leftNet.active_buffer] : null;
@@ -2390,9 +2449,12 @@ function activateBuffer(networkId, bufferName) {
   buffer.unread_count = 0;
   buffer.highlight_count = 0;
 
+  let pending = null;
   if (!sameBuffer) {
     reportShownBuffer();
-    void loadBufferHistory(networkId, key);
+    pending = { startedAt: switchT0, syncMs: 0, historyDone: false, longTasks: frontendPerf.longTaskCount, longTaskMaxMs: 0 };
+    frontendPerf.pendingSwitch = pending;
+    loadBufferHistory(networkId, key).finally(() => markSwitchHistoryDone(pending));
   }
 
   // Render synchronously in a single pass (draws up to FIRST_DRAW_ROWS immediately).
@@ -2402,6 +2464,8 @@ function activateBuffer(networkId, bufferName) {
     updateSidebar();
     updateSwitchbar();
   }
+  if (pending) pending.syncMs = performance.now() - switchT0;
+  tryFinishSwitch();
   const input = document.getElementById("chat-input");
   if (input && !input.disabled) input.focus({ preventScroll: true });
 }
@@ -2410,7 +2474,8 @@ function activateBuffer(networkId, bufferName) {
 // history. A buffer switch draws the newest lines at once; the older ones follow in vsync-aligned
 // transition frames via offscreen DocumentFragment so the switch stays fast and tear-free.
 const FIRST_DRAW_ROWS = 150;
-const FILL_STEP_ROWS = 1000;
+// One step per frame. 250 rows stay under the 50 ms long-task limit; 1000 rows blocked the UI ~90 ms per switch.
+const FILL_STEP_ROWS = 250;
 let logFillJob = 0;
 
 const scheduleTransitionFrame = (fn) => (
@@ -2444,6 +2509,7 @@ function scheduleLogFill(bufKey, stickBottom = false) {
     log.scrollTop = atBottom ? log.scrollHeight : oldTop + (log.scrollHeight - oldHeight);
     cur.drawnFrom = from;
     if (buf.messages[from]) cur.drawnFirst = rowSig(buf.messages[from]);
+    if (from === 0) tryFinishSwitch();
     if (from > 0) scheduleTransitionFrame(step);
   };
   scheduleTransitionFrame(step);
@@ -3311,6 +3377,11 @@ async function handleUserInput(text) {
 
         const domWarn = domCount > 1500 ? " [WARN: DOM nodes > 1500]" : "";
         pushStatusNotice(net.id, `4. [Frontend DOM & Heap] DOM nodes: ${domCount}, log rows: ${msgElCount}, JS heap: ${heapMb} MB${domWarn}`, net.active_buffer);
+
+        const fp = frontendPerf;
+        const swMs = (v) => (fp.switchCount ? `${v.toFixed(1)}ms` : "n/a");
+        const swWarn = fp.lastSwitchMs > 100 ? " [WARN: switch >100ms]" : "";
+        pushStatusNotice(net.id, `6. [Channel Switch] last: ${swMs(fp.lastSwitchMs)} (click to first draw: ${swMs(fp.lastSwitchSyncMs)}), max: ${swMs(fp.maxSwitchMs)}, switches: ${fp.switchCount}, long tasks in last switch: ${fp.lastSwitchLongTasks} (max ${fp.lastSwitchLongTaskMaxMs.toFixed(1)}ms); long tasks total: ${fp.longTaskCount} (max ${fp.maxLongTaskMs.toFixed(1)}ms)${swWarn}`, net.active_buffer);
         render();
         break;
       }
