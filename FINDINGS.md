@@ -3,7 +3,7 @@
 Keep this current. Newest state wins; delete what turns out wrong. Max 100 lines; delete closed items.
 
 ## Repos, deploy, tests (2026-12-02)
-- `ferric-gitlab` `main` is `eba25a8` (`feat(fish): set mode from key prefix`), pushed to origin (GitLab). The GitHub publish repo (`ferric-publish`, origin `DEADC1DE/Ferric`) is deleted for now; do not push there. This file lives in the repo root and is committed.
+- `ferric-gitlab` `main` is pushed to origin (GitLab) and includes `eba25a8` (`feat(fish): set mode from key prefix`). The GitHub publish repo (`ferric-publish`, origin `DEADC1DE/Ferric`) is deleted for now; do not push there. This file lives in the repo root and is committed.
 - FiSH key manager (`eba25a8`): `cbc:` in the key field selects CBC, `ecb:` or a bare key selects ECB. A prefix beats the dropdown on save. One Playwright test passed. Not deployed.
 - `32c4b49` (log-read lines in whole seconds) and `eba25a8` are not deployed. Running build is still `1202dcf`.
 - Tests at `1202dcf`: ferric-core 469, ferric-app 59, UI node 79, Playwright 33, lint, i18n, build clean.
