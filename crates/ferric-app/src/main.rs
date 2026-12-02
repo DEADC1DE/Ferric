@@ -307,6 +307,7 @@ fn message_from_log_line(line: &ferric_core::logging::LoggedLine) -> ferric_core
         is_action,
         is_encrypted: false,
         is_highlight: false,
+        from_log: true,
         timestamp: line.secs * 1000,
     }
 }
@@ -4179,6 +4180,7 @@ mod tests {
         let chat = message_from_log_line(&line("<bob> hi there"));
         assert_eq!((chat.sender.as_str(), chat.text.as_str(), chat.is_action, chat.is_notice), ("bob", "hi there", false, false));
         assert_eq!(chat.timestamp, 1_700_000_000_000);
+        assert!(chat.from_log);
         let action = message_from_log_line(&line("* bob waves"));
         assert_eq!((action.sender.as_str(), action.text.as_str(), action.is_action), ("bob", "waves", true));
         let other = message_from_log_line(&line("plain text"));

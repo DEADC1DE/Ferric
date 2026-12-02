@@ -2942,11 +2942,13 @@ function updateMessages(activeBuf, wasAtBottom = true) {
 }
 
 // Message timestamps are Unix milliseconds. Tokens: HH hh nn ss, and ms for milliseconds (3 digits).
-function formatClock(timestamp) {
+function formatClock(timestamp, fromLog = false) {
   if (typeof appOptions !== "undefined" && appOptions.timestampEvents === false) return "";
   const d = new Date(timestamp);
   const pad = (n) => String(n).padStart(2, "0");
-  const fmt = (typeof appOptions !== "undefined" && appOptions.timestampFormat) ? appOptions.timestampFormat : "[HH:nn:ss:ms]";
+  const base = (typeof appOptions !== "undefined" && appOptions.timestampFormat) ? appOptions.timestampFormat : "[HH:nn:ss:ms]";
+  // A line read back from the log has whole seconds only: its ms token is dropped, not shown as 000.
+  const fmt = fromLog ? base.replace(/\W?ms/, "") : base;
   // A bare color reset (Ctrl+K without a number) directly before a token would read the token's digits
   // as a color number and drop them. A reset-all code after the reset keeps the digits as text.
   const reset = String.fromCharCode(3);
@@ -3035,7 +3037,7 @@ function renderMessageRow(msg, meta) {
   const nickColor = meta ? meta.nickColor : senderColor(msg.sender);
   const modePrefix = meta ? meta.modePrefix : (senderUser(msg.sender)?.prefix || "");
   const fmtKey = typeof appOptions !== "undefined" ? `${appOptions.timestampEvents ? 1 : 0}:${appOptions.timestampFormat}:${appOptions.prefixShowModes ? 1 : 0}` : "";
-  const cacheKey = `${getLanguage()}|${msg.id}|${msg.timestamp}|${fmtKey}|${msg.sender}|${msg.is_notice ? 1 : 0}${msg.is_action ? 1 : 0}${msg.is_highlight ? 1 : 0}|${msg.spans ? msg.spans.length : 0}|${nickColor}|${modePrefix}|${state.nickColors ? 1 : 0}|${state.networks[state.active_network]?.nick || ""}|${state.networks[state.active_network]?.active_buffer || ""}`;
+  const cacheKey = `${getLanguage()}|${msg.id}|${msg.timestamp}|${msg.from_log ? 1 : 0}|${fmtKey}|${msg.sender}|${msg.is_notice ? 1 : 0}${msg.is_action ? 1 : 0}${msg.is_highlight ? 1 : 0}|${msg.spans ? msg.spans.length : 0}|${nickColor}|${modePrefix}|${state.nickColors ? 1 : 0}|${state.networks[state.active_network]?.nick || ""}|${state.networks[state.active_network]?.active_buffer || ""}`;
   const hit = rowHtmlCache.get(cacheKey);
   if (hit !== undefined) return hit;
   const html = buildMessageRow(msg, nickColor, modePrefix);
@@ -3044,7 +3046,7 @@ function renderMessageRow(msg, meta) {
 }
 
 function buildMessageRow(msg, nickColor, modePrefix) {
-  const time = formatClock(msg.timestamp);
+  const time = formatClock(msg.timestamp, msg.from_log);
   const kind = classifyMessage(msg);
   const isEvent = kind === "join" || kind === "quit";
 
