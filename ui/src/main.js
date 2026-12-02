@@ -6649,12 +6649,27 @@ function fishRowsHtml(filtered) {
     </tr>`).join("");
 }
 
+// The system open dialog. Outside the app there is no dialog plugin, so the path is typed.
+async function pickIniFile(title, defaultPath) {
+  if (!isTauri) return askText(title, { value: defaultPath || "" });
+  const picked = await invoke("plugin:dialog|open", {
+    options: {
+      title,
+      defaultPath: defaultPath || null,
+      multiple: false,
+      directory: false,
+      filters: [{ name: "INI", extensions: ["ini"] }],
+    },
+  });
+  return typeof picked === "string" && picked ? picked : null;
+}
+
 // Import blow.ini…: counts the file's keys first, then stores them in ferric.db and offers to delete
 // the file, which holds the keys in plain text.
 async function importBlowIni() {
   try {
     const own = await invoke("import_blow_ini", { path: null, apply: false, overwrite: false, remove: false }).catch(() => null);
-    const path = await askText(t("fishm.importAsk"), { value: own?.path || "" });
+    const path = await pickIniFile(t("fishm.importAsk"), own?.path || "");
     if (!path) return;
     const report = await invoke("import_blow_ini", { path, apply: false, overwrite: false, remove: false });
     if (report.total === 0) {

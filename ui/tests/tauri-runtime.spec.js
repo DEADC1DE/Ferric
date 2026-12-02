@@ -103,6 +103,7 @@ async function openTauriUi(page, { locked = false, history = 0, second = false, 
         }
         if (cmd === "connect_remembered") return !store.noSettings;
         if (cmd === "get_fish_keys") return structuredClone(store.fish);
+        if (cmd === "plugin:dialog|open") return args.options?.defaultPath || null;
         if (cmd === "import_blow_ini") {
           const report = { path: args.path || "C:\Ferric\blow.ini", total: 2, added: 1, same: 1, different: 0, cbc: 1, ecb: 1, removed: false };
           if (args.apply && !store.fish.some((e) => e.section === "net:#new")) {
@@ -305,10 +306,10 @@ test("the key manager shows the mode of each key and imports a blow.ini", async 
   await expect(page.locator(".fish-mode-badge")).toHaveText(["ECB"]);
 
   await page.locator("#btn-fish-import").click();
-  const input = page.locator(".text-prompt-input");
-  await expect(input).toHaveValue("C:\Ferric\blow.ini");
-  await input.press("Enter");
   await expect(page.locator(".fish-mode-badge")).toHaveText(["ECB", "CBC"]);
+  const opened = await page.evaluate(() => window.__testTauri.calls.find((c) => c.cmd === "plugin:dialog|open"));
+  expect(opened.args.options.directory).toBe(false);
+  expect(opened.args.options.filters[0].extensions).toEqual(["ini"]);
   const imports = await page.evaluate(() => window.__testTauri.calls.filter((c) => c.cmd === "import_blow_ini").map((c) => c.args));
   expect(imports.at(-1)).toMatchObject({ apply: true, remove: true });
 
