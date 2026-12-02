@@ -6417,7 +6417,7 @@ function renderOptionsModal() {
       pendingOptions.logQuery = document.getElementById("sub-logQuery")?.checked ?? true;
       pendingOptions.logStatus = document.getElementById("sub-logStatus")?.checked ?? true;
       pendingOptions.reloadLogChannel = document.getElementById("sub-reloadLogChannel")?.checked ?? false;
-      pendingOptions.reloadLogQuery = document.getElementById("sub-reloadLogQuery")?.checked ?? false;
+      pendingOptions.reloadLogQuery = document.getElementById("sub-reloadLogQuery")?.checked ?? true;
       pendingOptions.reloadLines = document.getElementById("sub-reloadLines")?.value ?? "100";
     }
     optionsSubdialog = null;

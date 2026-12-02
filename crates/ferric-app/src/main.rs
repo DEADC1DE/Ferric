@@ -537,6 +537,9 @@ struct ReconnectSpec {
     proxy: Option<ProxyConfig>,
     proxy_password: Option<String>,
     attempts: u32,
+    /// Counts up with each connect the user starts. A reconnect chain waiting from an earlier
+    /// generation stops when it wakes, so only one chain runs per network.
+    generation: u64,
 }
 
 /// What the next reconnect step does.
@@ -553,11 +556,15 @@ enum ReconnectStep {
     },
 }
 
-/// Counts one more try for the network. Kept apart from the async code, so the count can be tested.
-fn next_reconnect_step(specs: &mut HashMap<String, ReconnectSpec>, network: &str) -> ReconnectStep {
+/// Counts one more try for the network, for a chain of `generation`. Kept apart from the async code,
+/// so the count can be tested.
+fn next_reconnect_step(specs: &mut HashMap<String, ReconnectSpec>, network: &str, generation: u64) -> ReconnectStep {
     let Some(spec) = specs.get_mut(network) else {
         return ReconnectStep::Stop;
     };
+    if spec.generation != generation {
+        return ReconnectStep::Stop;
+    }
     if spec.attempts >= RECONNECT_ATTEMPTS {
         return ReconnectStep::GiveUp;
     }
@@ -570,31 +577,36 @@ fn next_reconnect_step(specs: &mut HashMap<String, ReconnectSpec>, network: &str
     }
 }
 
-/// Keeps what a reconnect needs from the connect that is starting. A new connect starts a new count.
+/// Keeps what a reconnect needs from the connect that is starting. A new connect starts a new count
+/// and a new generation, which ends a reconnect chain still waiting from an earlier connect. Returns
+/// the generation of this connect.
 fn remember_connect(
     state: &AppSharedState,
     config: &ConnectConfig,
     proxy: Option<ProxyConfig>,
     proxy_password: Option<String>,
-) {
-    if let Ok(mut specs) = state.reconnect.lock() {
-        specs.insert(
-            config.network.clone(),
-            ReconnectSpec { config: config.clone(), proxy, proxy_password, attempts: 0 },
-        );
-    }
+) -> u64 {
+    let Ok(mut specs) = state.reconnect.lock() else {
+        return 0;
+    };
+    let generation = specs.get(&config.network).map_or(0, |spec| spec.generation + 1);
+    specs.insert(
+        config.network.clone(),
+        ReconnectSpec { config: config.clone(), proxy, proxy_password, attempts: 0, generation },
+    );
+    generation
 }
 
-/// Schedules the next try after a lost connection, RECONNECT_DELAY from now.
-fn schedule_reconnect(state: Arc<AppSharedState>, app: tauri::AppHandle, network: String) {
+/// Schedules the next try of the chain `generation` after a lost connection, RECONNECT_DELAY from now.
+fn schedule_reconnect(state: Arc<AppSharedState>, app: tauri::AppHandle, network: String, generation: u64) {
     tokio::spawn(async move {
         tokio::time::sleep(RECONNECT_DELAY).await;
-        reconnect_now(state, app, network).await;
+        reconnect_now(state, app, network, generation).await;
     });
 }
 
 /// One reconnect try. A failed try schedules the next one; a registered connection ends the outage.
-async fn reconnect_now(state: Arc<AppSharedState>, app: tauri::AppHandle, network: String) {
+async fn reconnect_now(state: Arc<AppSharedState>, app: tauri::AppHandle, network: String, generation: u64) {
     if state.exiting.load(Ordering::Relaxed) {
         return;
     }
@@ -604,7 +616,7 @@ async fn reconnect_now(state: Arc<AppSharedState>, app: tauri::AppHandle, networ
         return;
     }
     let step = match state.reconnect.lock() {
-        Ok(mut specs) => next_reconnect_step(&mut specs, &network),
+        Ok(mut specs) => next_reconnect_step(&mut specs, &network, generation),
         Err(_) => return,
     };
     let (attempt, config, proxy, proxy_password) = match step {
@@ -621,15 +633,16 @@ async fn reconnect_now(state: Arc<AppSharedState>, app: tauri::AppHandle, networ
     let Some(conn_token) = reserve_connection(state.as_ref(), &network).await else {
         return;
     };
-    if let Err(error) = open_connection(Arc::clone(&state), app.clone(), network.clone(), conn_token, config, proxy, proxy_password).await {
+    if let Err(error) = open_connection(Arc::clone(&state), app.clone(), network.clone(), conn_token, config, proxy, proxy_password, generation).await {
         let text = format!("Reconnect attempt {attempt} failed: {error}");
         reconnect_status(state.as_ref(), &app, &network, text).await;
-        schedule_reconnect(state, app, network);
+        schedule_reconnect(state, app, network, generation);
     }
 }
 
 /// Connects `network` with the given settings and starts its event loop. `conn_token` comes from
-/// reserve_connection and is released again when the connect fails.
+/// reserve_connection and is released again when the connect fails. `generation` is the one of the
+/// connect that started the chain this connection belongs to.
 async fn open_connection(
     state: Arc<AppSharedState>,
     app: tauri::AppHandle,
@@ -638,6 +651,7 @@ async fn open_connection(
     mut config: ConnectConfig,
     proxy: Option<ProxyConfig>,
     proxy_password: Option<String>,
+    generation: u64,
 ) -> Result<(), String> {
     config.allow_self_signed = state.allow_self_signed.load(Ordering::Relaxed);
     let (event_tx, event_rx) = mpsc::channel::<IrcEvent>(EVENT_QUEUE);
@@ -654,20 +668,22 @@ async fn open_connection(
     }
     let client = Arc::new(client);
     if store_connection(state.as_ref(), network.clone(), conn_token, Arc::clone(&client)).await {
-        spawn_event_loop(state, app, network, client, event_rx);
+        spawn_event_loop(state, app, network, client, event_rx, generation);
     }
     Ok(())
 }
 
 /// The settings of a network's last connect, for connecting it again by hand. Starts its count of
-/// reconnect tries over. None when this session has no settings for it.
+/// reconnect tries over and a new generation, which ends a chain still waiting. Returns that
+/// generation with the settings. None when this session has no settings for it.
 fn remembered_settings(
     specs: &mut HashMap<String, ReconnectSpec>,
     network: &str,
-) -> Option<(ConnectConfig, Option<ProxyConfig>, Option<String>)> {
+) -> Option<(ConnectConfig, Option<ProxyConfig>, Option<String>, u64)> {
     let spec = specs.get_mut(network)?;
     spec.attempts = 0;
-    Some((spec.config.clone(), spec.proxy.clone(), spec.proxy_password.clone()))
+    spec.generation += 1;
+    Some((spec.config.clone(), spec.proxy.clone(), spec.proxy_password.clone(), spec.generation))
 }
 
 /// The toolbar plug for a network that is not connected: connects it with the settings of its last
@@ -685,13 +701,13 @@ async fn connect_remembered(
         Ok(mut specs) => remembered_settings(&mut specs, &network),
         Err(_) => None,
     };
-    let Some((config, proxy, proxy_password)) = settings else {
+    let Some((config, proxy, proxy_password, generation)) = settings else {
         return Ok(false);
     };
     let Some(conn_token) = reserve_connection(state.inner().as_ref(), &network).await else {
         return Err(format!("Network '{}' is already connected or connecting", network));
     };
-    open_connection(Arc::clone(&state), app_handle, network, conn_token, config, proxy, proxy_password).await?;
+    open_connection(Arc::clone(&state), app_handle, network, conn_token, config, proxy, proxy_password, generation).await?;
     Ok(true)
 }
 
@@ -710,6 +726,7 @@ fn spawn_event_loop(
     network: String,
     client: Arc<IrcClient>,
     mut event_rx: mpsc::Receiver<IrcEvent>,
+    generation: u64,
 ) {
     tokio::spawn(async move {
         while let Some(event) = event_rx.recv().await {
@@ -724,7 +741,7 @@ fn spawn_event_loop(
             emit_to_ui(&app, &event);
             if disconnected {
                 if !client.quit_sent() {
-                    schedule_reconnect(Arc::clone(&state), app.clone(), network.clone());
+                    schedule_reconnect(Arc::clone(&state), app.clone(), network.clone(), generation);
                 }
                 break;
             }
@@ -763,7 +780,7 @@ async fn connect_network(
         return Err(format!("Network '{}' is already connected or connecting", network_id));
     };
     let proxy_password = proxy_password.filter(|p| !p.is_empty());
-    remember_connect(state.inner().as_ref(), &config, proxy.clone(), proxy_password.clone());
+    let generation = remember_connect(state.inner().as_ref(), &config, proxy.clone(), proxy_password.clone());
     let (event_tx, event_rx) = mpsc::channel::<IrcEvent>(EVENT_QUEUE);
 
     let mut client = IrcClient::new(config.clone(), event_tx);
@@ -786,7 +803,7 @@ async fn connect_network(
         dh1080_status(state.inner().as_ref(), &app_handle, &network_id, "", BLOW_UNREADABLE_NOTICE.to_string()).await;
     }
 
-    spawn_event_loop(Arc::clone(&state), app_handle.clone(), network_id.clone(), client_arc, event_rx);
+    spawn_event_loop(Arc::clone(&state), app_handle.clone(), network_id.clone(), client_arc, event_rx, generation);
 
     Ok(format!("Connected to {}", network_id))
 }
@@ -918,7 +935,7 @@ async fn load_connectd(
                 run_lifecycle_event(state_clone.as_ref(), Some(&app_handle_clone), Some(&net_id), "connectfail", msg).await;
                 return;
             }
-            remember_connect(state_clone.as_ref(), &config, proxy_clone.clone(), proxy_password_clone.clone());
+            let generation = remember_connect(state_clone.as_ref(), &config, proxy_clone.clone(), proxy_password_clone.clone());
             let (event_tx, event_rx) = mpsc::channel::<IrcEvent>(EVENT_QUEUE);
             let mut client = IrcClient::new(config, event_tx);
             client.set_proxy(proxy_clone, proxy_password_clone);
@@ -937,7 +954,7 @@ async fn load_connectd(
                     if still_current && !blow_ok {
                         dh1080_status(state_clone.as_ref(), &app_handle_clone, &net_id, "", BLOW_UNREADABLE_NOTICE.to_string()).await;
                     }
-                    spawn_event_loop(Arc::clone(&state_clone), app_handle_clone.clone(), net_id.clone(), client_arc, event_rx);
+                    spawn_event_loop(Arc::clone(&state_clone), app_handle_clone.clone(), net_id.clone(), client_arc, event_rx, generation);
                 }
                 Err(e) => {
                     if !release_connection(state_clone.as_ref(), &net_id, conn_token).await {
@@ -3847,6 +3864,7 @@ mod tests {
             proxy: None,
             proxy_password: None,
             attempts: 0,
+            generation: 0,
         }
     }
 
@@ -3854,31 +3872,42 @@ mod tests {
     fn reconnect_tries_99_times_then_gives_up_until_a_registration() {
         let mut specs = HashMap::from([("net".to_string(), reconnect_spec())]);
         for attempt in 1..=RECONNECT_ATTEMPTS {
-            match next_reconnect_step(&mut specs, "net") {
+            match next_reconnect_step(&mut specs, "net", 0) {
                 ReconnectStep::Try { attempt: n, .. } => assert_eq!(n, attempt),
                 _ => panic!("expected try {attempt}"),
             }
         }
-        assert!(matches!(next_reconnect_step(&mut specs, "net"), ReconnectStep::GiveUp));
+        assert!(matches!(next_reconnect_step(&mut specs, "net", 0), ReconnectStep::GiveUp));
         // A registration resets the count, as process_event does on Connected.
         specs.get_mut("net").unwrap().attempts = 0;
-        assert!(matches!(next_reconnect_step(&mut specs, "net"), ReconnectStep::Try { attempt: 1, .. }));
+        assert!(matches!(next_reconnect_step(&mut specs, "net", 0), ReconnectStep::Try { attempt: 1, .. }));
     }
 
     #[test]
     fn a_plug_connect_reuses_the_last_settings_and_restarts_the_count() {
         let mut specs = HashMap::from([("net".to_string(), ReconnectSpec { attempts: 40, ..reconnect_spec() })]);
-        let (config, _, _) = remembered_settings(&mut specs, "net").expect("settings");
+        let (config, _, _, generation) = remembered_settings(&mut specs, "net").expect("settings");
         assert_eq!(config.host, "127.0.0.1");
         assert_eq!(specs["net"].attempts, 0);
+        assert_eq!(generation, 1);
         assert!(remembered_settings(&mut specs, "other").is_none());
+    }
+
+    /// A chain waiting from an earlier connect must not run next to the connect the user started.
+    #[test]
+    fn a_connect_by_hand_ends_a_waiting_chain() {
+        let mut specs = HashMap::from([("net".to_string(), reconnect_spec())]);
+        // The chain of generation 0 is waiting. The user connects by hand: generation 1.
+        assert!(remembered_settings(&mut specs, "net").is_some());
+        assert!(matches!(next_reconnect_step(&mut specs, "net", 0), ReconnectStep::Stop));
+        assert!(matches!(next_reconnect_step(&mut specs, "net", 1), ReconnectStep::Try { attempt: 1, .. }));
     }
 
     #[test]
     fn a_closed_network_is_not_reconnected() {
         let mut specs = HashMap::from([("net".to_string(), reconnect_spec())]);
         specs.remove("net");
-        assert!(matches!(next_reconnect_step(&mut specs, "net"), ReconnectStep::Stop));
+        assert!(matches!(next_reconnect_step(&mut specs, "net", 0), ReconnectStep::Stop));
     }
 
     fn test_shared_state() -> AppSharedState {
