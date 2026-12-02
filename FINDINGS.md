@@ -3,8 +3,9 @@
 Keep this current. Newest state wins; delete what turns out wrong. Max 100 lines; delete closed items.
 
 ## Repos, deploy, tests (2026-12-02)
-- `ferric-gitlab` `main` is at `32c4b49` and pushed to origin (GitLab). The GitHub publish repo (`ferric-publish`, origin `DEADC1DE/Ferric`) is deleted for now; do not push there. This file lives in the repo root and is committed.
-- `32c4b49` (log-read lines in whole seconds) is not deployed. Running build is still `1202dcf`.
+- `ferric-gitlab` `main` is `eba25a8` (`feat(fish): set mode from key prefix`), pushed to origin (GitLab). The GitHub publish repo (`ferric-publish`, origin `DEADC1DE/Ferric`) is deleted for now; do not push there. This file lives in the repo root and is committed.
+- FiSH key manager (`eba25a8`): `cbc:` in the key field selects CBC, `ecb:` or a bare key selects ECB. A prefix beats the dropdown on save. One Playwright test passed. Not deployed.
+- `32c4b49` (log-read lines in whole seconds) and `eba25a8` are not deployed. Running build is still `1202dcf`.
 - Tests at `1202dcf`: ferric-core 469, ferric-app 59, UI node 79, Playwright 33, lint, i18n, build clean.
 - Deploy: `npm run build` in ui, `cargo build --release -p ferric-app`, stop `C:\Apps\Ferric\ferric-app.exe`, copy `target\release\ferric-app.exe`, compare SHA256, `Start-Process` with WorkingDirectory `C:\Apps\Ferric`, `git checkout -- crates/ferric-app/gen/schemas` if changed. Deploy only on user approval; it ends the IRC session.
 - Running: PID 5632 (started 2026-12-02 15:19:03), SHA256 `9091A9124C9CCCA5...`, build of `1202dcf`.
