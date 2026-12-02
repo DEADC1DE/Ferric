@@ -259,6 +259,41 @@ test("a locked server list asks for the master password before connecting on sta
   await expect(page.locator("#topic-title")).toHaveText("#room");
 });
 
+test("typing cbc: in the key field selects CBC and a bare key selects ECB", async ({ page }) => {
+  await openTauriUi(page);
+  await page.evaluate(() => {
+    window.__testTauri.store.fish.push({ section: "local:#room", target: "#room", key: "cbc:roomkey", date: "02.12.2026" });
+  });
+  await page.locator("#btn-open-fish").click();
+  const key = page.locator("#quick-key-input");
+  const mode = page.locator("#quick-fish-mode");
+  await expect(key).toHaveValue("cbc:roomkey");
+  await expect(mode).toHaveValue("cbc");
+  await page.locator('.btn-edit-entry[data-key="cbc:roomkey"]').click();
+  await expect(key).toHaveValue("cbc:roomkey");
+  await expect(mode).toHaveValue("cbc");
+
+  await key.fill("secret");
+  await expect(mode).toHaveValue("ecb");
+  await key.fill("cbc:Secret");
+  await expect(mode).toHaveValue("cbc");
+  await key.fill("ECB:Secret");
+  await expect(mode).toHaveValue("ecb");
+  await mode.selectOption("cbc");
+  await page.locator("#btn-save-quick-key").click();
+  await expect.poll(() => page.evaluate(() => window.__testTauri.calls.filter((c) => c.cmd === "save_fish_key_entry").length)).toBe(1);
+  await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 0)));
+  const stripped = await page.evaluate(() => window.__testTauri.calls.filter((c) => c.cmd === "save_fish_key_entry").pop());
+  expect(stripped.args.key).toBe("Secret");
+
+  await key.fill("plain");
+  await mode.selectOption("cbc");
+  await page.locator("#btn-save-quick-key").click();
+  await expect.poll(() => page.evaluate(() => window.__testTauri.calls.filter((c) => c.cmd === "save_fish_key_entry").length)).toBe(2);
+  const picked = await page.evaluate(() => window.__testTauri.calls.filter((c) => c.cmd === "save_fish_key_entry").pop());
+  expect(picked.args.key).toBe("cbc:plain");
+});
+
 test("the key manager shows the mode of each key and imports a blow.ini", async ({ page }) => {
   await openTauriUi(page);
   page.on("dialog", (dialog) => dialog.accept());
