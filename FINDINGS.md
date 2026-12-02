@@ -1,0 +1,37 @@
+# Findings (Ferric)
+
+Keep this current. Newest state wins; delete what turns out wrong. Max 100 lines; delete closed items.
+
+## Repos, deploy, tests (2026-12-02)
+- `ferric-gitlab` `main` is at `32c4b49` and pushed to origin (GitLab). The GitHub publish repo (`ferric-publish`, origin `DEADC1DE/Ferric`) is deleted for now; do not push there. This file lives in the repo root and is committed.
+- `32c4b49` (log-read lines in whole seconds) is not deployed. Running build is still `1202dcf`.
+- Tests at `1202dcf`: ferric-core 469, ferric-app 59, UI node 79, Playwright 33, lint, i18n, build clean.
+- Deploy: `npm run build` in ui, `cargo build --release -p ferric-app`, stop `C:\Apps\Ferric\ferric-app.exe`, copy `target\release\ferric-app.exe`, compare SHA256, `Start-Process` with WorkingDirectory `C:\Apps\Ferric`, `git checkout -- crates/ferric-app/gen/schemas` if changed. Deploy only on user approval; it ends the IRC session.
+- Running: PID 5632 (started 2026-12-02 15:19:03), SHA256 `9091A9124C9CCCA5...`, build of `1202dcf`.
+
+## Open: channel switch (first visit)
+- First visit after start waits for the `get_buffer_history` IPC and jumps once. Idea: prefetch on hover.
+- First-visit fill blocks the UI once per step (5 steps, ~60-78 ms each on 2000-line channels). Undecided: (a) smaller fill steps (~150 rows), or (b) render window with top/bottom spacers (Zulip/Element model; Ctrl+F and selection need rework).
+- Cached switch back: ~32-49 ms with 2000 lines (bench `C:\dev\ferric-switch-bench.spec.js`, copy into ui/tests to run).
+- Constraints in code: `fullHistory` LRU (8 buffers) keeps scrollback. `content-visibility: auto` only on older rows; newest 150 rows stay laid out (cv on visible rows flickered). `overflow-anchor: auto` is required with cv.
+- Sync cost is not the driver (~4 ms IPC, 0.3 ms JS). Heap and idle latency stayed flat over 3 h.
+
+## Open: connection behaviour (not live-tested)
+- Invite-only (473): only 473 counts (not 471/474/475). Unknown whether ZNC forwards 473. The ZNC text "could not be joined, disabling it" is not handled.
+- Auto-reconnect (99 tries, 30 s): a server that accepts and drops at once resets the count each time. No UI toggle. Retries start only after a lost connection, not after a failed first connect.
+- Reconnect chains: one generation per network (`ReconnectSpec.generation`). Any connect the user starts ends a chain still waiting, even if that connect fails; a failed manual connect is not retried. Fixed in `1202dcf`, not deployed (deployed as PID 5632).
+- Red dot = `net.connected == false`. ZNC resets came in bursts (2026-12-02 10:04, 10:06, 10:50). Cause on the ZNC side unknown.
+- Toolbar plug: a network never connected in this session has no saved settings, so the plug asks for a server.
+- Network name: the server's 005 NETWORK name wins over the list name; the list name shows only before the server sends one.
+
+## Open: automatic log reload (not live-tested)
+- Check live: a channel or query with an old log file shows its last lines when first opened.
+- Defaults: channel off, chat on. Each window reads once per open after close; `/clear` stays cleared.
+- Cut: lines before the second of the oldest in-memory message. Lines of that second are skipped, never doubled.
+- `logFolder` option not wired; the backend uses `<project>/logs`.
+- 2026-12-02 report: query `deffy` shows `[15:26:41:954] (deffy) (14:45:04) (D3FFY) ne bessere ...`, "2x nick, 2x time". Checked: the line is the live arrival (ms set; log lines always have `:000`). `deffy.log` line 1 is `14:26:41` UTC = 15:26:41 local, same message; the cut skips it, no duplicate. The second nick and time are deffy's own quoted text.
+- Decided 2026-12-02: log-read lines show their time in whole seconds (no `:ms`), so a window reads as a pause. `ChatMessage.from_log` marks them. Live lines unchanged. Not yet live-tested. The in-memory live line that opened a query still shows its ms.
+
+## Rules learned
+- No "mIRC" in code, comments, docs or test names; no AI trailers in Ferric commits.
+- Reports from other sessions are not proof: the 2000-row fix claimed `content-visibility` that no CSS applied.
