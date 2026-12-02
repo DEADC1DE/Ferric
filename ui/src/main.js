@@ -4850,7 +4850,8 @@ async function openFishModal(initialTarget = null) {
     );
     const loadedKey = existing ? existing.key : (state.currentBufferKey || "");
     const parsedKey = parseFishKey(loadedKey);
-    state.quickKey = parsedKey.key;
+    // Keep a typed "cbc:" in the field so the mode dropdown follows the key, not the other way around.
+    state.quickKey = loadedKey;
     state.quickFishMode = loadedKey ? parsedKey.mode : "ecb";
   } else {
     state.quickKey = "";
@@ -6817,19 +6818,26 @@ function attachFishModalHandlers() {
     });
   }
 
+  // A key typed as "cbc:…" or "ecb:…" picks the mode. A bare key is ECB, which is the default every FiSH client reads.
+  function showQuickFishMode(mode) {
+    state.quickFishMode = mode === "cbc" ? "cbc" : "ecb";
+    if (modeInput) modeInput.value = state.quickFishMode;
+    const statusEl = document.getElementById("fish-quick-status");
+    if (statusEl && state.quickTarget && state.quickKey) {
+      statusEl.textContent = t("fishm.keyConfigured", { mode: state.quickFishMode.toUpperCase() });
+    }
+  }
+
   if (keyInput) {
     keyInput.addEventListener("input", (e) => {
       state.quickKey = e.target.value.trim();
+      showQuickFishMode(parseFishKey(state.quickKey).mode);
     });
   }
 
   if (modeInput) {
     modeInput.addEventListener("change", (e) => {
-      state.quickFishMode = e.target.value === "ecb" ? "ecb" : "cbc";
-      const statusEl = document.getElementById("fish-quick-status");
-      if (statusEl && state.quickTarget && state.quickKey) {
-        statusEl.textContent = t("fishm.keyConfigured", { mode: state.quickFishMode.toUpperCase() });
-      }
+      showQuickFishMode(e.target.value);
     });
   }
 
@@ -6866,6 +6874,8 @@ function attachFishModalHandlers() {
       const target = targetInput.value.trim();
       const key = keyInput.value.trim();
       if (!target || !key) return;
+      // The prefix in the field wins over the dropdown, so "cbc:key" is never stored as ECB.
+      if (/^(cbc|ecb):/i.test(key)) state.quickFishMode = parseFishKey(key).mode;
       const storedKey = formatFishKey(key, state.quickFishMode);
 
       btnSave.textContent = t("fishm.saving");
@@ -6947,14 +6957,14 @@ function attachTableEntryHandlers() {
       const sepIdx = section.indexOf(":");
       state.quickNetwork = sepIdx >= 0 ? section.slice(0, sepIdx) : "";
       state.quickTarget = tgt;
-      state.quickKey = parsedKey.key;
+      state.quickKey = k;
       state.quickFishMode = parsedKey.mode;
       const targetInput = document.getElementById("quick-target-input");
       const keyInput = document.getElementById("quick-key-input");
       const modeInput = document.getElementById("quick-fish-mode");
       if (targetInput) targetInput.value = tgt;
       if (keyInput) {
-        keyInput.value = parsedKey.key;
+        keyInput.value = k;
         keyInput.type = "text";
         const btnToggleVis = document.getElementById("btn-toggle-key-vis");
         if (btnToggleVis) btnToggleVis.textContent = t("fishm.hide");
