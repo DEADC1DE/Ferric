@@ -16,7 +16,7 @@ Keep this current. Newest state wins; delete what turns out wrong. Max 100 lines
 - Decided: installers are always built and listed on the release. Tag pipeline: `build-windows` runs `tauri build` in `crates/ferric-app` (MSI + NSIS); `package-release` uploads both to the generic package registry; `create-release` links them next to the zip and tar.gz.
 - `@tauri-apps/cli` 2.12.6 is a pinned ui devDependency. Keep it equal to the `tauri` crate version in `Cargo.lock` (2.12.6).
 - Local run of the same steps: exit 0, `Ferric_0.1.9_x64_en-US.msi` (8.61 MiB) and `Ferric_0.1.9_x64-setup.exe` (5.77 MiB). Not run on GitLab yet; the first real run is the next `v*` tag.
-- Release `v0.1.9` has no installers (built before this change). Attaching them needs approval.
+- Release `v0.1.9` has no installers (built before this change). Attaching them was approved 2026-12-02 but is blocked: the `GITLAB_TOKEN` env var returns 401 on the GitLab API (same value in user and process env, 10 characters). Needs a valid token with `api` scope.
 - WiX and NSIS download on the first bundle, so the runner needs internet. The `gitlab-runner` service on this PC runs as LocalSystem (shell executor). Not checked: whether `windows-ui` is this runner.
 - Not checked: NSIS upgrade over an existing install; MSI upgrade over 0.1.8 (same UpgradeCode, untested).
 
