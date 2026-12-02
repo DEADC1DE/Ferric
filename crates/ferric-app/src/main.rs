@@ -3338,6 +3338,101 @@ fn external_url_allowed(url: &str) -> bool {
             .all(|c| !c.is_control() && !c.is_whitespace() && !matches!(c, '"' | '\'' | '<' | '>' | '`'))
 }
 
+/// `latest` is newer than `current`. Both are `major.minor.patch`, with or without a leading `v`.
+fn version_is_newer(latest: &str, current: &str) -> bool {
+    fn parts(raw: &str) -> [u64; 3] {
+        let mut out = [0u64; 3];
+        for (i, piece) in raw.trim().trim_start_matches('v').split('.').take(3).enumerate() {
+            let digits: String = piece.chars().take_while(|c| c.is_ascii_digit()).collect();
+            out[i] = digits.parse().unwrap_or(0);
+        }
+        out
+    }
+    parts(latest) > parts(current)
+}
+
+/// The download for this operating system, from a GitHub release `assets` array.
+fn update_asset_url(assets: &serde_json::Value) -> Option<String> {
+    let needle = if cfg!(windows) { "windows-x64.zip" } else { "linux-x64.tar.gz" };
+    assets.as_array()?.iter().find_map(|asset| {
+        let name = asset.get("name")?.as_str()?;
+        if name.contains(needle) {
+            asset.get("browser_download_url")?.as_str().map(str::to_string)
+        } else {
+            None
+        }
+    })
+}
+
+#[derive(serde::Serialize)]
+struct UpdateOffer {
+    version: String,
+    url: String,
+}
+
+/// Compares this build with the public GitHub latest release. `Ok(None)` means nothing newer.
+/// The linked file is the zip or tar.gz. It does not install itself.
+#[tauri::command]
+async fn check_update() -> Result<Option<UpdateOffer>, String> {
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(8))
+        .user_agent("Ferric")
+        .build()
+        .map_err(|e| e.to_string())?;
+    let res = client
+        .get("https://api.github.com/repos/DEADC1DE/Ferric/releases/latest")
+        .header("Accept", "application/vnd.github+json")
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    if !res.status().is_success() {
+        return Err(format!("HTTP {}", res.status()));
+    }
+    let body = res.text().await.map_err(|e| e.to_string())?;
+    if body.len() > 1_000_000 {
+        return Err("update response is too large".to_string());
+    }
+    let json: serde_json::Value = serde_json::from_str(&body).map_err(|e| e.to_string())?;
+    let tag = json.get("tag_name").and_then(|v| v.as_str()).unwrap_or("");
+    if !version_is_newer(tag, env!("CARGO_PKG_VERSION")) {
+        return Ok(None);
+    }
+    let url = json.get("assets").and_then(update_asset_url).or_else(|| {
+        json.get("html_url").and_then(|v| v.as_str()).map(str::to_string)
+    });
+    let Some(url) = url.filter(|u| external_url_allowed(u)) else {
+        return Ok(None);
+    };
+    Ok(Some(UpdateOffer {
+        version: tag.trim().trim_start_matches('v').to_string(),
+        url,
+    }))
+}
+
+#[cfg(test)]
+mod update_check_tests {
+    use super::{update_asset_url, version_is_newer};
+
+    #[test]
+    fn a_higher_version_is_newer_and_the_same_version_is_not() {
+        assert!(version_is_newer("v0.1.10", "0.1.9"));
+        assert!(version_is_newer("0.2.0", "0.1.9"));
+        assert!(!version_is_newer("v0.1.9", "0.1.9"));
+        assert!(!version_is_newer("v0.1.8", "0.1.9"));
+    }
+
+    #[test]
+    fn the_asset_url_matches_this_operating_system() {
+        let assets = serde_json::json!([
+            { "name": "Ferric-v0.1.9-linux-x64.tar.gz", "browser_download_url": "https://example.invalid/linux.tar.gz" },
+            { "name": "Ferric-v0.1.9-windows-x64.zip", "browser_download_url": "https://example.invalid/windows.zip" }
+        ]);
+        let url = update_asset_url(&assets).unwrap();
+        let needle = if cfg!(windows) { "windows.zip" } else { "linux.tar.gz" };
+        assert!(url.ends_with(needle), "{url}");
+    }
+}
+
 /// Opens a URL in the user's default browser safely.
 #[tauri::command]
 fn open_external_url(url: String) -> Result<(), String> {
@@ -3645,6 +3740,7 @@ async fn main() {
             export_language_template,
             write_notes,
             fetch_rss_feed,
+            check_update,
             open_external_url
         ])
         .run(tauri::generate_context!())
