@@ -170,6 +170,8 @@ struct AppSharedState {
     python_runtime: Mutex<PythonRuntime>,
     /// Send budget of the script IRC lines, per network. Never held across an await.
     script_budgets: std::sync::Mutex<HashMap<String, SendBudget>>,
+    /// What each network needs to connect again after a lost connection. Memory only.
+    reconnect: std::sync::Mutex<HashMap<String, ReconnectSpec>>,
     /// The server list and its passwords (`ferric.db`).
     server_store: std::sync::Mutex<ServerStore>,
     scripts_dirty: AtomicBool,
@@ -203,6 +205,8 @@ struct LogSettings {
     channel: bool,
     query: bool,
     status: bool,
+    /// The folder the log files are in. Opening a window reads its log back from here.
+    dir: PathBuf,
 }
 
 /// Lines that may wait for the disk. Past this, a line is dropped and counted: the queue never
@@ -273,6 +277,37 @@ fn format_log_line(sender: &str, text: &str, is_action: bool) -> String {
         format!("* {} {}", sender, text)
     } else {
         format!("<{}> {}", sender, text)
+    }
+}
+
+/// The chat message a log line stands for, read back from `format_log_line`'s form ("<nick> text" or
+/// "* nick text"). Any other line shows as a notice.
+fn message_from_log_line(line: &ferric_core::logging::LoggedLine) -> ferric_core::state::ChatMessage {
+    let text = line.text.as_str();
+    let (sender, body, is_action, is_notice) = if let Some(rest) = text.strip_prefix("* ") {
+        match rest.split_once(' ') {
+            Some((nick, body)) => (nick, body, true, false),
+            None => ("*", text, false, true),
+        }
+    } else if let Some(rest) = text.strip_prefix('<') {
+        match rest.split_once("> ") {
+            Some((nick, body)) => (nick, body, false, false),
+            None => ("*", text, false, true),
+        }
+    } else {
+        ("*", text, false, true)
+    };
+    ferric_core::state::ChatMessage {
+        id: 0,
+        sender: sender.to_string(),
+        text: body.to_string(),
+        spans: Vec::new(),
+        event: None,
+        is_notice,
+        is_action,
+        is_encrypted: false,
+        is_highlight: false,
+        timestamp: line.secs * 1000,
     }
 }
 
@@ -452,6 +487,10 @@ async fn close_network(
 ) -> Result<(), String> {
     let removed = state.clients.lock().await.remove(&network);
     state.connecting.lock().await.remove(&network);
+    // A closed network is not reconnected, not even by a try that is already waiting.
+    if let Ok(mut specs) = state.reconnect.lock() {
+        specs.remove(&network);
+    }
     {
         let mut app_st = state.app_state.lock().await;
         app_st.remove_network(&network);
@@ -486,6 +525,214 @@ fn retire_client(client: Arc<IrcClient>) {
     });
 }
 
+/// Tries after a lost connection. The count starts again once the server has registered a connection.
+const RECONNECT_ATTEMPTS: u32 = 99;
+/// Wait before each try.
+const RECONNECT_DELAY: Duration = Duration::from_secs(30);
+
+/// What a network needs to connect again: the settings of its last connect, and the tries its
+/// current outage has used so far.
+struct ReconnectSpec {
+    config: ConnectConfig,
+    proxy: Option<ProxyConfig>,
+    proxy_password: Option<String>,
+    attempts: u32,
+}
+
+/// What the next reconnect step does.
+enum ReconnectStep {
+    /// No settings for the network: it was closed, or it has connected again by hand.
+    Stop,
+    /// The tries are used up.
+    GiveUp,
+    Try {
+        attempt: u32,
+        config: ConnectConfig,
+        proxy: Option<ProxyConfig>,
+        proxy_password: Option<String>,
+    },
+}
+
+/// Counts one more try for the network. Kept apart from the async code, so the count can be tested.
+fn next_reconnect_step(specs: &mut HashMap<String, ReconnectSpec>, network: &str) -> ReconnectStep {
+    let Some(spec) = specs.get_mut(network) else {
+        return ReconnectStep::Stop;
+    };
+    if spec.attempts >= RECONNECT_ATTEMPTS {
+        return ReconnectStep::GiveUp;
+    }
+    spec.attempts += 1;
+    ReconnectStep::Try {
+        attempt: spec.attempts,
+        config: spec.config.clone(),
+        proxy: spec.proxy.clone(),
+        proxy_password: spec.proxy_password.clone(),
+    }
+}
+
+/// Keeps what a reconnect needs from the connect that is starting. A new connect starts a new count.
+fn remember_connect(
+    state: &AppSharedState,
+    config: &ConnectConfig,
+    proxy: Option<ProxyConfig>,
+    proxy_password: Option<String>,
+) {
+    if let Ok(mut specs) = state.reconnect.lock() {
+        specs.insert(
+            config.network.clone(),
+            ReconnectSpec { config: config.clone(), proxy, proxy_password, attempts: 0 },
+        );
+    }
+}
+
+/// Schedules the next try after a lost connection, RECONNECT_DELAY from now.
+fn schedule_reconnect(state: Arc<AppSharedState>, app: tauri::AppHandle, network: String) {
+    tokio::spawn(async move {
+        tokio::time::sleep(RECONNECT_DELAY).await;
+        reconnect_now(state, app, network).await;
+    });
+}
+
+/// One reconnect try. A failed try schedules the next one; a registered connection ends the outage.
+async fn reconnect_now(state: Arc<AppSharedState>, app: tauri::AppHandle, network: String) {
+    if state.exiting.load(Ordering::Relaxed) {
+        return;
+    }
+    // Connected by hand while this try waited: that connection stays, and this chain ends without
+    // counting a try against it.
+    if state.clients.lock().await.contains_key(&network) {
+        return;
+    }
+    let step = match state.reconnect.lock() {
+        Ok(mut specs) => next_reconnect_step(&mut specs, &network),
+        Err(_) => return,
+    };
+    let (attempt, config, proxy, proxy_password) = match step {
+        ReconnectStep::Stop => return,
+        ReconnectStep::GiveUp => {
+            let text = format!("Giving up after {RECONNECT_ATTEMPTS} reconnect attempts. Connect again by hand.");
+            reconnect_status(state.as_ref(), &app, &network, text).await;
+            return;
+        }
+        ReconnectStep::Try { attempt, config, proxy, proxy_password } => (attempt, config, proxy, proxy_password),
+    };
+    reconnect_status(state.as_ref(), &app, &network, format!("Reconnect attempt {attempt} of {RECONNECT_ATTEMPTS}")).await;
+    // Connected by hand while this try waited: that connection stays, and this chain ends.
+    let Some(conn_token) = reserve_connection(state.as_ref(), &network).await else {
+        return;
+    };
+    if let Err(error) = open_connection(Arc::clone(&state), app.clone(), network.clone(), conn_token, config, proxy, proxy_password).await {
+        let text = format!("Reconnect attempt {attempt} failed: {error}");
+        reconnect_status(state.as_ref(), &app, &network, text).await;
+        schedule_reconnect(state, app, network);
+    }
+}
+
+/// Connects `network` with the given settings and starts its event loop. `conn_token` comes from
+/// reserve_connection and is released again when the connect fails.
+async fn open_connection(
+    state: Arc<AppSharedState>,
+    app: tauri::AppHandle,
+    network: String,
+    conn_token: u64,
+    mut config: ConnectConfig,
+    proxy: Option<ProxyConfig>,
+    proxy_password: Option<String>,
+) -> Result<(), String> {
+    config.allow_self_signed = state.allow_self_signed.load(Ordering::Relaxed);
+    let (event_tx, event_rx) = mpsc::channel::<IrcEvent>(EVENT_QUEUE);
+    let mut client = IrcClient::new(config, event_tx);
+    client.set_proxy(proxy, proxy_password);
+    client.set_debug_log(Some(Arc::clone(&state.debug_log)));
+    let (blow_keys, _) = load_fish_keys(state.as_ref());
+    for (target, key) in &blow_keys {
+        client.set_fish_key(target, key).await;
+    }
+    if let Err(error) = client.connect().await {
+        release_connection(state.as_ref(), &network, conn_token).await;
+        return Err(error);
+    }
+    let client = Arc::new(client);
+    if store_connection(state.as_ref(), network.clone(), conn_token, Arc::clone(&client)).await {
+        spawn_event_loop(state, app, network, client, event_rx);
+    }
+    Ok(())
+}
+
+/// The settings of a network's last connect, for connecting it again by hand. Starts its count of
+/// reconnect tries over. None when this session has no settings for it.
+fn remembered_settings(
+    specs: &mut HashMap<String, ReconnectSpec>,
+    network: &str,
+) -> Option<(ConnectConfig, Option<ProxyConfig>, Option<String>)> {
+    let spec = specs.get_mut(network)?;
+    spec.attempts = 0;
+    Some((spec.config.clone(), spec.proxy.clone(), spec.proxy_password.clone()))
+}
+
+/// The toolbar plug for a network that is not connected: connects it with the settings of its last
+/// connect. Returns false when this session has none for it, and the UI then asks for a server.
+#[tauri::command]
+async fn connect_remembered(
+    network: String,
+    state: State<'_, Arc<AppSharedState>>,
+    app_handle: tauri::AppHandle,
+) -> Result<bool, String> {
+    if with_store(&state, |s| s.is_locked())? {
+        return Err(ferric_core::server_store::StoreError::Locked.to_string());
+    }
+    let settings = match state.reconnect.lock() {
+        Ok(mut specs) => remembered_settings(&mut specs, &network),
+        Err(_) => None,
+    };
+    let Some((config, proxy, proxy_password)) = settings else {
+        return Ok(false);
+    };
+    let Some(conn_token) = reserve_connection(state.inner().as_ref(), &network).await else {
+        return Err(format!("Network '{}' is already connected or connecting", network));
+    };
+    open_connection(Arc::clone(&state), app_handle, network, conn_token, config, proxy, proxy_password).await?;
+    Ok(true)
+}
+
+/// A line in the network's status window about the reconnect tries.
+async fn reconnect_status(state: &AppSharedState, app: &tauri::AppHandle, network: &str, message: String) {
+    let event = IrcEvent::Error { network: network.to_string(), message };
+    state.app_state.lock().await.handle_event(&event);
+    emit_to_ui(app, &event);
+}
+
+/// Runs one connection's events through the app state and the UI until the connection ends. A lost
+/// connection schedules a reconnect, unless the user sent a QUIT on it.
+fn spawn_event_loop(
+    state: Arc<AppSharedState>,
+    app: tauri::AppHandle,
+    network: String,
+    client: Arc<IrcClient>,
+    mut event_rx: mpsc::Receiver<IrcEvent>,
+) {
+    tokio::spawn(async move {
+        while let Some(event) = event_rx.recv().await {
+            if !is_current_connection(&client).await {
+                break;
+            }
+            if intercept_dh1080(state.as_ref(), &app, &client, &event).await {
+                continue;
+            }
+            let disconnected = matches!(&event, IrcEvent::Disconnected { .. });
+            process_event(state.as_ref(), Some(&app), &network, &event).await;
+            emit_to_ui(&app, &event);
+            if disconnected {
+                if !client.quit_sent() {
+                    schedule_reconnect(Arc::clone(&state), app.clone(), network.clone());
+                }
+                break;
+            }
+        }
+        remove_connection_if_current(state.as_ref(), &network, &client).await;
+    });
+}
+
 #[tauri::command]
 async fn connect_network(
     config: ConnectConfig,
@@ -515,10 +762,12 @@ async fn connect_network(
     let Some(conn_token) = reserve_connection(state.inner().as_ref(), &network_id).await else {
         return Err(format!("Network '{}' is already connected or connecting", network_id));
     };
-    let (event_tx, mut event_rx) = mpsc::channel::<IrcEvent>(EVENT_QUEUE);
+    let proxy_password = proxy_password.filter(|p| !p.is_empty());
+    remember_connect(state.inner().as_ref(), &config, proxy.clone(), proxy_password.clone());
+    let (event_tx, event_rx) = mpsc::channel::<IrcEvent>(EVENT_QUEUE);
 
     let mut client = IrcClient::new(config.clone(), event_tx);
-    client.set_proxy(proxy, proxy_password.filter(|p| !p.is_empty()));
+    client.set_proxy(proxy, proxy_password);
     client.set_debug_log(Some(Arc::clone(&state.debug_log)));
     for (target, key) in &blow_keys {
         client.set_fish_key(target, key).await;
@@ -537,27 +786,7 @@ async fn connect_network(
         dh1080_status(state.inner().as_ref(), &app_handle, &network_id, "", BLOW_UNREADABLE_NOTICE.to_string()).await;
     }
 
-    let state_clone = Arc::clone(&state);
-    let app_handle_clone = app_handle.clone();
-    let client_for_cleanup = Arc::clone(&client_arc);
-    let network_for_cleanup = network_id.clone();
-    tokio::spawn(async move {
-        while let Some(event) = event_rx.recv().await {
-            if !is_current_connection(&client_for_cleanup).await {
-                break;
-            }
-            if intercept_dh1080(state_clone.as_ref(), &app_handle_clone, &client_for_cleanup, &event).await {
-                continue;
-            }
-            let disconnected = matches!(&event, IrcEvent::Disconnected { .. });
-            process_event(state_clone.as_ref(), Some(&app_handle_clone), &network_for_cleanup, &event).await;
-            emit_to_ui(&app_handle_clone, &event);
-            if disconnected {
-                break;
-            }
-        }
-        remove_connection_if_current(state_clone.as_ref(), &network_for_cleanup, &client_for_cleanup).await;
-    });
+    spawn_event_loop(Arc::clone(&state), app_handle.clone(), network_id.clone(), client_arc, event_rx);
 
     Ok(format!("Connected to {}", network_id))
 }
@@ -625,6 +854,7 @@ async fn load_connectd(
                         active_buffer: "status".to_string(),
                         buffers,
                         label: s.label.clone(),
+                        server_network: String::new(),
                         order: Some(place),
                         enabled: s.enabled,
                     },
@@ -688,7 +918,8 @@ async fn load_connectd(
                 run_lifecycle_event(state_clone.as_ref(), Some(&app_handle_clone), Some(&net_id), "connectfail", msg).await;
                 return;
             }
-            let (event_tx, mut event_rx) = mpsc::channel::<IrcEvent>(EVENT_QUEUE);
+            remember_connect(state_clone.as_ref(), &config, proxy_clone.clone(), proxy_password_clone.clone());
+            let (event_tx, event_rx) = mpsc::channel::<IrcEvent>(EVENT_QUEUE);
             let mut client = IrcClient::new(config, event_tx);
             client.set_proxy(proxy_clone, proxy_password_clone);
             client.set_debug_log(Some(Arc::clone(&state_clone.debug_log)));
@@ -706,27 +937,7 @@ async fn load_connectd(
                     if still_current && !blow_ok {
                         dh1080_status(state_clone.as_ref(), &app_handle_clone, &net_id, "", BLOW_UNREADABLE_NOTICE.to_string()).await;
                     }
-                    let client_for_cleanup = Arc::clone(&client_arc);
-
-                    while let Some(event) = event_rx.recv().await {
-                        if !is_current_connection(&client_for_cleanup).await {
-                            break;
-                        }
-                        if intercept_dh1080(state_clone.as_ref(), &app_handle_clone, &client_for_cleanup, &event).await {
-                            continue;
-                        }
-                        let disconnected = matches!(&event, IrcEvent::Disconnected { .. });
-                        process_event(state_clone.as_ref(), Some(&app_handle_clone), &net_id, &event).await;
-                        emit_to_ui(&app_handle_clone, &event);
-                        if disconnected {
-                            break;
-                        }
-                    }
-                    remove_connection_if_current(
-                        state_clone.as_ref(),
-                        &net_id,
-                        &client_for_cleanup,
-                    ).await;
+                    spawn_event_loop(Arc::clone(&state_clone), app_handle_clone.clone(), net_id.clone(), client_arc, event_rx);
                 }
                 Err(e) => {
                     if !release_connection(state_clone.as_ref(), &net_id, conn_token).await {
@@ -1797,16 +2008,64 @@ async fn get_backend_perf(
     Ok(state.perf.report())
 }
 
-/// The newest messages of one buffer, for opening it. `limit` is the UI's scrollback setting.
+/// The newest messages of one buffer, for opening it. `limit` is the UI's scrollback setting. Before
+/// that, a window may take the newest lines of its log from before this run (see `reload_log_for_window`).
 #[tauri::command]
 async fn get_buffer_history(
     network: String,
     buffer: String,
     limit: Option<usize>,
+    reload_channel: Option<bool>,
+    reload_query: Option<bool>,
+    reload_lines: Option<usize>,
     state: State<'_, Arc<AppSharedState>>,
 ) -> Result<Vec<ferric_core::state::manager::ChatMessage>, String> {
+    reload_log_for_window(
+        state.inner().as_ref(),
+        &network,
+        &buffer,
+        reload_lines.unwrap_or(0),
+        reload_channel.unwrap_or(false),
+        reload_query.unwrap_or(false),
+    )
+    .await;
     let st = state.app_state.lock().await;
     Ok(st.buffer_history(&network, &buffer, limit.unwrap_or(2000)))
+}
+
+/// Puts the newest `lines` lines of a window's log from before this run in front of its messages, once
+/// per window. Only for the kinds the Options allow: channels or queries. The file is read without the
+/// state lock held.
+async fn reload_log_for_window(
+    state: &AppSharedState,
+    network: &str,
+    buffer: &str,
+    lines: usize,
+    channel_on: bool,
+    query_on: bool,
+) {
+    let lines = lines.min(ferric_core::state::manager::MAX_BUFFER_MESSAGES);
+    if lines == 0 {
+        return;
+    }
+    let target = state.app_state.lock().await.log_reload_target(network, buffer);
+    let Some((is_channel, before_secs)) = target else {
+        return;
+    };
+    if !(if is_channel { channel_on } else { query_on }) {
+        return;
+    }
+    let log_dir = state.logging.lock().map(|settings| settings.dir.clone()).ok();
+    let (net, key) = (network.to_string(), buffer.to_lowercase());
+    let read = tokio::task::spawn_blocking(move || match log_dir {
+        Some(dir) => ChatLog::new(dir)
+            .read_tail(&net, &key, lines, before_secs)
+            .unwrap_or_default(),
+        None => Vec::new(),
+    });
+    let logged = read.await.unwrap_or_default();
+    let messages: Vec<_> = logged.iter().map(message_from_log_line).collect();
+    state.app_state.lock().await.insert_log_reload(network, buffer, messages);
 }
 
 /// `/clear`: empties one buffer's scrollback in the backend too, so opening it again does not
@@ -1836,6 +2095,14 @@ fn emit_to_ui<R: tauri::Runtime>(app: &tauri::AppHandle<R>, event: &IrcEvent) {
 async fn process_event(state: &AppSharedState, app: Option<&tauri::AppHandle>, network: &str, event: &IrcEvent) {
     if let IrcEvent::Disconnected { network: gone, .. } = event {
         state.script_runtime.lock().await.remove_network_timers(gone);
+    }
+    if let IrcEvent::Connected { .. } = event {
+        // Registered again: a later lost connection starts its count of reconnect tries from zero.
+        if let Ok(mut specs) = state.reconnect.lock() {
+            if let Some(spec) = specs.get_mut(network) {
+                spec.attempts = 0;
+            }
+        }
     }
     let own_nick = {
         let mut app_st = state.app_state.lock().await;
@@ -3205,6 +3472,7 @@ async fn main() {
                 script_runtime: Mutex::new(runtime),
                 python_runtime,
                 script_budgets: std::sync::Mutex::new(HashMap::new()),
+                reconnect: std::sync::Mutex::new(HashMap::new()),
                 server_store: std::sync::Mutex::new(open_server_store(&paths)?),
                 paths,
                 scripts_dirty: AtomicBool::new(false),
@@ -3220,6 +3488,7 @@ async fn main() {
                     channel: false,
                     query: false,
                     status: false,
+                    dir: log_dir.clone(),
                 }),
                 identd: Mutex::new(None),
                 dh_pending: std::sync::Mutex::new(HashMap::new()),
@@ -3298,6 +3567,7 @@ async fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             connect_network,
+            connect_remembered,
             close_network,
             load_connectd,
             send_message,
@@ -3567,6 +3837,50 @@ mod tests {
         fs::remove_dir(dir).unwrap();
     }
 
+    fn reconnect_spec() -> ReconnectSpec {
+        ReconnectSpec {
+            config: ConnectConfig {
+                network: "net".into(), host: "127.0.0.1".into(), port: 6667, use_tls: false,
+                nick: "ferric".into(), username: "ferric".into(), realname: "Ferric Test".into(),
+                password: None, altnick: None, sasl: None, tls_fingerprint: None, allow_self_signed: false,
+            },
+            proxy: None,
+            proxy_password: None,
+            attempts: 0,
+        }
+    }
+
+    #[test]
+    fn reconnect_tries_99_times_then_gives_up_until_a_registration() {
+        let mut specs = HashMap::from([("net".to_string(), reconnect_spec())]);
+        for attempt in 1..=RECONNECT_ATTEMPTS {
+            match next_reconnect_step(&mut specs, "net") {
+                ReconnectStep::Try { attempt: n, .. } => assert_eq!(n, attempt),
+                _ => panic!("expected try {attempt}"),
+            }
+        }
+        assert!(matches!(next_reconnect_step(&mut specs, "net"), ReconnectStep::GiveUp));
+        // A registration resets the count, as process_event does on Connected.
+        specs.get_mut("net").unwrap().attempts = 0;
+        assert!(matches!(next_reconnect_step(&mut specs, "net"), ReconnectStep::Try { attempt: 1, .. }));
+    }
+
+    #[test]
+    fn a_plug_connect_reuses_the_last_settings_and_restarts_the_count() {
+        let mut specs = HashMap::from([("net".to_string(), ReconnectSpec { attempts: 40, ..reconnect_spec() })]);
+        let (config, _, _) = remembered_settings(&mut specs, "net").expect("settings");
+        assert_eq!(config.host, "127.0.0.1");
+        assert_eq!(specs["net"].attempts, 0);
+        assert!(remembered_settings(&mut specs, "other").is_none());
+    }
+
+    #[test]
+    fn a_closed_network_is_not_reconnected() {
+        let mut specs = HashMap::from([("net".to_string(), reconnect_spec())]);
+        specs.remove("net");
+        assert!(matches!(next_reconnect_step(&mut specs, "net"), ReconnectStep::Stop));
+    }
+
     fn test_shared_state() -> AppSharedState {
         let dir = std::env::temp_dir().join("ferric-event-test");
         AppSharedState {
@@ -3584,6 +3898,7 @@ mod tests {
             script_runtime: Mutex::new(Runtime::new()),
             python_runtime: Mutex::new(PythonRuntime::new(dir.clone(), dir.clone())),
             script_budgets: std::sync::Mutex::new(HashMap::new()),
+            reconnect: std::sync::Mutex::new(HashMap::new()),
             server_store: std::sync::Mutex::new(ServerStore::open(std::path::Path::new(":memory:")).unwrap()),
             scripts_dirty: AtomicBool::new(false),
             exiting: AtomicBool::new(false),
@@ -3597,6 +3912,7 @@ mod tests {
                 channel: false,
                 query: false,
                 status: false,
+                dir: dir.clone(),
             }),
             debug_log: Arc::new(DebugLog::new(dir)),
             identd: Mutex::new(None),
@@ -3826,6 +4142,72 @@ mod tests {
         let buffer = app.networks["net"].buffers.get("#a").expect("channel buffer");
         let texts: Vec<&str> = buffer.messages.iter().map(|m| m.text.as_str()).collect();
         assert_eq!(texts, ["hello", "seen alice"]);
+    }
+
+    #[test]
+    fn logged_lines_become_the_messages_they_were() {
+        let line = |text: &str| ferric_core::logging::LoggedLine { secs: 1_700_000_000, text: text.into() };
+        let chat = message_from_log_line(&line("<bob> hi there"));
+        assert_eq!((chat.sender.as_str(), chat.text.as_str(), chat.is_action, chat.is_notice), ("bob", "hi there", false, false));
+        assert_eq!(chat.timestamp, 1_700_000_000_000);
+        let action = message_from_log_line(&line("* bob waves"));
+        assert_eq!((action.sender.as_str(), action.text.as_str(), action.is_action), ("bob", "waves", true));
+        let other = message_from_log_line(&line("plain text"));
+        assert_eq!((other.sender.as_str(), other.text.as_str(), other.is_notice), ("*", "plain text", true));
+    }
+
+    /// The newest log lines from before this run go in front of a window once, and only for the kinds
+    /// the Options allow: here a channel, so the query switch alone reads nothing.
+    #[tokio::test]
+    async fn reload_puts_logged_lines_in_front_once() {
+        let state = test_shared_state();
+        let dir = std::env::temp_dir().join("ferric-event-test").join("net");
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("#reload-test.log");
+        std::fs::write(&file, "2001-01-01 10:00:00 <bob> from before\n2001-01-01 10:00:01 * bob waves\n").unwrap();
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as u64;
+        process_event(&state, None, "net", &IrcEvent::Connected { network: "net".into(), server: "irc.test".into() }).await;
+        process_event(
+            &state,
+            None,
+            "net",
+            &IrcEvent::Message {
+                sender_address: None,
+                network: "net".into(),
+                target: "#reload-test".into(),
+                sender: "alice".into(),
+                text: "live".into(),
+                spans: Vec::new(),
+                is_notice: false,
+                is_action: false,
+                is_encrypted: false,
+                timestamp: now_ms,
+                sender_host: None,
+            },
+        )
+        .await;
+        let texts = |state: &AppSharedState| -> Vec<String> {
+            let app = state.app_state.try_lock().expect("state lock");
+            app.networks["net"].buffers["#reload-test"].messages.iter().map(|m| m.text.clone()).collect()
+        };
+
+        reload_log_for_window(&state, "net", "#reload-test", 100, false, true).await;
+        assert_eq!(texts(&state), ["live"], "query switch does not reload a channel");
+
+        reload_log_for_window(&state, "net", "#reload-test", 100, true, false).await;
+        assert_eq!(texts(&state), ["from before", "waves", "live"]);
+        {
+            let app = state.app_state.lock().await;
+            let msgs = &app.networks["net"].buffers["#reload-test"].messages;
+            assert!(!msgs[0].is_action && msgs[1].is_action);
+        }
+
+        reload_log_for_window(&state, "net", "#reload-test", 100, true, true).await;
+        assert_eq!(texts(&state).len(), 3, "a window reads its log once");
+        let _ = std::fs::remove_file(&file);
     }
 
     /// A kick reaches the scripts through process_event, with the kicked nick as $knick.
@@ -4119,6 +4501,7 @@ quit", &nicks, "").await.is_err());
             active_buffer: "status".to_string(),
             buffers: BTreeMap::new(),
             label: String::new(),
+            server_network: String::new(),
             order: None,
             enabled: true,
         });

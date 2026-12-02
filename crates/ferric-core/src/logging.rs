@@ -9,13 +9,24 @@
 //! are validated by `log_path`, so a name from the wire cannot escape
 //! `base_dir`. Std only.
 
-use std::fs::{self, OpenOptions};
-use std::io::{self, Write};
+use std::collections::VecDeque;
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const DEFAULT_MAX_BYTES: u64 = 10 * 1024 * 1024;
 const MAX_NAME_LEN: usize = 64;
+/// The most of a log file that `read_tail` reads, counted from its end.
+const READ_TAIL_BYTES: u64 = 4 * 1024 * 1024;
+
+/// One line read back from a log file. `secs` is the Unix time in whole seconds (UTC) it was
+/// written, `text` the part after the time stamp.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LoggedLine {
+    pub secs: u64,
+    pub text: String,
+}
 
 pub struct ChatLog {
     base_dir: PathBuf,
@@ -76,6 +87,92 @@ impl ChatLog {
         file.write_all(out.as_bytes())?;
         Ok(true)
     }
+
+    /// The newest `max_lines` lines of `<network>/<target>.log` that were written before
+    /// `before_secs`, oldest first. Reads at most the last `READ_TAIL_BYTES` of the file. Empty when
+    /// the file does not exist or a name is unsafe. Works whether or not logging is on.
+    pub fn read_tail(
+        &self,
+        network: &str,
+        target: &str,
+        max_lines: usize,
+        before_secs: u64,
+    ) -> io::Result<Vec<LoggedLine>> {
+        self.read_tail_within(network, target, max_lines, before_secs, READ_TAIL_BYTES)
+    }
+
+    fn read_tail_within(
+        &self,
+        network: &str,
+        target: &str,
+        max_lines: usize,
+        before_secs: u64,
+        window: u64,
+    ) -> io::Result<Vec<LoggedLine>> {
+        let Some(path) = self.log_path(network, target) else {
+            return Ok(Vec::new());
+        };
+        let mut file = match File::open(&path) {
+            Ok(file) => file,
+            Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(err) => return Err(err),
+        };
+        let start = file.metadata()?.len().saturating_sub(window);
+        file.seek(SeekFrom::Start(start))?;
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes)?;
+        let text = String::from_utf8_lossy(&bytes);
+        let mut lines = text.lines();
+        if start > 0 {
+            // The window may begin inside a line. That line is not whole, so it is skipped.
+            lines.next();
+        }
+        let mut out: VecDeque<LoggedLine> = VecDeque::new();
+        for line in lines {
+            let Some((secs, rest)) = parse_line_time(line) else {
+                continue;
+            };
+            if secs >= before_secs {
+                continue;
+            }
+            out.push_back(LoggedLine {
+                secs,
+                text: rest.to_string(),
+            });
+            if out.len() > max_lines {
+                out.pop_front();
+            }
+        }
+        Ok(out.into())
+    }
+}
+
+/// Splits a line as `append` writes it, "YYYY-MM-DD HH:MM:SS text", into Unix seconds and `text`.
+/// None when the time stamp is not there.
+fn parse_line_time(line: &str) -> Option<(u64, &str)> {
+    let head = line.get(..19)?;
+    if !head.is_ascii() || line.as_bytes().get(19) != Some(&b' ') {
+        return None;
+    }
+    let b = head.as_bytes();
+    if b[4] != b'-' || b[7] != b'-' || b[10] != b' ' || b[13] != b':' || b[16] != b':' {
+        return None;
+    }
+    let year = head[0..4].parse::<i64>().ok()?;
+    let month = head[5..7].parse::<u32>().ok()?;
+    let day = head[8..10].parse::<u32>().ok()?;
+    let hour = head[11..13].parse::<u64>().ok()?;
+    let min = head[14..16].parse::<u64>().ok()?;
+    let sec = head[17..19].parse::<u64>().ok()?;
+    if !(1..=12).contains(&month) || !(1..=31).contains(&day) || hour > 23 || min > 59 || sec > 59 {
+        return None;
+    }
+    let days = days_from_civil(year, month, day);
+    if days < 0 {
+        return None;
+    }
+    let secs = days as u64 * 86_400 + hour * 3600 + min * 60 + sec;
+    Some((secs, line.get(20..).unwrap_or("")))
 }
 
 fn is_safe_name(name: &str) -> bool {
@@ -134,6 +231,18 @@ fn civil_from_days(z: i64) -> (i64, u32, u32) {
     let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
     let y = yoe + era * 400 + i64::from(m <= 2);
     (y, m, d)
+}
+
+/// Inverse of `civil_from_days`: (year, month, day) to days since 1970-01-01.
+fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
+    let y = if month <= 2 { year - 1 } else { year };
+    let era = y.div_euclid(400);
+    let yoe = y.rem_euclid(400);
+    let m = i64::from(month);
+    let mp = if m > 2 { m - 3 } else { m + 9 };
+    let doy = (153 * mp + 2) / 5 + i64::from(day) - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
 }
 
 #[cfg(test)]
@@ -255,5 +364,79 @@ mod tests {
     fn civil_dates() {
         assert_eq!(civil_from_days(0), (1970, 1, 1));
         assert_eq!(civil_from_days(19_782), (2024, 2, 29));
+    }
+
+    #[test]
+    fn days_from_civil_inverts_civil_from_days() {
+        for days in (0..60_000).step_by(37) {
+            let (y, m, d) = civil_from_days(days);
+            assert_eq!(days_from_civil(y, m, d), days, "{y}-{m}-{d}");
+        }
+    }
+
+    #[test]
+    fn parse_line_time_reads_what_append_writes() {
+        let stamp = timestamp_utc(UNIX_EPOCH + std::time::Duration::from_secs(1_733_140_000));
+        let line = format!("{stamp} <bob> hi there");
+        let (secs, rest) = parse_line_time(&line).unwrap();
+        assert_eq!(secs, 1_733_140_000);
+        assert_eq!(rest, "<bob> hi there");
+    }
+
+    #[test]
+    fn parse_line_time_rejects_other_lines() {
+        for bad in [
+            "",
+            "no time stamp here at all",
+            "2024-13-01 10:00:00 x",
+            "2024-01-01 25:00:00 x",
+            "2024-01-01 10:00:00",
+            "2024/01/01 10:00:00 x",
+        ] {
+            assert!(parse_line_time(bad).is_none(), "{bad:?}");
+        }
+    }
+
+    fn write_log(dir: &TempDir, network: &str, target: &str, text: &str) -> ChatLog {
+        let log = ChatLog::new(dir.0.clone());
+        let path = log.log_path(network, target).unwrap();
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+        log
+    }
+
+    #[test]
+    fn read_tail_returns_the_newest_lines_before_the_cut() {
+        let dir = TempDir::new();
+        let text = "2024-01-01 10:00:00 <a> one\n2024-01-01 10:00:05 <b> two\n2024-01-01 10:00:09 <a> three\n";
+        let log = write_log(&dir, "net", "#chan", text);
+        let cut = parse_line_time("2024-01-01 10:00:09 x").unwrap().0;
+        let lines = log.read_tail("net", "#chan", 10, cut).unwrap();
+        let texts: Vec<&str> = lines.iter().map(|l| l.text.as_str()).collect();
+        assert_eq!(texts, ["<a> one", "<b> two"]);
+        let newest = log.read_tail("net", "#chan", 1, u64::MAX).unwrap();
+        assert_eq!(newest, vec![LoggedLine { secs: cut, text: "<a> three".into() }]);
+    }
+
+    #[test]
+    fn read_tail_skips_a_partial_first_line_in_the_window() {
+        let dir = TempDir::new();
+        let text = "2024-01-01 10:00:00 <a> first\n2024-01-01 10:00:05 <b> second\n";
+        let log = write_log(&dir, "net", "#chan", text);
+        // A 40-byte window starts inside "first": that line is cut and dropped, "second" is whole.
+        let partial = log.read_tail_within("net", "#chan", 10, u64::MAX, 40).unwrap();
+        assert_eq!(partial.len(), 1);
+        assert_eq!(partial[0].text, "<b> second");
+        // A window larger than the file reads every line.
+        let whole = log.read_tail_within("net", "#chan", 10, u64::MAX, 1000).unwrap();
+        assert_eq!(whole.len(), 2);
+    }
+
+    #[test]
+    fn read_tail_is_empty_for_a_missing_file_or_an_unsafe_name() {
+        let dir = TempDir::new();
+        let log = ChatLog::new(dir.0.clone());
+        assert!(log.read_tail("net", "#none", 10, u64::MAX).unwrap().is_empty());
+        assert!(log.read_tail("net", "../escape", 10, u64::MAX).unwrap().is_empty());
     }
 }

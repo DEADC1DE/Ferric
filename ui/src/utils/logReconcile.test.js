@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  listedBuffers,
+  networkTitle,
   reconcileHistoryLog,
   setBoundedCache,
   trimTopRows,
@@ -265,6 +267,45 @@ test("updateSidebarInPlace mutates only dirty nodes and caches signatures", () =
   assert.equal(updateSidebarInPlace(networks, state, headerMap, itemMap, "en", t, mockDoc), 1);
   assert.equal(nameEl.textContent, "Libera Chat");
   assert.equal(headEl._sig, "1|1|1|en|Libera Chat");
+});
+
+test("networkTitle shows the server's network name and our nick, else the list name, else the id", () => {
+  assert.equal(networkTitle({ id: "dead-efnet", label: "My EFNet", server_network: "EFNet", nick: "DEADCODE" }), "EFNet DEADCODE");
+  assert.equal(networkTitle({ id: "dead-efnet", label: "", server_network: "EFNet", nick: "" }), "EFNet");
+  assert.equal(networkTitle({ id: "dead-efnet", label: "My EFNet", server_network: "", nick: "DEADCODE" }), "My EFNet");
+  assert.equal(networkTitle({ id: "dead-efnet", label: "", server_network: "", nick: "DEADCODE" }), "dead-efnet");
+});
+
+test("listedBuffers leaves out channels the server refused to rejoin", () => {
+  const net = {
+    buffers: {
+      status: { name: "status", is_channel: false },
+      "#open": { name: "#open", is_channel: true, left: false },
+      "#invite": { name: "#invite", is_channel: true, left: true },
+    },
+  };
+  assert.deepEqual(listedBuffers(net).map((buf) => buf.name), ["status", "#open"]);
+  assert.deepEqual(listedBuffers({ buffers: {} }), []);
+  assert.deepEqual(listedBuffers({}), []);
+});
+
+test("updateSidebarInPlace does not touch a channel that is no longer listed", () => {
+  const headEl = { _sig: undefined, classList: createMockClassList([]), querySelector: () => null };
+  const itemEl = { _sig: undefined, classList: createMockClassList([]), querySelector: () => null };
+  const headerMap = new Map([["libera", headEl]]);
+  const itemMap = new Map([["libera/#invite", itemEl]]);
+  const networks = [
+    {
+      id: "libera",
+      connected: true,
+      active_buffer: "status",
+      buffers: { "#invite": { name: "#invite", is_channel: true, left: true, unread_count: 5, highlight_count: 0 } },
+    },
+  ];
+  const state = { active_network: "libera", attention: new Set() };
+  const mockDoc = { createElement: () => ({ className: "", textContent: "", classList: createMockClassList([]) }) };
+  updateSidebarInPlace(networks, state, headerMap, itemMap, "en", () => "", mockDoc);
+  assert.equal(itemEl._sig, undefined);
 });
 
 test("updateSwitchbarInPlace updates tabs in-place and skips unchanged signatures", () => {

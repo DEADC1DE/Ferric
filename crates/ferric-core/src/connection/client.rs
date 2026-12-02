@@ -322,6 +322,9 @@ pub struct IrcClient {
     /// Set by `retire` when the network is closed. Its connection is no longer current from that
     /// moment, while the QUIT sent during the close can still go out.
     retired: std::sync::atomic::AtomicBool,
+    /// Set once a QUIT line was handed to the writer. The user ended this connection, so it is not
+    /// reconnected when the server closes it.
+    quit_sent: std::sync::atomic::AtomicBool,
 }
 
 /// Limit for DNS, TCP and TLS together.
@@ -361,6 +364,15 @@ fn channel_list_event(network: &str, params: &[String], list: char) -> Option<Ir
         mask: params[2].clone(),
         set_by,
         set_at,
+    })
+}
+
+/// 473 ERR_INVITEONLYCHAN: `<client> <channel> :Cannot join channel (+i)`.
+fn join_refused_event(network: &str, params: &[String]) -> Option<IrcEvent> {
+    let channel = params.get(1).filter(|c| !c.is_empty())?;
+    Some(IrcEvent::JoinRefused {
+        network: network.to_string(),
+        channel: channel.clone(),
     })
 }
 
@@ -549,6 +561,7 @@ impl IrcClient {
             connect_timeout: CONNECT_TIMEOUT,
             shut_down: std::sync::atomic::AtomicBool::new(false),
             retired: std::sync::atomic::AtomicBool::new(false),
+            quit_sent: std::sync::atomic::AtomicBool::new(false),
         }
     }
 
@@ -616,6 +629,11 @@ impl IrcClient {
     /// Whether `shutdown` has been called.
     pub fn is_shut_down(&self) -> bool {
         self.shut_down.load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    /// Whether a QUIT line was sent on this connection.
+    pub fn quit_sent(&self) -> bool {
+        self.quit_sent.load(std::sync::atomic::Ordering::Acquire)
     }
 
     pub async fn connect(&mut self) -> Result<(), String> {
@@ -777,18 +795,27 @@ impl IrcClient {
     pub fn send_raw(&self, line: &str) -> Result<(), String> {
         let wire = wire_line(line)?;
         if let Some(ref tx) = self.writer_tx {
-            tx.try_send(wire).map_err(|e| match e {
+            let sent = tx.try_send(wire).map_err(|e| match e {
                 mpsc::error::TrySendError::Full(_) => {
                     "Send queue is full, the server is not reading".to_string()
                 }
                 mpsc::error::TrySendError::Closed(_) => {
                     "Failed to send line: connection closed".to_string()
                 }
-            })
+            });
+            if sent.is_ok() && is_quit_line(line) {
+                self.quit_sent.store(true, std::sync::atomic::Ordering::Release);
+            }
+            sent
         } else {
             Err("Not connected".into())
         }
     }
+}
+
+/// Whether a raw line is a QUIT, the command the user sends to end the connection.
+fn is_quit_line(line: &str) -> bool {
+    line.split_whitespace().next().is_some_and(|cmd| cmd.eq_ignore_ascii_case("QUIT"))
 }
 
 /// Lines that may wait for the socket before a send fails.
@@ -1149,7 +1176,15 @@ async fn run_client_loops<R, W>(
                     let text = capability_notice(&msg.command, &who, &msg.params);
                     let _ = event_tx.try_send(status_notice(&network, text));
                 }
-                "401" | "403" | "404" | "442" | "471" | "472" | "473" | "474" | "475" | "476" | "477" | "478" | "479" | "480" | "481" | "482" => {
+                "473" => {
+                    // ERR_INVITEONLYCHAN: we are not in the channel any more, so its buffer leaves the
+                    // channel list (its log stays). The reply is shown in the status window as well.
+                    if let Some(ev) = join_refused_event(&network, &msg.params) {
+                        let _ = event_tx.try_send(ev);
+                    }
+                    let _ = event_tx.try_send(status_notice(&network, error_text(&msg)));
+                }
+                "401" | "403" | "404" | "442" | "471" | "472" | "474" | "475" | "476" | "477" | "478" | "479" | "480" | "481" | "482" => {
                     // Error replies about a nick, a channel or a command, shown in the status window.
                     let _ = event_tx.try_send(status_notice(&network, error_text(&msg)));
                 }
@@ -1550,8 +1585,8 @@ async fn run_client_loops<R, W>(
 #[cfg(test)]
 mod tests {
     use super::{
-        build_privmsg_lines, fish_encoded_len, find_fish_key, read_line_capped, ConnectConfig,
-        IrcClient, FISH_CHUNK, MAX_READ_LINE,
+        build_privmsg_lines, fish_encoded_len, find_fish_key, join_refused_event, read_line_capped,
+        ConnectConfig, IrcClient, FISH_CHUNK, MAX_READ_LINE,
     };
     use crate::text::is_channel_name_with;
     use crate::proxy::ProxyConfig;
@@ -1559,6 +1594,29 @@ mod tests {
     use std::collections::HashMap;
     use std::time::Duration;
     use tokio::sync::mpsc;
+
+    #[test]
+    fn join_refused_names_the_channel_from_473() {
+        let params = vec!["me".to_string(), "#Example.talk".to_string(), "Cannot join channel (+i)".to_string()];
+        match join_refused_event("BOPS", &params) {
+            Some(IrcEvent::JoinRefused { network, channel }) => {
+                assert_eq!(network, "BOPS");
+                assert_eq!(channel, "#Example.talk");
+            }
+            other => panic!("expected JoinRefused, got {other:?}"),
+        }
+        assert!(join_refused_event("BOPS", &["me".to_string()]).is_none());
+        assert!(join_refused_event("BOPS", &["me".to_string(), String::new()]).is_none());
+    }
+
+    #[test]
+    fn only_a_quit_command_counts_as_quit() {
+        assert!(super::is_quit_line("QUIT :Leaving"));
+        assert!(super::is_quit_line("quit"));
+        assert!(!super::is_quit_line("PRIVMSG #chan :QUIT now"));
+        assert!(!super::is_quit_line("QUITE"));
+        assert!(!super::is_quit_line(""));
+    }
 
     fn local_client(port: u16) -> (IrcClient, mpsc::Receiver<IrcEvent>) {
         let (tx, rx) = mpsc::channel(256);

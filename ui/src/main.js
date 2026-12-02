@@ -2,7 +2,7 @@ import { unlockServers } from "./serverStore.js";
 import { t, tp, has, applyI18n, setLanguage, getLanguage, getLanguageChoice, getAvailableLanguages, onLanguageChange, translateBackend, formatDateTime, formatTime, validateLocale, registerLocale, unregisterLocale, languageTemplate } from "./i18n/index.js";
 import { askText } from "./textPrompt.js";
 import { renderSpansToHtml, parseIrcToHtml, sliceRawIrcText, sliceSpansToRawIrc, escapeHtml, IRC_COLORS } from "./utils/ircColors.js";
-import { reconcileHistoryLog, setBoundedCache, trimTopRows, updateSidebarInPlace, updateSwitchbarInPlace } from "./utils/logReconcile.js";
+import { listedBuffers, networkTitle, reconcileHistoryLog, setBoundedCache, trimTopRows, updateSidebarInPlace, updateSwitchbarInPlace } from "./utils/logReconcile.js";
 import { applyRemoteGuiPreference, createVisibilitySyncGate, effectiveRssMode, resolveRemoteGuiFlag, resolveUiStylePreference } from "./utils/remoteGui.js";
 import { fetchScriptMenuNodes, renderScriptMenuNodes, bindScriptMenuItems, runScriptMenuNode } from "./scriptMenus.js";
 import { icons } from "./icons.js";
@@ -1270,10 +1270,35 @@ function attachStaticHandlers() {
     });
   }
 
-  // Open modal button
+  // Plug button: disconnects the active network when it is connected (QUIT, as the menu does), and
+  // otherwise connects it again with the settings of its last connect. The connect dialog opens only
+  // when there are no settings to connect with.
   const btnOpenConnect = document.getElementById("btn-open-connect");
   if (btnOpenConnect) {
-    btnOpenConnect.addEventListener("click", () => {
+    btnOpenConnect.addEventListener("click", async () => {
+      const net = state.networks[state.active_network];
+      if (isTauri && net) {
+        try {
+          if (net.connected) {
+            await invoke("send_raw", { network: net.id, raw: "QUIT :Leaving" });
+            await syncFromBackend();
+            return;
+          }
+          // A locked server list hides the FiSH keys: it is unlocked before any connect.
+          if (!(await unlockServers(invoke))) {
+            notifyNoNetwork(t("master.lockedNoConnect"));
+            return;
+          }
+          if (await invoke("connect_remembered", { network: net.id })) {
+            await syncFromBackend();
+            return;
+          }
+        } catch (e) {
+          notifyNoNetwork(t("server.err.connect", { error: translateBackend(e) }));
+          await syncFromBackend();
+          return;
+        }
+      }
       dismissSlotDialogs();
       state.showConnectModal = true;
       state.showFishModal = false;
@@ -1799,12 +1824,27 @@ function applyMessageMode(prevBuf, buf) {
 
 // Fetches a buffer's full scrollback when it is opened, then redraws. Messages that arrived while
 // the history was on its way stay at the end.
+// The Options "Lines to reload" as a count for the backend. 0 turns the reload off.
+function reloadLinesOption() {
+  const n = Number.parseInt(appOptions.reloadLines, 10);
+  if (!Number.isFinite(n)) return 100;
+  return Math.max(0, Math.min(n, 2000));
+}
+
 async function loadBufferHistory(networkId, key) {
   if (!isTauri) return;
   const limit = scrollbackLines();
   try {
     markSwitchFor(`${networkId}/${key}`, "req");
-    const history = await invoke("get_buffer_history", { network: networkId, buffer: key, limit });
+    // The backend reads the log of a window once, before it returns the history, when the Options ask.
+    const history = await invoke("get_buffer_history", {
+      network: networkId,
+      buffer: key,
+      limit,
+      reloadChannel: !!appOptions.reloadLogChannel,
+      reloadQuery: !!appOptions.reloadLogQuery,
+      reloadLines: reloadLinesOption(),
+    });
     markSwitchFor(`${networkId}/${key}`, "hist-in");
     noteActivity("history");
     const net = state.networks[networkId];
@@ -2378,14 +2418,28 @@ function sortedNetworks() {
   });
 }
 
+// The plug's title and label name the action its click takes for the active network.
+function updateConnectButton() {
+  const btn = document.getElementById("btn-open-connect");
+  if (!btn) return;
+  const action = state.networks[state.active_network]?.connected ? "disconnect" : "connect";
+  if (btn.dataset.action === action) return;
+  btn.dataset.action = action;
+  btn.dataset.i18nTitle = `tb.${action}`;
+  btn.dataset.i18nAriaLabel = `tb.${action}Aria`;
+  btn.title = t(`tb.${action}`);
+  btn.setAttribute("aria-label", t(`tb.${action}Aria`));
+}
+
 function updateSidebar() {
+  updateConnectButton();
   const navSection = document.getElementById("nav-section");
   if (!navSection) return;
 
   const networks = sortedNetworks();
   const structureKey = `${activeUiStyle}|` + networks.map((net) => {
     const isCollapsed = Boolean(state.collapsedNets[net.id]);
-    const bufs = Object.values(net.buffers).map((buf) => `${buf.name}:${buf.is_channel ? 1 : 0}`).join(",");
+    const bufs = listedBuffers(net).map((buf) => `${buf.name}:${buf.is_channel ? 1 : 0}`).join(",");
     return `${net.id}:${isCollapsed ? 1 : 0}:${bufs}`;
   }).join(";");
 
@@ -2418,7 +2472,7 @@ function updateSidebar() {
     const isCurNet = state.active_network === net.id;
     const isCollapsed = Boolean(state.collapsedNets[net.id]);
     // The network's status window is the network entry itself (as in the classic client), so it gets no row of its own.
-    const rows = Object.values(net.buffers).filter((buf) => buf.name.toLowerCase() !== "status").map(buf => {
+    const rows = listedBuffers(net).filter((buf) => buf.name.toLowerCase() !== "status").map(buf => {
       const isActive = isCurNet && net.active_buffer === buf.name.toLowerCase();
       const isQuery = !buf.is_channel && buf.name.toLowerCase() !== "status";
       const iconClass = buf.is_channel ? "icon-chan" : (isQuery ? "icon-query" : "icon-status");
@@ -2445,7 +2499,7 @@ function updateSidebar() {
       <div class="tree-net ${isCollapsed ? "is-collapsed" : ""}">
         <div class="network-header ${isCurNet ? "is-current" : ""} ${isCurNet && net.active_buffer === "status" ? "is-status-active" : ""}" data-net="${escapeHtml(net.id)}">
           <button type="button" class="tree-box" data-toggle-net="${escapeHtml(net.id)}" aria-expanded="${isCollapsed ? "false" : "true"}" aria-label="${isCollapsed ? "Expand" : "Collapse"} ${escapeHtml(net.id)}"></button>
-          <span class="network-name">${escapeHtml(net.label || net.id)}</span>
+          <span class="network-name">${escapeHtml(networkTitle(net))}</span>
           <span class="net-state ${net.connected ? "is-on" : "is-off"}" title="${escapeHtml(net.connected ? t("net.stateOn") : t("net.stateOff"))}"></span>
         </div>
         <div class="tree-children"${isCollapsed ? " hidden" : ""}>${rows}</div>
@@ -2461,7 +2515,7 @@ function updateSwitchbar() {
   if (!switchbar || !state.showSwitchbar) return;
 
   const buffers = sortedNetworks().flatMap((net) =>
-    Object.values(net.buffers).map((buf) => ({ net, buf }))
+    listedBuffers(net).map((buf) => ({ net, buf }))
   );
   buffers.sort((a, b) => {
     if (a.net.id !== b.net.id) return nickCollator.compare(a.net.id, b.net.id);
@@ -2470,7 +2524,8 @@ function updateSwitchbar() {
     return nickCollator.compare(a.buf.name, b.buf.name);
   });
 
-  const structureKey = buffers.map(({ net, buf }) => `${net.id}:${buf.name}`).join(";");
+  // A status tab carries the network's title, so a new server name or nick rebuilds the tabs.
+  const structureKey = buffers.map(({ net, buf }) => `${net.id}:${buf.name}:${buf.name.toLowerCase() === "status" ? networkTitle(net) : ""}`).join(";");
 
   // In-place update: if switchbar tabs have not changed structure, mutate DOM nodes in-place.
   if (rendered.switchbarStructure === structureKey && switchbar.firstElementChild && !switchbar.querySelector(".switchbar-empty")) {
@@ -2493,7 +2548,7 @@ function updateSwitchbar() {
     ? `<span class="switchbar-empty">${escapeHtml(t("side.noWindows"))}</span>`
     : buffers.map(({ net, buf }) => {
       const isActive = state.active_network === net.id && net.active_buffer === buf.name.toLowerCase();
-      const label = buf.name.toLowerCase() === "status" ? net.id : buf.name;
+      const label = buf.name.toLowerCase() === "status" ? networkTitle(net) : buf.name;
       const attention = state.attention.has(`${net.id}/${buf.name.toLowerCase()}`);
       return `
         <button class="switchbar-tab ${isActive ? "active" : ""} ${attention ? "is-attention" : ""}" type="button"
@@ -3222,6 +3277,8 @@ async function openQuery(network, target) {
     } catch (e) {
       console.error("open_query error:", e);
     }
+    // After open_query: the backend window exists now. Its history includes the log lines the Options reload.
+    if (!hasFullHistory(pendingMark)) void loadBufferHistory(network, key);
   }
   pendingBuffers.delete(pendingMark);
 
@@ -4987,7 +5044,8 @@ const DEFAULT_APP_OPTIONS = {
   logChannel: true,
   logQuery: true,
   logStatus: true,
-  reloadLogsOnOpen: false,
+  reloadLogChannel: false,
+  reloadLogQuery: true,
   reloadLines: "100",
   logLockFiles: true,
   logStripCodes: true,
@@ -6273,7 +6331,10 @@ function renderOptionsSubmodal() {
               <label class="options-toggle"><input type="checkbox" id="sub-logStatus" ${p.logStatus !== false ? "checked" : ""} /> ${t("opt.status")}</label>
             </div>
             <div style="font-weight:600; margin: 10px 0 6px;">${t("opt.reloadColon")}</div>
-            <label class="options-toggle"><input type="checkbox" id="sub-reloadLogsOnOpen" ${p.reloadLogsOnOpen ? "checked" : ""} /> ${t("opt.reloadLogFilesOnBufferOpen")}</label>
+            <div class="options-group-plain">
+              <label class="options-toggle"><input type="checkbox" id="sub-reloadLogChannel" ${p.reloadLogChannel ? "checked" : ""} /> ${t("opt.channel")}</label>
+              <label class="options-toggle"><input type="checkbox" id="sub-reloadLogQuery" ${p.reloadLogQuery !== false ? "checked" : ""} /> ${t("opt.chatPrivateMessages")}</label>
+            </div>
             <div class="options-inline-field" style="margin-top:6px;">
               <span>${t("opt.linesToReloadColon")}</span>
               <input id="sub-reloadLines" class="form-input form-input-sm" type="text" value="${escapeHtml(p.reloadLines || "100")}" />
@@ -6355,7 +6416,8 @@ function renderOptionsModal() {
       pendingOptions.logChannel = document.getElementById("sub-logChannel")?.checked ?? true;
       pendingOptions.logQuery = document.getElementById("sub-logQuery")?.checked ?? true;
       pendingOptions.logStatus = document.getElementById("sub-logStatus")?.checked ?? true;
-      pendingOptions.reloadLogsOnOpen = document.getElementById("sub-reloadLogsOnOpen")?.checked ?? false;
+      pendingOptions.reloadLogChannel = document.getElementById("sub-reloadLogChannel")?.checked ?? false;
+      pendingOptions.reloadLogQuery = document.getElementById("sub-reloadLogQuery")?.checked ?? false;
       pendingOptions.reloadLines = document.getElementById("sub-reloadLines")?.value ?? "100";
     }
     optionsSubdialog = null;

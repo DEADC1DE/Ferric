@@ -54,6 +54,11 @@ pub enum IrcEvent {
         #[serde(default)]
         address: Option<String>,
     },
+    /// The server refused a join with 473 (invite only, +i): we are not in the channel.
+    JoinRefused {
+        network: String,
+        channel: String,
+    },
     Quit {
         network: String,
         nick: String,

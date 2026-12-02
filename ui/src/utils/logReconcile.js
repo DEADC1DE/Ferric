@@ -119,6 +119,24 @@ export function setBoundedCache(cache, max, key, value) {
 }
 
 /**
+ * The name a network shows in the sidebar and switchbar, as the classic client does: the network name
+ * the server sends (005 NETWORK) followed by our nick there. Until the server has sent one, the name
+ * from the server list, then the id.
+ */
+export function networkTitle(net) {
+  if (net.server_network) return net.nick ? `${net.server_network} ${net.nick}` : net.server_network;
+  return net.label || net.id;
+}
+
+/**
+ * The buffers of a network that the sidebar and switchbar list. A channel the server refused to rejoin
+ * (`left`) is not listed: we are not in it any more. Its buffer and log stay open.
+ */
+export function listedBuffers(net) {
+  return Object.values(net.buffers || {}).filter((buf) => !buf.left);
+}
+
+/**
  * Mutates sidebar network headers and channel items in-place using per-node `_sig` dirty checks.
  */
 export function updateSidebarInPlace(networks, state, headerMap, itemMap, lang, t, doc = document) {
@@ -128,7 +146,7 @@ export function updateSidebarInPlace(networks, state, headerMap, itemMap, lang, 
     const isStatusActive = isCurNet && net.active_buffer === "status";
     const head = headerMap.get(net.id);
     if (head) {
-      const shownName = net.label || net.id;
+      const shownName = networkTitle(net);
       const headSig = `${isCurNet ? 1 : 0}|${isStatusActive ? 1 : 0}|${net.connected ? 1 : 0}|${lang}|${shownName}`;
       if (head._sig !== headSig) {
         head._sig = headSig;
@@ -146,7 +164,7 @@ export function updateSidebarInPlace(networks, state, headerMap, itemMap, lang, 
       }
     }
 
-    for (const buf of Object.values(net.buffers)) {
+    for (const buf of listedBuffers(net)) {
       const bufLower = buf.name.toLowerCase();
       const item = itemMap.get(`${net.id}/${bufLower}`);
       if (!item) continue;
