@@ -320,15 +320,17 @@ test("switching away and back lands on the newest line", async ({ page }) => {
   await page.evaluate(() => { document.getElementById("messages-log").scrollTop = 4000; });
   await page.locator("#nav-section .channel-item", { hasText: "other" }).first().click();
   await expect(page.locator("#topic-title")).toHaveText("#other");
-  // The switch draws only the newest lines at once; the rest follows in the background.
-  const firstDraw = await page.evaluate(() => {
+  // #room's whole scrollback is still here: the switch back draws every line in one pass, without
+  // asking the backend for the history again.
+  const back = await page.evaluate(() => {
+    const historyCalls = () => window.__testTauri.calls.filter((c) => c.cmd === "get_buffer_history").length;
+    const before = historyCalls();
     const item = [...document.querySelectorAll("#nav-section .channel-item")].find((el) => el.textContent.includes("room"));
     item.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 }));
-    return document.querySelectorAll("#messages-log > [data-msg-id]").length;
+    return { rows: document.querySelectorAll("#messages-log > [data-msg-id]").length, fetched: historyCalls() - before };
   });
-  expect(firstDraw).toBeLessThanOrEqual(150);
+  expect(back).toEqual({ rows: 1500, fetched: 0 });
   await expect(page.locator("#topic-title")).toHaveText("#room");
-  await expect(page.locator(".msg-row")).toHaveCount(1500);
   await expect.poll(gap, { timeout: 3000 }).toBeLessThan(3);
 });
 
@@ -403,6 +405,9 @@ test("/PERF reports the timing of the last channel switch", async ({ page }) => 
   await input.press("Enter");
   await expect(page.locator("#messages-log")).toContainText("6. [Channel Switch] last:");
   await expect(page.locator("#messages-log")).toContainText("switches: 1");
+  await expect(page.locator("#messages-log")).toContainText("7. [Slowest switch]");
+  await expect(page.locator("#messages-log")).toContainText("8. [Longest tasks]");
+  await expect(page.locator("#messages-log")).toContainText("9. [Slowest render]");
 });
 
 test("nicks without a mode prefix start at the left edge, prefixed nicks shift right", async ({ page }) => {

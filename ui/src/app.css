@@ -1102,7 +1102,9 @@ summary:focus-visible,
   flex-direction: column;
   overflow-x: hidden;
   overflow-y: auto;
-  overflow-anchor: none;
+  /* Rows above the view get their real height only when they come near it (content-visibility);
+     anchoring keeps the visible lines in place while that happens. */
+  overflow-anchor: auto;
   scrollbar-gutter: stable;
   overscroll-behavior: contain;
   padding: 4px 8px;
@@ -1139,6 +1141,13 @@ summary:focus-visible,
   overflow-wrap: anywhere;
   color: var(--col-normal, var(--text));
   contain: layout style;
+}
+
+/* Older rows (class set by the UI, never the newest ones) skip layout and paint while out of view, so a
+   full scrollback costs little to draw. Until shown, a row counts as one line in the current font. */
+.msg-row.cv {
+  content-visibility: auto;
+  contain-intrinsic-size: auto var(--row-estimate, 18px);
 }
 
 .msg-row:hover {
