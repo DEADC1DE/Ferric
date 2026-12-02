@@ -3,7 +3,7 @@
 Keep this current. Newest state wins; delete what turns out wrong. Max 100 lines; delete closed items.
 
 ## Repos, deploy, tests (2026-12-02)
-- `ferric-gitlab` `main` is pushed to origin (GitLab) and includes `eba25a8` (`feat(fish): set mode from key prefix`). The GitHub publish repo (`ferric-publish`, origin `DEADC1DE/Ferric`) is deleted for now; do not push there. This file lives in the repo root and is committed.
+- `ferric-gitlab` `main` is `2879fa8` (version 0.1.9, tag `v0.1.9`), pushed to origin (GitLab). Installers built from it: `target\release\bundle\msi\Ferric_0.1.9_x64_en-US.msi` (SHA256 `6B8A23EF…`) and `nsis\Ferric_0.1.9_x64-setup.exe` (SHA256 `7A0F8FA0…`). Not deployed. Local tag `v0.1.7` differs from origin's; not touched. The GitHub publish repo (`ferric-publish`, origin `DEADC1DE/Ferric`) is deleted for now; do not push there. This file lives in the repo root and is committed.
 - FiSH key manager (`eba25a8`): `cbc:` in the key field selects CBC, `ecb:` or a bare key selects ECB. A prefix beats the dropdown on save. One Playwright test passed. Not deployed.
 - Fish key field: a `cbc:` prefix selects CBC; a bare key is ECB while typing (ECB keys are stored bare). `0a98e74` kept the dropdown's mode instead, which was wrong; fixed in `b02ce10`, deployed as PID 9108. Not live-tested.
 - `32c4b49` (log-read lines in whole seconds) and `eba25a8` (fish mode from prefix) are deployed. The two docs commits are not code.
