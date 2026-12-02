@@ -259,7 +259,7 @@ test("a locked server list asks for the master password before connecting on sta
   await expect(page.locator("#topic-title")).toHaveText("#room");
 });
 
-test("typing cbc: in the key field selects CBC and a bare key selects ECB", async ({ page }) => {
+test("typing cbc: in the key field selects CBC; a bare key keeps the mode picked in the dropdown", async ({ page }) => {
   await openTauriUi(page);
   await page.evaluate(() => {
     window.__testTauri.store.fish.push({ section: "local:#room", target: "#room", key: "cbc:roomkey", date: "02.12.2026" });
@@ -274,7 +274,13 @@ test("typing cbc: in the key field selects CBC and a bare key selects ECB", asyn
   await expect(mode).toHaveValue("cbc");
 
   await key.fill("secret");
+  await expect(mode).toHaveValue("cbc");
+  await mode.selectOption("ecb");
+  await key.fill("plain");
   await expect(mode).toHaveValue("ecb");
+  await mode.selectOption("cbc");
+  await key.fill("plain");
+  await expect(mode).toHaveValue("cbc");
   await key.fill("cbc:Secret");
   await expect(mode).toHaveValue("cbc");
   await key.fill("ECB:Secret");
