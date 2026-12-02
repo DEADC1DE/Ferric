@@ -3464,6 +3464,7 @@ async fn main() {
     }
 
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let paths = resolve_config_paths(app.handle())?;
             let log_dir = paths.project_dir.join("logs");

@@ -7,6 +7,7 @@ Keep this current. Newest state wins; delete what turns out wrong. Max 100 lines
 - FiSH key manager (`eba25a8`): `cbc:` in the key field selects CBC, `ecb:` or a bare key selects ECB. A prefix beats the dropdown on save. One Playwright test passed. Not deployed.
 - Fish key field: a `cbc:` prefix selects CBC; a bare key is ECB while typing (ECB keys are stored bare). `0a98e74` kept the dropdown's mode instead, which was wrong; fixed in `b02ce10`, deployed as PID 9108. Not live-tested.
 - `32c4b49` (log-read lines in whole seconds) and `eba25a8` (fish mode from prefix) are deployed. The two docs commits are not code.
+- Import blow.ini (`df4ff17`, branch `feat/blowini-file-dialog`): system open dialog (`dialog:allow-open`), ini filter, starts at the known blow.ini path. Cancel imports nothing. Language import still uses a typed path. Not deployed.
 - Tests at `1202dcf`: ferric-core 469, ferric-app 59, UI node 79, Playwright 33, lint, i18n, build clean.
 - Deploy: `npm run build` in ui, `cargo build --release -p ferric-app`, stop `C:\Apps\Ferric\ferric-app.exe`, copy `target\release\ferric-app.exe`, compare SHA256, `Start-Process` with WorkingDirectory `C:\Apps\Ferric`, `git checkout -- crates/ferric-app/gen/schemas` if changed. Deploy only on user approval; it ends the IRC session.
 - Running: PID 9108 (started 2026-12-02 18:08:00), SHA256 `DE6A11474027FEEF…`, build of `b02ce10` (log-read lines in whole seconds, reconnect fix from `1202dcf`, fish mode from prefix, bare fish key is ECB). Not live-tested yet.
