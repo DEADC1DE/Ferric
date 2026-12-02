@@ -1,7 +1,7 @@
 import { test, expect } from "@playwright/test";
 
-async function openTauriUi(page, { locked = false, history = 0, second = false } = {}) {
-  await page.addInitScript(({ locked, history, second }) => {
+async function openTauriUi(page, { locked = false, history = 0, second = false, logged = 0 } = {}) {
+  await page.addInitScript(({ locked, history, second, logged }) => {
     const callbacks = {};
     const listeners = new Map();
     const state = {
@@ -64,6 +64,7 @@ async function openTauriUi(page, { locked = false, history = 0, second = false }
       is_encrypted: false,
       is_highlight: false,
       timestamp: 1700000000000 + i * 1000,
+      from_log: i < logged,
     }));
     // The app shows the newest 200 lines at first; older ones come with get_buffer_history.
     state.networks.local.buffers["#room"].messages = store.history.slice(-200);
@@ -143,12 +144,19 @@ async function openTauriUi(page, { locked = false, history = 0, second = false }
         listeners.delete(event);
       },
     };
-  }, { locked, history, second });
+  }, { locked, history, second, logged });
   await page.goto("/");
   if (locked) return;
   await expect(page.locator("#chat-input")).toBeVisible();
   await expect(page.locator("#topic-title")).toHaveText("#room");
 }
+
+test("a line read back from the log shows its time in whole seconds", async ({ page }) => {
+  await openTauriUi(page, { history: 2, logged: 1 });
+  // Log lines carry no milliseconds, so their clock has none; a live line keeps its milliseconds.
+  await expect(page.locator('.msg-row[data-msg-id="1000"] .msg-time')).toHaveText(/^\[\d{2}:\d{2}:\d{2}\]$/);
+  await expect(page.locator('.msg-row[data-msg-id="1001"] .msg-time')).toHaveText(/^\[\d{2}:\d{2}:\d{2}:\d{3}\]$/);
+});
 
 test("Tauri chat input sends the expected IPC command and renders its echoed message", async ({ page }) => {
   await openTauriUi(page);

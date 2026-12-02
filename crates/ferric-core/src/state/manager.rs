@@ -55,6 +55,9 @@ pub struct ChatMessage {
     pub is_highlight: bool,
     #[serde(default)]
     pub timestamp: u64,
+    /// Read back from the log file. Its time has whole seconds only, so the UI shows it without milliseconds.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub from_log: bool,
 }
 
 #[derive(Debug, Clone, Hash, Serialize, Deserialize)]
@@ -473,6 +476,7 @@ impl AppState {
             is_action: false,
             is_encrypted: false,
             is_highlight: false,
+            from_log: false,
             timestamp: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64,
         });
         true
@@ -882,6 +886,7 @@ impl AppState {
                     is_action: false,
                     is_encrypted: false,
                     is_highlight: false,
+                    from_log: false,
                     timestamp: now_millis(),
                 });
             }
@@ -911,6 +916,7 @@ impl AppState {
                         is_action: false,
                         is_encrypted: false,
                         is_highlight: false,
+                        from_log: false,
                         timestamp: now_millis(),
                     });
                 }
@@ -936,6 +942,7 @@ impl AppState {
                     is_action: false,
                     is_encrypted: false,
                     is_highlight: false,
+                    from_log: false,
                     timestamp: now_millis(),
                 });
             }
@@ -1024,6 +1031,7 @@ impl AppState {
                     is_encrypted: *is_encrypted,
                     is_highlight,
                     timestamp: *timestamp,
+                    from_log: false,
                 });
 
                 if net.active_buffer != buf_key {
@@ -1101,6 +1109,7 @@ impl AppState {
                     is_action: false,
                     is_encrypted: false,
                     is_highlight: false,
+                    from_log: false,
                     timestamp: now_millis(),
                 });
             }
@@ -1133,6 +1142,7 @@ impl AppState {
                         is_action: false,
                         is_encrypted: false,
                         is_highlight: false,
+                        from_log: false,
                         timestamp: now_millis(),
                     });
                 }
@@ -1158,6 +1168,7 @@ impl AppState {
                         is_action: false,
                         is_encrypted: false,
                         is_highlight: false,
+                        from_log: false,
                         timestamp: now_millis(),
                     });
                 }
@@ -1197,6 +1208,7 @@ impl AppState {
                         is_action: false,
                         is_encrypted: false,
                         is_highlight: false,
+                        from_log: false,
                         timestamp: now_millis(),
                     });
                 }
@@ -1225,6 +1237,7 @@ impl AppState {
                             is_action: false,
                             is_encrypted: false,
                             is_highlight: false,
+                            from_log: false,
                             timestamp: now_millis(),
                         });
                     }
@@ -1260,6 +1273,7 @@ impl AppState {
                             is_action: false,
                             is_encrypted: false,
                             is_highlight: false,
+                            from_log: false,
                             timestamp: now_millis(),
                         });
                     }
@@ -1297,6 +1311,7 @@ impl AppState {
                         is_action: false,
                         is_encrypted: false,
                         is_highlight: false,
+                        from_log: false,
                         timestamp: now_millis(),
                     });
                 }
@@ -2457,6 +2472,7 @@ mod tests {
             is_action: false,
             is_encrypted: false,
             is_highlight: false,
+            from_log: false,
             timestamp: ms,
         }
     }
