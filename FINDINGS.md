@@ -3,7 +3,7 @@
 Keep this current. Newest state wins; delete what turns out wrong. Max 100 lines; delete closed items.
 
 ## Repos, deploy, tests (2026-12-02)
-- `ferric-gitlab` `main` is `2879fa8` (version 0.1.9, tag `v0.1.9`), pushed to origin (GitLab). Installers built from it: `target\release\bundle\msi\Ferric_0.1.9_x64_en-US.msi` (SHA256 `6B8A23EF…`) and `nsis\Ferric_0.1.9_x64-setup.exe` (SHA256 `7A0F8FA0…`). Not deployed. Local tag `v0.1.7` differs from origin's; not touched. The GitHub publish repo (`ferric-publish`, origin `DEADC1DE/Ferric`) is deleted for now; do not push there. This file lives in the repo root and is committed.
+- `ferric-gitlab` `main` is `2879fa8` plus the CI installer change (version 0.1.9, tag `v0.1.9`), pushed to origin (GitLab). Not deployed. Local tag `v0.1.7` was overwritten with origin's (approved 2026-12-02). The GitHub publish repo (`ferric-publish`, origin `DEADC1DE/Ferric`) is deleted for now; do not push there. This file lives in the repo root and is committed.
 - FiSH key manager (`eba25a8`): `cbc:` in the key field selects CBC, `ecb:` or a bare key selects ECB. A prefix beats the dropdown on save. One Playwright test passed. Not deployed.
 - Fish key field: a `cbc:` prefix selects CBC; a bare key is ECB while typing (ECB keys are stored bare). `0a98e74` kept the dropdown's mode instead, which was wrong; fixed in `b02ce10`, deployed as PID 9108. Not live-tested.
 - `32c4b49` (log-read lines in whole seconds) and `eba25a8` (fish mode from prefix) are deployed. The two docs commits are not code.
@@ -11,6 +11,14 @@ Keep this current. Newest state wins; delete what turns out wrong. Max 100 lines
 - Tests at `1202dcf`: ferric-core 469, ferric-app 59, UI node 79, Playwright 33, lint, i18n, build clean.
 - Deploy: `npm run build` in ui, `cargo build --release -p ferric-app`, stop `C:\Apps\Ferric\ferric-app.exe`, copy `target\release\ferric-app.exe`, compare SHA256, `Start-Process` with WorkingDirectory `C:\Apps\Ferric`, `git checkout -- crates/ferric-app/gen/schemas` if changed. Deploy only on user approval; it ends the IRC session.
 - Running: PID 17788 (started 2026-12-02 18:15:44), SHA256 `67ADB097BF307031…`, build of `e8e4c49` (log-read lines in whole seconds, reconnect fix from `1202dcf`, fish mode from prefix, bare fish key is ECB, blow.ini system dialog). Not live-tested yet.
+
+## Release installers (2026-12-02)
+- Decided: installers are always built and listed on the release. Tag pipeline: `build-windows` runs `tauri build` in `crates/ferric-app` (MSI + NSIS); `package-release` uploads both to the generic package registry; `create-release` links them next to the zip and tar.gz.
+- `@tauri-apps/cli` 2.12.6 is a pinned ui devDependency. Keep it equal to the `tauri` crate version in `Cargo.lock` (2.12.6).
+- Local run of the same steps: exit 0, `Ferric_0.1.9_x64_en-US.msi` (8.61 MiB) and `Ferric_0.1.9_x64-setup.exe` (5.77 MiB). Not run on GitLab yet; the first real run is the next `v*` tag.
+- Release `v0.1.9` has no installers (built before this change). Attaching them needs approval.
+- WiX and NSIS download on the first bundle, so the runner needs internet. The `gitlab-runner` service on this PC runs as LocalSystem (shell executor). Not checked: whether `windows-ui` is this runner.
+- Not checked: NSIS upgrade over an existing install; MSI upgrade over 0.1.8 (same UpgradeCode, untested).
 
 ## Open: channel switch (first visit)
 - First visit after start waits for the `get_buffer_history` IPC and jumps once. Idea: prefetch on hover.
