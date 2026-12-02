@@ -73,6 +73,14 @@ pub struct BufferState {
     pub name: String, // channel name or nick or "status"
     #[serde(default)]
     pub is_channel: bool,
+    /// Set when the server refused us a rejoin (473, invite only). We are not in the channel, so the
+    /// UI leaves it out of the channel list; the buffer and its log stay. Our own join clears it.
+    #[serde(default)]
+    pub left: bool,
+    /// Memory only. Set once the log lines from before this run are in `messages`, so a window reads
+    /// its log back once. A window that is closed and opened again reads it again.
+    #[serde(skip)]
+    pub log_loaded: bool,
     #[serde(default)]
     pub topic: Option<String>,
     #[serde(default)]
@@ -187,6 +195,8 @@ impl BufferState {
         let mut copy = BufferState {
             name: self.name.clone(),
             is_channel: self.is_channel,
+            left: self.left,
+            log_loaded: false,
             topic: self.topic.clone(),
             users: BTreeMap::new(),
             messages,
@@ -243,6 +253,9 @@ pub struct NetworkState {
     /// The name shown for the network, when the server order gives one. Empty shows `id`.
     #[serde(default)]
     pub label: String,
+    /// The network name the server gives in its 005 NETWORK token, e.g. "EFNet". Empty until one came.
+    #[serde(default)]
+    pub server_network: String,
     /// The place in the server order, which is also the startup order. None for networks the list does not name.
     #[serde(default)]
     pub order: Option<usize>,
@@ -485,6 +498,7 @@ impl AppState {
                     active_buffer: net.active_buffer.clone(),
                     buffers,
                     label: net.label.clone(),
+                    server_network: net.server_network.clone(),
                     order: net.order,
                     enabled: net.enabled,
                 };
@@ -566,6 +580,7 @@ impl AppState {
                     active_buffer: net.active_buffer.clone(),
                     buffers,
                     label: net.label.clone(),
+                    server_network: net.server_network.clone(),
                     order: net.order,
                     enabled: net.enabled,
                 },
@@ -608,6 +623,60 @@ impl AppState {
         let Some(buf) = net.buffers.get(&buffer.to_lowercase()) else { return Vec::new() };
         let keep = limit.min(MAX_BUFFER_MESSAGES);
         buf.messages[buf.messages.len().saturating_sub(keep)..].to_vec()
+    }
+
+    /// For a window whose log lines are not read back yet: whether it is a channel, and the Unix
+    /// second before which the logged lines are older than what `messages` holds. None for the status
+    /// window, an unknown window, or one that already loaded them.
+    pub fn log_reload_target(&self, network: &str, buffer: &str) -> Option<(bool, u64)> {
+        let key = buffer.to_lowercase();
+        let buf = self.networks.get(network)?.buffers.get(&key)?;
+        if buf.log_loaded || key == "status" {
+            return None;
+        }
+        let now_secs = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs();
+        // Lines of this run are already in `messages`, so only older lines are read. The oldest message
+        // sets the cut; lines of its own second are not read. The current second is the cut for an empty window.
+        let oldest_secs = buf
+            .messages
+            .iter()
+            .map(|m| m.timestamp)
+            .filter(|ms| *ms > 0)
+            .min()
+            .map_or(u64::MAX, |ms| ms / 1000);
+        Some((buf.is_channel, oldest_secs.min(now_secs)))
+    }
+
+    /// Puts log lines (oldest first) in front of a window's messages and marks the window as loaded.
+    /// The lines get new ids, so the ids of the messages after them stay as they were, and they do not
+    /// count as unread or highlights. False when the window is missing or already loaded.
+    pub fn insert_log_reload(&mut self, network: &str, buffer: &str, mut lines: Vec<ChatMessage>) -> bool {
+        let key = buffer.to_lowercase();
+        let open = self
+            .networks
+            .get(network)
+            .and_then(|net| net.buffers.get(&key))
+            .is_some_and(|buf| !buf.log_loaded);
+        if !open {
+            return false;
+        }
+        for line in &mut lines {
+            self.next_msg_id += 1;
+            line.id = self.next_msg_id;
+        }
+        self.mark_dirty();
+        let Some(buf) = self.networks.get_mut(network).and_then(|net| net.buffers.get_mut(&key)) else {
+            return false;
+        };
+        buf.log_loaded = true;
+        lines.append(&mut buf.messages);
+        let excess = lines.len().saturating_sub(MAX_BUFFER_MESSAGES);
+        lines.drain(..excess);
+        buf.messages = lines;
+        true
     }
 
     /// `/clear`: drops one buffer's scrollback, so `buffer_history` and the UI sync no longer hold
@@ -653,11 +722,13 @@ impl AppState {
             net.enabled.hash(&mut h);
             net.server.hash(&mut h);
             net.nick.hash(&mut h);
+            net.server_network.hash(&mut h);
             net.connected.hash(&mut h);
             net.active_buffer.hash(&mut h);
             for (name, buffer) in &net.buffers {
                 name.hash(&mut h);
                 buffer.is_channel.hash(&mut h);
+                buffer.left.hash(&mut h);
                 buffer.topic.hash(&mut h);
                 buffer.topic_set_by.hash(&mut h);
                 buffer.channel_flags.hash(&mut h);
@@ -732,6 +803,7 @@ impl AppState {
                 active_buffer: "status".to_string(),
                 buffers,
                 label: String::new(),
+                server_network: String::new(),
                 order: None,
                 enabled: true,
             }
@@ -769,6 +841,15 @@ impl AppState {
                             let isupport = self.isupport.entry(network.clone()).or_default();
                             isupport.apply_tokens(msg.params.iter().skip(1).filter(|t| !t.contains(' ')));
                             self.sync_prefix(network);
+                            // The server's own name for the network, shown like the classic client does.
+                            let server_network = msg.params.iter().skip(1).find_map(|param| {
+                                let (key, value) = param.split_once('=')?;
+                                (key.eq_ignore_ascii_case("NETWORK") && !value.is_empty() && value.chars().count() <= MAX_ISUPPORT_VALUE)
+                                    .then(|| value.to_string())
+                            });
+                            if let Some(name) = server_network {
+                                self.ensure_network(network).server_network = name;
+                            }
                         }
                     }
                 }
@@ -1000,6 +1081,10 @@ impl AppState {
                     },
                 );
                 buffer.invalidate_lists_hash();
+                if pure_nick.eq_ignore_ascii_case(&net.nick) {
+                    // We are in the channel again, so it goes back into the channel list.
+                    buffer.left = false;
+                }
 
                 // If user is self and currently on status, switch active buffer to channel
                 if pure_nick.eq_ignore_ascii_case(&net.nick) && net.active_buffer == "status" {
@@ -1044,6 +1129,31 @@ impl AppState {
                         text: format!("{} has left {}{}", pure_nick, channel, reason),
                         spans: Vec::new(),
                         event: Some(MessageEvent::new("part", &[("nick", &pure_nick[..]), ("channel", &channel[..]), ("reason", message.as_deref().unwrap_or(""))])),
+                        is_notice: true,
+                        is_action: false,
+                        is_encrypted: false,
+                        is_highlight: false,
+                        timestamp: now_millis(),
+                    });
+                }
+            }
+            IrcEvent::JoinRefused { network, channel } => {
+                // Only a buffer we already have is marked; the server's reply does not open one.
+                let key = channel.to_lowercase();
+                let next_id = {
+                    self.next_msg_id += 1;
+                    self.next_msg_id
+                };
+                if let Some(buffer) = self.networks.get_mut(network).and_then(|net| net.buffers.get_mut(&key)) {
+                    buffer.left = true;
+                    buffer.users.clear();
+                    buffer.invalidate_lists_hash();
+                    buffer.push_message(ChatMessage {
+                        id: next_id,
+                        sender: "*".to_string(),
+                        text: format!("Not in {channel} any more (invite only, +i). It is hidden from the channel list; the log stays open."),
+                        spans: Vec::new(),
+                        event: None,
                         is_notice: true,
                         is_action: false,
                         is_encrypted: false,
@@ -1712,6 +1822,17 @@ mod tests {
     }
 
     #[test]
+    fn the_005_network_name_reaches_the_ui_and_survives_later_005_lines() {
+        let mut state = AppState::new();
+        isupport_line(&mut state, "NETWORK=EFNet");
+        assert_eq!(state.networks["net"].server_network, "EFNet");
+        let snapshot = state.ui_snapshot_delta(true);
+        assert_eq!(snapshot.networks["net"].server_network, "EFNet");
+        isupport_line(&mut state, "CHANTYPES=#");
+        assert_eq!(state.networks["net"].server_network, "EFNet");
+    }
+
+    #[test]
     fn names_keep_multi_prefixes_and_the_host() {
         let mut state = AppState::new();
         names(&mut state, &["@+Alice!a@alice.example", "Bob"]);
@@ -2282,6 +2403,126 @@ mod tests {
         });
         assert!(state.networks["net"].buffers["#chan"].users.is_empty());
     }
+
+    #[test]
+    fn join_refused_marks_channel_left_and_keeps_its_log() {
+        let mut state = AppState::new();
+        join(&mut state, "Alice", None);
+        msg(&mut state, "#chan", "Alice", "before the drop");
+        let revision = state.ui_snapshot_delta(true).revision;
+
+        state.handle_event(&IrcEvent::JoinRefused { network: "net".into(), channel: "#Chan".into() });
+
+        let buffer = &state.networks["net"].buffers["#chan"];
+        assert!(buffer.left);
+        assert!(buffer.users.is_empty());
+        assert!(buffer.messages.iter().any(|m| m.text == "before the drop"));
+        assert!(buffer.messages.last().unwrap().text.contains("invite only"));
+        // The UI gets the flag, and the revision moves so it redraws the list.
+        let snapshot = state.ui_snapshot_delta(false);
+        assert!(snapshot.networks["net"].buffers["#chan"].left);
+        assert!(snapshot.revision > revision);
+    }
+
+    #[test]
+    fn own_join_brings_a_left_channel_back() {
+        let mut state = AppState::new();
+        join(&mut state, "Alice", None);
+        state.handle_event(&IrcEvent::JoinRefused { network: "net".into(), channel: "#chan".into() });
+        state.networks.get_mut("net").unwrap().nick = "me".into();
+
+        join(&mut state, "Alice", None);
+        assert!(state.networks["net"].buffers["#chan"].left, "another nick joining does not count");
+
+        join(&mut state, "me", None);
+        assert!(!state.networks["net"].buffers["#chan"].left);
+    }
+
+    #[test]
+    fn join_refused_for_unknown_channel_opens_nothing() {
+        let mut state = AppState::new();
+        join(&mut state, "Alice", None);
+        state.handle_event(&IrcEvent::JoinRefused { network: "net".into(), channel: "#other".into() });
+        assert!(!state.networks["net"].buffers.contains_key("#other"));
+    }
+
+    fn log_line_msg(text: &str, ms: u64) -> ChatMessage {
+        ChatMessage {
+            id: 0,
+            sender: "bob".into(),
+            text: text.into(),
+            spans: Vec::new(),
+            event: None,
+            is_notice: false,
+            is_action: false,
+            is_encrypted: false,
+            is_highlight: false,
+            timestamp: ms,
+        }
+    }
+
+    #[test]
+    fn log_reload_goes_in_front_and_counts_nothing() {
+        let mut state = AppState::new();
+        join(&mut state, "Alice", None);
+        msg(&mut state, "#chan", "Alice", "this run");
+        let oldest_ms = state.networks["net"].buffers["#chan"]
+            .messages
+            .iter()
+            .map(|m| m.timestamp)
+            .filter(|ms| *ms > 0)
+            .min()
+            .unwrap();
+        let (is_channel, cut) = state.log_reload_target("net", "#Chan").unwrap();
+        assert!(is_channel);
+        assert_eq!(cut, oldest_ms / 1000);
+        let live = state.networks["net"].buffers["#chan"]
+            .messages
+            .iter()
+            .find(|m| m.text == "this run")
+            .unwrap();
+        let live_id = live.id;
+        let unread = state.networks["net"].buffers["#chan"].unread_count;
+
+        let lines = vec![log_line_msg("<bob> old one", 1_000), log_line_msg("<bob> old two", 2_000)];
+        assert!(state.insert_log_reload("net", "#chan", lines));
+
+        let buf = &state.networks["net"].buffers["#chan"];
+        let at = |text: &str| buf.messages.iter().position(|m| m.text == text).unwrap();
+        assert!(at("<bob> old one") < at("<bob> old two"));
+        assert!(at("<bob> old two") < at("this run"));
+        assert_eq!(buf.messages.iter().find(|m| m.text == "this run").unwrap().id, live_id);
+        assert_eq!(buf.unread_count, unread);
+        assert!(buf.log_loaded);
+        // Once per window: a second insert and a second target both do nothing.
+        assert!(!state.insert_log_reload("net", "#chan", vec![log_line_msg("again", 500)]));
+        assert!(state.log_reload_target("net", "#chan").is_none());
+    }
+
+    #[test]
+    fn log_reload_is_not_for_status_or_unknown_windows() {
+        let mut state = AppState::new();
+        join(&mut state, "Alice", None);
+        assert!(state.log_reload_target("net", "status").is_none());
+        assert!(state.log_reload_target("net", "#nowhere").is_none());
+        assert!(state.log_reload_target("other", "#chan").is_none());
+        assert!(!state.insert_log_reload("net", "#nowhere", Vec::new()));
+    }
+
+    #[test]
+    fn log_reload_keeps_the_buffer_cap() {
+        let mut state = AppState::new();
+        join(&mut state, "Alice", None);
+        let lines: Vec<ChatMessage> = (0..MAX_BUFFER_MESSAGES + 5)
+            .map(|i| log_line_msg(&format!("old {i}"), 1_000 + i as u64))
+            .collect();
+        assert!(state.insert_log_reload("net", "#chan", lines));
+        let buf = &state.networks["net"].buffers["#chan"];
+        assert_eq!(buf.messages.len(), MAX_BUFFER_MESSAGES);
+        assert!(buf.messages[0].text.starts_with("old "));
+        assert!(buf.messages.iter().all(|m| m.id > 0));
+    }
+
     fn msg(state: &mut AppState, target: &str, sender: &str, text: &str) {
         state.handle_event(&IrcEvent::Message { sender_address: None,
             network: "net".into(),

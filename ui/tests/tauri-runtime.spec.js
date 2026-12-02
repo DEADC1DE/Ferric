@@ -100,6 +100,7 @@ async function openTauriUi(page, { locked = false, history = 0, second = false }
           if (store.locked) throw new Error("LOCKED");
           return [];
         }
+        if (cmd === "connect_remembered") return !store.noSettings;
         if (cmd === "get_fish_keys") return structuredClone(store.fish);
         if (cmd === "import_blow_ini") {
           const report = { path: args.path || "C:\Ferric\blow.ini", total: 2, added: 1, same: 1, different: 0, cbc: 1, ecb: 1, removed: false };
@@ -282,6 +283,23 @@ test("a language file is imported from Options and offered with its share of tra
   expect(saved.args.code).toBe("fr");
 });
 
+test("the Options choose which windows reload their log lines when opened", async ({ page }) => {
+  await openTauriUi(page, { second: true });
+  await page.keyboard.press("Alt+KeyO");
+  await page.locator('[data-page="irc-logging"]').click();
+  await page.locator('[data-subdialog="LoggingOptions"]').click();
+  await expect(page.locator("#sub-reloadLogChannel")).not.toBeChecked();
+  await expect(page.locator("#sub-reloadLogQuery")).toBeChecked();
+  await page.locator("#sub-reloadLogChannel").check();
+  await page.locator("#submodal-ok").click();
+  await page.locator("#options-ok").click();
+
+  await page.locator("#nav-section .channel-item", { hasText: "other" }).first().click();
+  await expect(page.locator("#topic-title")).toHaveText("#other");
+  const args = await page.evaluate(() => window.__testTauri.calls.filter((c) => c.cmd === "get_buffer_history").map((c) => c.args).pop());
+  expect(args).toMatchObject({ network: "local", buffer: "#other", reloadChannel: true, reloadQuery: true, reloadLines: 100 });
+});
+
 test("the scrollbar covers the whole history and every line can be scrolled to", async ({ page }) => {
   await openTauriUi(page, { history: 1500 });
   await expect(page.locator(".msg-row")).toHaveCount(1500);
@@ -395,6 +413,110 @@ test("sidebar and switchbar update unread badges in-place while preserving DOM n
   expect(checkInPlace.switchbarSig).toBe("0|0|1|4");
 });
 
+test("a channel the server refused to rejoin leaves the lists and comes back on our own join", async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem("ferric-switchbar", "on");
+  });
+  await openTauriUi(page, { second: true });
+  const sidebarItem = '#nav-section .channel-item[data-buf="#other"]';
+  const switchbarTab = '#switchbar .switchbar-tab[data-buf="#other"]';
+  await expect(page.locator(sidebarItem)).toHaveCount(1);
+  await expect(page.locator(switchbarTab)).toHaveCount(1);
+
+  // 473: the backend marks the buffer left and writes one line into its log.
+  await page.evaluate(() => {
+    const { state, listeners } = window.__testTauri;
+    const buf = state.networks.local.buffers["#other"];
+    buf.left = true;
+    buf.messages.push({
+      id: state.next_msg_id++,
+      sender: "*",
+      text: "Not in #other any more (invite only, +i).",
+      spans: [],
+      is_notice: true,
+      is_action: false,
+      is_encrypted: false,
+      is_highlight: false,
+      timestamp: Date.now(),
+    });
+    state.revision++;
+    listeners.get("irc-event")({
+      event: "irc-event",
+      id: 4,
+      payload: { type: "JoinRefused", payload: { network: "local", channel: "#other" } },
+    });
+  });
+
+  await expect(page.locator(sidebarItem)).toHaveCount(0);
+  await expect(page.locator(switchbarTab)).toHaveCount(0);
+  const log = await page.evaluate(() => window.__testTauri.state.networks.local.buffers["#other"].messages.map((m) => m.text));
+  expect(log).toContain("Not in #other any more (invite only, +i).");
+
+  // Our own join brings the channel back into both lists.
+  await page.evaluate(() => {
+    const { state, listeners } = window.__testTauri;
+    state.networks.local.buffers["#other"].left = false;
+    state.revision++;
+    listeners.get("irc-event")({
+      event: "irc-event",
+      id: 5,
+      payload: { type: "Join", payload: { network: "local", channel: "#other", nick: state.networks.local.nick, host: null, address: null } },
+    });
+  });
+  await expect(page.locator(sidebarItem)).toHaveCount(1);
+  await expect(page.locator(switchbarTab)).toHaveCount(1);
+});
+
+
+test("the network header shows the server's network name and our nick", async ({ page }) => {
+  await openTauriUi(page);
+  await page.evaluate(() => {
+    const { state, listeners } = window.__testTauri;
+    state.networks.local.server_network = "EFNet";
+    state.networks.local.nick = "DEADCODE";
+    state.revision++;
+    listeners.get("irc-event")({ event: "irc-event", id: 11, payload: { type: "Message", payload: { network: "local", target: "#room", sender: "Alice", text: "hi", is_notice: false } } });
+  });
+  await expect(page.locator("#nav-section .network-name")).toHaveText("EFNet DEADCODE");
+});
+
+test("the toolbar plug disconnects a connected network with QUIT and opens no dialog", async ({ page }) => {
+  await openTauriUi(page);
+  const plug = page.locator("#btn-open-connect");
+  await expect(plug).toHaveAttribute("data-action", "disconnect");
+  await plug.click();
+  await expect.poll(() => page.evaluate(() => window.__testTauri.calls.some((c) => c.cmd === "send_raw" && c.args.raw === "QUIT :Leaving"))).toBe(true);
+  await expect(page.locator("#modal-network")).toHaveCount(0);
+});
+
+test("the toolbar plug connects a disconnected network again with its last settings", async ({ page }) => {
+  await openTauriUi(page);
+  await page.evaluate(() => {
+    const { state, listeners } = window.__testTauri;
+    state.networks.local.connected = false;
+    state.revision++;
+    listeners.get("irc-event")({ event: "irc-event", id: 9, payload: { type: "Disconnected", payload: { network: "local", reason: "test" } } });
+  });
+  const plug = page.locator("#btn-open-connect");
+  await expect(plug).toHaveAttribute("data-action", "connect");
+  await plug.click();
+  await expect.poll(() => page.evaluate(() => window.__testTauri.calls.some((c) => c.cmd === "connect_remembered" && c.args.network === "local"))).toBe(true);
+  await expect(page.locator("#modal-network")).toHaveCount(0);
+});
+
+test("the toolbar plug asks for a server when the network has no settings to connect with", async ({ page }) => {
+  await openTauriUi(page);
+  await page.evaluate(() => {
+    const { state, listeners, store } = window.__testTauri;
+    store.noSettings = true;
+    state.networks.local.connected = false;
+    state.revision++;
+    listeners.get("irc-event")({ event: "irc-event", id: 10, payload: { type: "Disconnected", payload: { network: "local", reason: "test" } } });
+  });
+  await expect(page.locator("#btn-open-connect")).toHaveAttribute("data-action", "connect");
+  await page.locator("#btn-open-connect").click();
+  await expect(page.locator("#modal-network")).toHaveCount(1);
+});
 
 test("/PERF reports the timing of the last channel switch", async ({ page }) => {
   await openTauriUi(page, { second: true });
