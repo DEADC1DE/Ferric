@@ -520,6 +520,27 @@ function nextLocalId() {
 let needsFullSnapshot = true;
 // Newest messages kept for a buffer nobody has open; each sync sends this many at most.
 const UI_TAIL_KEEP = 200;
+// Buffers whose whole scrollback the UI holds, oldest first, with the scrollback setting it was loaded
+// with. Switching back to one of them draws every line at once: no get_buffer_history round trip, and
+// the scrollbar has its final size on the first frame. A buffer that falls out keeps only the tail.
+const FULL_HISTORY_MAX = 8;
+const fullHistory = new Map();
+function hasFullHistory(mark) {
+  return (fullHistory.get(mark)?.limit ?? 0) >= scrollbackLines();
+}
+function noteFullHistory(networkId, key) {
+  const mark = `${networkId}/${key}`;
+  fullHistory.delete(mark);
+  fullHistory.set(mark, { networkId, key, limit: scrollbackLines() });
+  while (fullHistory.size > FULL_HISTORY_MAX) {
+    const [oldest, entry] = fullHistory.entries().next().value;
+    fullHistory.delete(oldest);
+    const net = state.networks[entry.networkId];
+    const buf = net?.buffers[entry.key];
+    const shown = state.active_network === entry.networkId && net.active_buffer === entry.key;
+    if (buf && !shown && buf.messages?.length > UI_TAIL_KEEP) buf.messages = buf.messages.slice(-UI_TAIL_KEEP);
+  }
+}
 // Scrollback of the open buffer (Options > Display > General), within the backend's own cap.
 function scrollbackLines() {
   const n = parseInt(appOptions.scrollbackLines, 10);
@@ -1571,16 +1592,66 @@ const frontendPerf = {
   // Tasks that blocked the UI for more than 50 ms.
   longTaskCount: 0,
   maxLongTaskMs: 0,
+  worstLongTasks: [],
+  slowestSwitch: null,
+  // Slowest single render, with the activity marker that was newest when it started.
+  slowestRender: null,
 };
 
 let longTaskObserver = null;
 
+// Activity markers: what the UI started last. A long task is attributed to the newest marker before it began.
+const activityLog = [];
+function noteActivity(name) {
+  activityLog.push({ name, at: performance.now() });
+  if (activityLog.length > 40) activityLog.shift();
+}
+function causeAt(time) {
+  for (let i = activityLog.length - 1; i >= 0; i--) {
+    if (activityLog[i].at <= time) return activityLog[i].name;
+  }
+  return "unknown";
+}
+function noteWorstLongTask(task) {
+  const list = frontendPerf.worstLongTasks;
+  list.push(task);
+  list.sort((a, b) => b.dur - a.dur);
+  if (list.length > 3) list.length = 3;
+}
+// Time since the switch began, per phase. The marks of the slowest switch show where the time went.
+function markSwitch(s, name) {
+  s.marks.push([name, performance.now() - s.startedAt]);
+}
+function markSwitchFor(bufKey, name) {
+  const s = frontendPerf.pendingSwitch;
+  if (s && s.key === String(bufKey).toLowerCase()) markSwitch(s, name);
+}
+function countFillStep(bufKey, ms) {
+  const s = frontendPerf.pendingSwitch;
+  if (!s || s.key !== String(bufKey).toLowerCase()) return;
+  s.fill.steps++;
+  s.fill.workMs += ms;
+  s.fill.maxStepMs = Math.max(s.fill.maxStepMs, ms);
+}
+
+// The observer delivers entries late, so the switch pending at delivery is not always the one the task ran in.
+// A task counts for a switch only when it started after the click; a task still running at the click is kept as preClickMs.
 function handleLongTasks(entries) {
   for (const entry of entries) {
     frontendPerf.longTaskCount++;
     frontendPerf.maxLongTaskMs = Math.max(frontendPerf.maxLongTaskMs, entry.duration);
+    const cause = causeAt(entry.startTime);
     const s = frontendPerf.pendingSwitch;
-    if (s) s.longTaskMaxMs = Math.max(s.longTaskMaxMs, entry.duration);
+    const inSwitch = Boolean(s) && entry.startTime >= s.startedAt;
+    if (s && entry.startTime < s.startedAt) {
+      s.preClickMs += Math.max(0, entry.startTime + entry.duration - s.startedAt);
+    }
+    if (inSwitch) {
+      s.longTaskCount++;
+      s.longTaskMaxMs = Math.max(s.longTaskMaxMs, entry.duration);
+      s.longTaskList.push({ dur: entry.duration, cause, at: entry.startTime - s.startedAt });
+    }
+    noteWorstLongTask({ dur: entry.duration, cause, during: inSwitch ? s.label : "" });
   }
 }
 
@@ -1615,9 +1686,13 @@ function tryFinishSwitch() {
   frontendPerf.switchCount++;
   frontendPerf.lastSwitchMs = total;
   frontendPerf.lastSwitchSyncMs = s.syncMs;
-  frontendPerf.lastSwitchLongTasks = frontendPerf.longTaskCount - s.longTasks;
+  frontendPerf.lastSwitchLongTasks = s.longTaskCount;
   frontendPerf.lastSwitchLongTaskMaxMs = s.longTaskMaxMs;
   frontendPerf.maxSwitchMs = Math.max(frontendPerf.maxSwitchMs, total);
+  markSwitch(s, "top");
+  if (!frontendPerf.slowestSwitch || total > frontendPerf.slowestSwitch.totalMs) {
+    frontendPerf.slowestSwitch = { label: s.label, totalMs: total, marks: s.marks, longTasks: s.longTaskList.slice(0, 3), fill: s.fill, preClickMs: s.preClickMs };
+  }
 }
 
 function recordSyncTick() {
@@ -1645,6 +1720,7 @@ function syncFromBackend() {
     syncAgain = true;
     return syncRunning;
   }
+  noteActivity("sync");
   syncRunning = (async () => {
     try {
       do {
@@ -1727,7 +1803,10 @@ async function loadBufferHistory(networkId, key) {
   if (!isTauri) return;
   const limit = scrollbackLines();
   try {
+    markSwitchFor(`${networkId}/${key}`, "req");
     const history = await invoke("get_buffer_history", { network: networkId, buffer: key, limit });
+    markSwitchFor(`${networkId}/${key}`, "hist-in");
+    noteActivity("history");
     const net = state.networks[networkId];
     const buf = net?.buffers[key];
     if (!buf || net.active_buffer !== key || state.active_network !== networkId) return;
@@ -1739,6 +1818,8 @@ async function loadBufferHistory(networkId, key) {
     buf.messages = [...history, ...later]
       .sort((a, b) => (a.timestamp || 0) - (b.timestamp || 0))
       .slice(-limit);
+    markSwitchFor(`${networkId}/${key}`, "merged");
+    noteFullHistory(networkId, key);
     // Nothing new: the list on screen is already right, so it is not drawn again.
     const changed = buf.messages.length !== before.length
       || (buf.messages[0] && before[0] && buf.messages[0].id !== before[0].id);
@@ -1840,11 +1921,16 @@ async function syncOnce() {
     for (const net of Object.values(networks)) {
       const openKey = prevNetworks[net.id]?.active_buffer;
       for (const [key, buf] of Object.entries(net.buffers || {})) {
+        const mark = `${net.id}/${key}`;
+        // A replaced list, or an append the backend may have cut to its tail, leaves a gap:
+        // the next open loads the history again.
+        const mode = buf.messages_mode;
+        if (mode !== "same" && (mode !== "append" || (buf.messages?.length ?? 0) >= UI_TAIL_KEEP)) fullHistory.delete(mark);
         applyMessageMode(prevNetworks[net.id]?.buffers?.[key], buf);
         applyListsMode(prevNetworks[net.id]?.buffers?.[key], buf);
-        // Only the open buffer keeps its scrollback; the others keep a short tail.
+        // The open buffer and the recently opened ones keep their scrollback; the others keep a short tail.
         const open = state.active_network === net.id && openKey === key;
-        const keep = open ? scrollbackLines() : UI_TAIL_KEEP;
+        const keep = open || fullHistory.has(mark) ? scrollbackLines() : UI_TAIL_KEEP;
         if (buf.messages.length > keep) {
           buf.messages.splice(0, buf.messages.length - keep);
         }
@@ -2154,6 +2240,8 @@ function renderSoon() {
 }
 
 function render() {
+  const renderCaller = activityLog.length ? activityLog[activityLog.length - 1].name : "unknown";
+  noteActivity("render");
   renderQueued = false;
   const renderStart = performance.now();
   const logEl = document.getElementById("messages-log");
@@ -2226,7 +2314,12 @@ function render() {
 
   // All writes are done: restore scroll offsets and focus, then stick the log to the bottom.
   flushRestores();
-  if (scrollLog && logEl) logEl.scrollTop = logEl.scrollHeight;
+  if (scrollLog && logEl) {
+    // Layout is fresh after reading scrollHeight, so measuring the newest rows costs no extra pass.
+    logEl.scrollTop = logEl.scrollHeight;
+    syncRowEstimate(logEl);
+    keepLogPinned(logEl);
+  }
 
   if (isLogFindOpen()) refreshLogFind(false);
 
@@ -2235,6 +2328,10 @@ function render() {
   frontendPerf.lastSidebarMs = tSide1 - tSide0;
   frontendPerf.lastMessagesMs = tMsg1 - tMsg0;
   frontendPerf.lastNicklistMs = tNick1 - tNick0;
+  const renderMs = renderEnd - renderStart;
+  if (!frontendPerf.slowestRender || renderMs > frontendPerf.slowestRender.ms) {
+    frontendPerf.slowestRender = { ms: renderMs, caller: renderCaller };
+  }
 }
 
 // Replace the children of a container only when the markup changed, keeping
@@ -2431,11 +2528,13 @@ function activateBuffer(networkId, bufferName) {
   const buffer = net.buffers[key];
   if (!buffer) return;
   const switchT0 = performance.now();
+  noteActivity("switch");
 
   const leftNet = state.networks[state.active_network];
   const leftBuf = leftNet ? leftNet.buffers[leftNet.active_buffer] : null;
   const sameBuffer = leftNet === net && leftBuf === buffer;
-  if (leftBuf && !sameBuffer && leftBuf.messages?.length > UI_TAIL_KEEP) {
+  const leftKept = leftNet && fullHistory.has(`${leftNet.id}/${leftNet.active_buffer}`);
+  if (leftBuf && !sameBuffer && !leftKept && leftBuf.messages?.length > UI_TAIL_KEEP) {
     leftBuf.messages = leftBuf.messages.slice(-UI_TAIL_KEEP);
   }
 
@@ -2452,9 +2551,16 @@ function activateBuffer(networkId, bufferName) {
   let pending = null;
   if (!sameBuffer) {
     reportShownBuffer();
-    pending = { startedAt: switchT0, syncMs: 0, historyDone: false, longTasks: frontendPerf.longTaskCount, longTaskMaxMs: 0 };
+    pending = { startedAt: switchT0, syncMs: 0, historyDone: false, longTaskCount: 0, preClickMs: 0, fill: { steps: 0, workMs: 0, maxStepMs: 0 }, longTaskMaxMs: 0, label: `${networkId}/${buffer.name}`, key: `${networkId}/${key}`.toLowerCase(), marks: [], longTaskList: [] };
     frontendPerf.pendingSwitch = pending;
-    loadBufferHistory(networkId, key).finally(() => markSwitchHistoryDone(pending));
+    if (hasFullHistory(`${networkId}/${key}`)) {
+      // Every line is here already: drawn in one pass below, no history to wait for.
+      noteFullHistory(networkId, key);
+      markSwitch(pending, "cached");
+      pending.historyDone = true;
+    } else {
+      loadBufferHistory(networkId, key).finally(() => markSwitchHistoryDone(pending));
+    }
   }
 
   // Render synchronously in a single pass (draws up to FIRST_DRAW_ROWS immediately).
@@ -2464,7 +2570,10 @@ function activateBuffer(networkId, bufferName) {
     updateSidebar();
     updateSwitchbar();
   }
-  if (pending) pending.syncMs = performance.now() - switchT0;
+  if (pending) {
+    pending.syncMs = performance.now() - switchT0;
+    markSwitch(pending, "sync");
+  }
   tryFinishSwitch();
   const input = document.getElementById("chat-input");
   if (input && !input.disabled) input.focus({ preventScroll: true });
@@ -2474,9 +2583,10 @@ function activateBuffer(networkId, bufferName) {
 // history. A buffer switch draws the newest lines at once; the older ones follow in vsync-aligned
 // transition frames via offscreen DocumentFragment so the switch stays fast and tear-free.
 const FIRST_DRAW_ROWS = 150;
-// One step per frame. 250 rows stay under the 50 ms long-task limit; 1000 rows blocked the UI ~90 ms per switch.
-const FILL_STEP_ROWS = 250;
+// Batch size for 1st-visit backlog fill; 450 keeps each step under ~50 ms so it avoids Long Tasks.
+const FILL_STEP_ROWS = 450;
 let logFillJob = 0;
+let logPinJob = 0;
 
 const scheduleTransitionFrame = (fn) => (
   document.visibilityState === "visible" && typeof window.requestAnimationFrame === "function"
@@ -2487,6 +2597,7 @@ const scheduleTransitionFrame = (fn) => (
 // Draws the older lines of the shown buffer above the drawn ones in vsync-aligned batches.
 // A new draw of the log or another buffer cancels the job.
 function scheduleLogFill(bufKey, stickBottom = false) {
+  markSwitchFor(bufKey, "fill");
   const job = ++logFillJob;
   let keepBottom = stickBottom;
   const step = () => {
@@ -2497,22 +2608,74 @@ function scheduleLogFill(bufKey, stickBottom = false) {
     const net = state.networks[state.active_network];
     const buf = net ? net.buffers[net.active_buffer] : null;
     if (!buf || `${state.active_network}/${buf.name}` !== bufKey) return;
+    const stepT0 = performance.now();
     const from = Math.max(0, cur.drawnFrom - FILL_STEP_ROWS);
     const html = renderMessageRows(buf.messages.slice(from, cur.drawnFrom));
     const tpl = document.createElement("template");
     tpl.innerHTML = html;
-    const oldHeight = log.scrollHeight;
-    const oldTop = log.scrollTop;
-    const atBottom = keepBottom || (oldHeight - oldTop - log.clientHeight < 80);
-    keepBottom = atBottom;
-    log.prepend(tpl.content);
-    log.scrollTop = atBottom ? log.scrollHeight : oldTop + (log.scrollHeight - oldHeight);
+    // Older lines go above the drawn ones, out of view: they may skip layout until scrolled to.
+    for (const el of tpl.content.children) el.classList.add("cv");
+    if (keepBottom) {
+      log.prepend(tpl.content);
+      log.scrollTop = log.scrollHeight;
+    } else {
+      const oldHeight = log.scrollHeight;
+      const oldTop = log.scrollTop;
+      const atBottom = oldHeight - oldTop - log.clientHeight < 80;
+      keepBottom = atBottom;
+      log.prepend(tpl.content);
+      log.scrollTop = atBottom ? log.scrollHeight : oldTop + (log.scrollHeight - oldHeight);
+    }
     cur.drawnFrom = from;
     if (buf.messages[from]) cur.drawnFirst = rowSig(buf.messages[from]);
+    countFillStep(bufKey, performance.now() - stepT0);
     if (from === 0) tryFinishSwitch();
     if (from > 0) scheduleTransitionFrame(step);
   };
   scheduleTransitionFrame(step);
+}
+
+// Rows the view has not reached yet count with an estimated height (content-visibility). Lines in
+// view get their real height a frame later and can push the newest line out of view, so the log is
+// pinned to the bottom again for a few frames, until the user scrolls up.
+function keepLogPinned(log, frames = 4) {
+  const job = ++logPinJob;
+  let pinnedTop = log.scrollTop;
+  const step = (left) => requestAnimationFrame(() => {
+    if (job !== logPinJob || !log.isConnected || log.scrollTop < pinnedTop - 1) return;
+    if (log.scrollHeight - log.clientHeight - log.scrollTop > 1) log.scrollTop = log.scrollHeight;
+    pinnedTop = log.scrollTop;
+    if (left > 1) step(left - 1);
+  });
+  step(frames);
+}
+
+// Rows above the newest EXACT_TAIL_ROWS skip layout until the view comes near them
+// (content-visibility). The newest rows are always laid out, so the bottom of the log has its real
+// height when it is drawn and the view does not shift a frame later.
+const EXACT_TAIL_ROWS = 150;
+function markOlderRows(log) {
+  const rows = log.children;
+  for (let i = 0; i < rows.length - EXACT_TAIL_ROWS; i++) rows[i].classList.add("cv");
+}
+
+// The estimate is the height of a one-line row in the current font: the smallest of the newest rows.
+function syncRowEstimate(log) {
+  const fontKey = `${appOptions.fontFamily || ""}|${appOptions.fontSize || ""}`;
+  if (log._rowEstimate > 0 && log._rowEstimateFont === fontKey) return;
+  let h = 0;
+  let row = log.lastElementChild;
+  for (let i = 0; i < 12 && row; i++, row = row.previousElementSibling) {
+    const rh = row.offsetHeight;
+    if (rh > 0 && (h === 0 || rh < h)) h = rh;
+  }
+  if (h > 0) {
+    log._rowEstimateFont = fontKey;
+    if (log._rowEstimate !== h) {
+      log._rowEstimate = h;
+      log.style.setProperty("--row-estimate", `${h}px`);
+    }
+  }
 }
 
 function rowSig(msg) {
@@ -2687,15 +2850,23 @@ function updateMessages(activeBuf, wasAtBottom = true) {
   } else {
     // Redrawn in place: defer scrollTop update until the end of render() so layout runs once.
     const distFromBottom = !switched && !isAtBottom ? (log.scrollHeight - log.scrollTop - log.clientHeight) : 0;
-    const drawnFrom = Math.max(0, count - FIRST_DRAW_ROWS);
+    // A switch to a buffer whose whole scrollback is here draws it all at once (offscreen rows are
+    // cheap with content-visibility), so the scrollbar does not change size afterwards.
+    const drawAll = switched && hasFullHistory(`${state.active_network}/${activeBuf.name.toLowerCase()}`);
+    const drawnFrom = drawAll ? 0 : Math.max(0, count - FIRST_DRAW_ROWS);
     const drawnFirst = count > drawnFrom ? rowSig(msgs[drawnFrom]) : "";
-    const tailKey = `${tailCacheEpoch}|${clockKey}|${bufKey}|${drawnFirst}|${last}|${count - drawnFrom}|${state.nickColors ? 1 : 0}|${activeBuf.lists_hash ?? ""}`;
-    let tailHtml = tailHtmlCache.get(tailKey);
-    if (tailHtml === undefined) {
-      tailHtml = renderMessageRows(msgs.slice(drawnFrom));
+    if (drawAll) {
+      log.innerHTML = renderMessageRows(msgs);
+      markOlderRows(log);
+    } else {
+      const tailKey = `${tailCacheEpoch}|${clockKey}|${bufKey}|${drawnFirst}|${last}|${count - drawnFrom}|${state.nickColors ? 1 : 0}|${activeBuf.lists_hash ?? ""}`;
+      let tailHtml = tailHtmlCache.get(tailKey);
+      if (tailHtml === undefined) {
+        tailHtml = renderMessageRows(msgs.slice(drawnFrom));
+      }
+      setBoundedCache(tailHtmlCache, TAIL_CACHE_MAX, tailKey, tailHtml);
+      log.innerHTML = tailHtml;
     }
-    setBoundedCache(tailHtmlCache, TAIL_CACHE_MAX, tailKey, tailHtml);
-    log.innerHTML = tailHtml;
     if (!switched && !isAtBottom) {
       pendingRestores.push(() => {
         log.scrollTop = Math.max(0, log.scrollHeight - log.clientHeight - distFromBottom);
@@ -2782,9 +2953,10 @@ function renderMessageRows(list) {
 
 // Row markup is a pure function of the message, the sender's colour and mode prefix. Switching
 // back to a buffer, or re-rendering after an ignore change, reuses it instead of re-parsing
-// every IRC colour code. Bounded: oldest evicted first when full.
+// every IRC colour code. Bounded: oldest evicted first when full. Two full scrollbacks fit, so
+// switching back and forth between two busy channels parses nothing again.
 const rowHtmlCache = new Map();
-const ROW_CACHE_MAX = 800;
+const ROW_CACHE_MAX = 4000;
 const tailHtmlCache = new Map();
 const TAIL_CACHE_MAX = 24;
 let tailCacheEpoch = 0;
@@ -3382,6 +3554,15 @@ async function handleUserInput(text) {
         const swMs = (v) => (fp.switchCount ? `${v.toFixed(1)}ms` : "n/a");
         const swWarn = fp.lastSwitchMs > 100 ? " [WARN: switch >100ms]" : "";
         pushStatusNotice(net.id, `6. [Channel Switch] last: ${swMs(fp.lastSwitchMs)} (click to first draw: ${swMs(fp.lastSwitchSyncMs)}), max: ${swMs(fp.maxSwitchMs)}, switches: ${fp.switchCount}, long tasks in last switch: ${fp.lastSwitchLongTasks} (max ${fp.lastSwitchLongTaskMaxMs.toFixed(1)}ms); long tasks total: ${fp.longTaskCount} (max ${fp.maxLongTaskMs.toFixed(1)}ms)${swWarn}`, net.active_buffer);
+        const worst = fp.slowestSwitch;
+        const slowest = worst
+          ? `7. [Slowest switch] ${worst.label}: ${worst.totalMs.toFixed(1)}ms (${worst.marks.map(([n, ms]) => `${n} ${ms.toFixed(1)}ms`).join(", ")}); fill steps ${worst.fill.steps}, work ${worst.fill.workMs.toFixed(1)}ms, max step ${worst.fill.maxStepMs.toFixed(1)}ms${worst.preClickMs ? `; earlier task still running at click: ${worst.preClickMs.toFixed(0)}ms` : ""}${worst.longTasks.length ? `; long tasks: ${worst.longTasks.map((x) => `${x.dur.toFixed(0)}ms at +${x.at.toFixed(0)}ms after ${x.cause}`).join(", ")}` : ""}`
+          : "7. [Slowest switch] none yet";
+        pushStatusNotice(net.id, slowest, net.active_buffer);
+        const tasks = fp.worstLongTasks.map((t) => `${t.dur.toFixed(0)}ms after ${t.cause}${t.during ? ` (during switch ${t.during})` : ""}`);
+        pushStatusNotice(net.id, `8. [Longest tasks] ${tasks.length ? tasks.join("; ") : "none"}`, net.active_buffer);
+        const slowRender = fp.slowestRender;
+        pushStatusNotice(net.id, `9. [Slowest render] ${slowRender ? `${slowRender.ms.toFixed(1)}ms after ${slowRender.caller}` : "none yet"}`, net.active_buffer);
         render();
         break;
       }
@@ -6982,11 +7163,13 @@ async function initTauri() {
           visibilitySyncGate.onTimerTick(Boolean(syncRunning), document.hidden);
         }, 1500);
         document.addEventListener("visibilitychange", () => {
+          noteActivity(document.hidden ? "hidden" : "visible");
           visibilitySyncGate.onVisibilityChange(document.hidden);
         });
       }
       try {
         await listen("irc-event", (event) => {
+          noteActivity("irc");
           const ircEvent = event.payload;
           const payload = ircEvent?.payload;
           const net = payload && state.networks[payload.network];

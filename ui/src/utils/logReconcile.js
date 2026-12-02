@@ -94,10 +94,13 @@ export function trimTopRows(log, max, scrolledUp) {
       px += rows[i].offsetHeight;
     }
   }
+  // The target is taken before the removal: scroll anchoring may already move scrollTop when the
+  // rows go, and an absolute value keeps the view in place either way.
+  const target = scrolledUp ? Math.max(0, log.scrollTop - px) : 0;
   for (let i = 0; i < excess; i++) {
     rows[i].remove();
   }
-  if (scrolledUp) log.scrollTop = Math.max(0, log.scrollTop - px);
+  if (scrolledUp) log.scrollTop = target;
   return excess;
 }
 
