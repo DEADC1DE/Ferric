@@ -5,11 +5,11 @@ Keep this current. Newest state wins; delete what turns out wrong. Max 100 lines
 ## Repos, deploy, tests (2026-12-02)
 - `ferric-gitlab` `main` is pushed to origin (GitLab) and includes `eba25a8` (`feat(fish): set mode from key prefix`). The GitHub publish repo (`ferric-publish`, origin `DEADC1DE/Ferric`) is deleted for now; do not push there. This file lives in the repo root and is committed.
 - FiSH key manager (`eba25a8`): `cbc:` in the key field selects CBC, `ecb:` or a bare key selects ECB. A prefix beats the dropdown on save. One Playwright test passed. Not deployed.
-- Fish key field: only a `cbc:`/`ecb:` prefix changes the mode while typing; a bare key keeps the dropdown's mode (ECB keys are stored bare). Fixed in the working tree, not committed. Test updated to match.
-- `32c4b49` (log-read lines in whole seconds) is deployed (PID 12720). `eba25a8` and the two docs commits are not deployed.
+- Fish key field: a `cbc:` prefix selects CBC; a bare key is ECB while typing (ECB keys are stored bare). `0a98e74` kept the dropdown's mode instead, which was wrong; reverted in the working tree, not committed. Running PID 13468 still has `0a98e74`.
+- `32c4b49` (log-read lines in whole seconds) and `eba25a8` (fish mode from prefix) are deployed. The two docs commits are not code.
 - Tests at `1202dcf`: ferric-core 469, ferric-app 59, UI node 79, Playwright 33, lint, i18n, build clean.
 - Deploy: `npm run build` in ui, `cargo build --release -p ferric-app`, stop `C:\Apps\Ferric\ferric-app.exe`, copy `target\release\ferric-app.exe`, compare SHA256, `Start-Process` with WorkingDirectory `C:\Apps\Ferric`, `git checkout -- crates/ferric-app/gen/schemas` if changed. Deploy only on user approval; it ends the IRC session.
-- Running: PID 12720 (started 2026-12-02 17:21:24), SHA256 `28B9CF747E280300...`, build of `48ca394` (code of `32c4b49`: log-read lines in whole seconds, reconnect fix from `1202dcf`). Not live-tested yet.
+- Running: PID 13468 (started 2026-12-02 17:58:55), SHA256 `F052757914B9C60C…`, build of `0a98e74` (log-read lines in whole seconds, reconnect fix from `1202dcf`, fish mode from prefix, bare fish key keeps dropdown mode). Not live-tested yet.
 
 ## Open: channel switch (first visit)
 - First visit after start waits for the `get_buffer_history` IPC and jumps once. Idea: prefetch on hover.
@@ -21,7 +21,7 @@ Keep this current. Newest state wins; delete what turns out wrong. Max 100 lines
 ## Open: connection behaviour (not live-tested)
 - Invite-only (473): only 473 counts (not 471/474/475). Unknown whether ZNC forwards 473. The ZNC text "could not be joined, disabling it" is not handled.
 - Auto-reconnect (99 tries, 30 s): a server that accepts and drops at once resets the count each time. No UI toggle. Retries start only after a lost connection, not after a failed first connect.
-- Reconnect chains: one generation per network (`ReconnectSpec.generation`). Any connect the user starts ends a chain still waiting, even if that connect fails; a failed manual connect is not retried. Fixed in `1202dcf`, deployed as PID 12720.
+- Reconnect chains: one generation per network (`ReconnectSpec.generation`). Any connect the user starts ends a chain still waiting, even if that connect fails; a failed manual connect is not retried. Fixed in `1202dcf`, deployed (PID 13468).
 - Red dot = `net.connected == false`. ZNC resets came in bursts (2026-12-02 10:04, 10:06, 10:50). Cause on the ZNC side unknown.
 - Toolbar plug: a network never connected in this session has no saved settings, so the plug asks for a server.
 - Network name: the server's 005 NETWORK name wins over the list name; the list name shows only before the server sends one.

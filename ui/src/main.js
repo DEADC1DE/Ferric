@@ -6818,7 +6818,7 @@ function attachFishModalHandlers() {
     });
   }
 
-  // A key typed as "cbc:…" or "ecb:…" picks the mode. A bare key keeps the dropdown's mode; ECB keys are stored bare.
+  // A key typed as "cbc:…" or "ecb:…" picks the mode. A bare key is ECB, which is the default every FiSH client reads.
   function showQuickFishMode(mode) {
     state.quickFishMode = mode === "cbc" ? "cbc" : "ecb";
     if (modeInput) modeInput.value = state.quickFishMode;
@@ -6831,8 +6831,7 @@ function attachFishModalHandlers() {
   if (keyInput) {
     keyInput.addEventListener("input", (e) => {
       state.quickKey = e.target.value.trim();
-      // Only a prefix changes the mode while typing; a bare key leaves the dropdown as it is.
-      if (/^(cbc|ecb):/i.test(state.quickKey)) showQuickFishMode(parseFishKey(state.quickKey).mode);
+      showQuickFishMode(parseFishKey(state.quickKey).mode);
     });
   }
 
