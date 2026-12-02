@@ -595,6 +595,8 @@ function mountAppShell() {
         <div class="menu-popover" role="menu">
           <button type="button" role="menuitem" data-menu-action="connect" data-i18n="menu.connect">Connect to server…</button>
           <button type="button" role="menuitem" data-menu-action="connect-all" data-i18n="menu.connectAll">Connect all</button>
+          <div class="menu-separator" role="separator"></div>
+          <button type="button" role="menuitem" data-menu-action="check-update" data-i18n="menu.checkUpdate">Check for updates…</button>
         </div>
       </details>
       <details class="menu-dropdown">
@@ -1177,6 +1179,9 @@ function attachStaticHandlers() {
           break;
         case "connect-all":
           document.getElementById("btn-load-connectd")?.click();
+          break;
+        case "check-update":
+          void checkForUpdate(true);
           break;
         case "open-fish":
           document.getElementById("btn-open-fish")?.click();
@@ -4309,6 +4314,27 @@ function echoSentNotice(networkId, target, text) {
   pushStatusNotice(networkId, `-> -${target}- ${text}`, target.replace(/^@/, "").toLowerCase());
 }
 
+// Asks GitHub for a newer release. A quiet check says nothing when this build is current.
+async function checkForUpdate(interactive) {
+  if (!isTauri) {
+    if (interactive) window.alert(t("upd.failed"));
+    return;
+  }
+  try {
+    const offer = await invoke("check_update");
+    if (!offer) {
+      if (interactive) window.alert(t("upd.none"));
+      return;
+    }
+    if (window.confirm(t("upd.available", { version: offer.version }))) {
+      await invoke("open_external_url", { url: offer.url });
+    }
+  } catch (err) {
+    if (interactive) window.alert(t("upd.failed"));
+    else console.warn("update check:", err);
+  }
+}
+
 // One notice line in the named buffer (lowercased key), or the status buffer when that one is not open.
 function pushStatusNotice(networkId, text, bufferName = "status") {
   const buffers = state.networks[networkId]?.buffers;
@@ -7297,6 +7323,7 @@ async function initTauri() {
         if (appOptions.connectOnStartup) await loadConnectdWithProxy();
         await syncFromBackend();
         loadActiveHistory();
+        void checkForUpdate(false);
       } catch (err) {
         console.warn("Auto load_connectd error:", err);
         pushStatusNotice(state.active_network, translateBackend(err));
