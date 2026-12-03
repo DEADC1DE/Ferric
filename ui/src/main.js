@@ -1919,7 +1919,14 @@ async function clearBufferLines(networkId, key) {
 function applyListsMode(prevBuf, buf) {
   const same = buf.lists_mode === "same";
   delete buf.lists_mode;
-  if (!same) return;
+  if (!same) {
+    if (!buf.users) buf.users = {};
+    if (!buf.topic_history) buf.topic_history = [];
+    if (!buf.bans) buf.bans = [];
+    if (!buf.excepts) buf.excepts = [];
+    if (!buf.invites) buf.invites = [];
+    return;
+  }
   // A new window with no lists yet starts empty; its lists come when it is shown.
   buf.users = prevBuf?.users || {};
   buf.topic_history = prevBuf?.topic_history || [];

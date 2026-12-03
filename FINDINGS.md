@@ -10,7 +10,7 @@ Keep this current. Newest state wins; delete what turns out wrong. Max 100 lines
 - Import blow.ini (`df4ff17`, merged in `e8e4c49`): system open dialog (`dialog:allow-open`), ini filter, starts at the known blow.ini path. Cancel imports nothing. Language import still uses a typed path. Deployed, not live-tested.
 - Tests at `1202dcf`: ferric-core 469, ferric-app 59, UI node 79, Playwright 33, lint, i18n, build clean.
 - Deploy: `npm run build` in ui, `cargo build --release -p ferric-app`, stop `C:\Apps\Ferric\ferric-app.exe`, copy `target\release\ferric-app.exe`, compare SHA256, `Start-Process` with WorkingDirectory `C:\Apps\Ferric`, `git checkout -- crates/ferric-app/gen/schemas` if changed. Deploy only on user approval; it ends the IRC session.
-- Running: PID 17788 (started 2026-12-02 18:15:44), SHA256 `67ADB097BF307031…`, build of `e8e4c49` (log-read lines in whole seconds, reconnect fix from `1202dcf`, fish mode from prefix, bare fish key is ECB, blow.ini system dialog). Not live-tested yet.
+- Running: PID 10864 (started 2026-12-03 07:12:38), SHA256 `EDB6B1C060366ECC...`, build with `skip_serializing_if` snapshot payload optimization.
 
 ## Release installers (2026-12-02)
 - Decided: installers are always built and listed on the release. Tag pipeline: `build-windows` runs `tauri build` in `crates/ferric-app` (MSI + NSIS); `package-release` uploads both to the generic package registry; `create-release` links them next to the zip and tar.gz.

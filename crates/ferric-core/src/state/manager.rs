@@ -45,13 +45,13 @@ pub struct ChatMessage {
     /// Set on system lines the interface can translate; `None` for everything else.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub event: Option<MessageEvent>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub is_notice: bool,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub is_action: bool,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub is_encrypted: bool,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub is_highlight: bool,
     #[serde(default)]
     pub timestamp: u64,
@@ -70,6 +70,10 @@ pub struct ChannelUser {
     pub host: Option<String>,
 }
 
+fn is_zero_u32(v: &u32) -> bool {
+    *v == 0
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct BufferState {
     #[serde(default)]
@@ -78,43 +82,43 @@ pub struct BufferState {
     pub is_channel: bool,
     /// Set when the server refused us a rejoin (473, invite only). We are not in the channel, so the
     /// UI leaves it out of the channel list; the buffer and its log stay. Our own join clears it.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub left: bool,
     /// Memory only. Set once the log lines from before this run are in `messages`, so a window reads
     /// its log back once. A window that is closed and opened again reads it again.
     #[serde(skip)]
     pub log_loaded: bool,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub topic: Option<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub users: BTreeMap<String, ChannelUser>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub messages: Vec<ChatMessage>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
     pub unread_count: u32,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
     pub highlight_count: u32,
     /// Who set the current topic, when the server said.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub topic_set_by: Option<String>,
     /// Topic changes, oldest first. A change to the same text is not added twice.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub topic_history: Vec<TopicChange>,
     /// Mode letters without a parameter that are set on the channel, e.g. "nt".
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub channel_flags: String,
     /// Channel key (+k) and user limit (+l), when set.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub channel_key: Option<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub channel_limit: Option<String>,
     /// Ban list (+b) as the server reports it, plus changes seen in MODE lines.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub bans: Vec<BanEntry>,
     /// Except list (+e) and invite list (+I), kept the same way as the bans.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub excepts: Vec<BanEntry>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub invites: Vec<BanEntry>,
     /// Only in UI snapshots: how `messages` relates to what the UI already holds. "full" replaces
     /// the UI's list, "append" adds to it, "same" keeps it. Empty elsewhere.
