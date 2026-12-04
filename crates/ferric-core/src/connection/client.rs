@@ -1705,6 +1705,16 @@ async fn run_client_loops<R, W>(
                             msg.params.get(1).cloned().unwrap_or_default(),
                         )
                     };
+                    let prefs = fish_prefs.lock().map(|p| p.clone()).unwrap_or_default();
+                    let key_owned = if prefs.process_incoming && might_be_fish(&topic) {
+                        let keys = fish_keys.lock().await;
+                        let key_target = crate::text::strip_status_prefix(&chan, chantypes.as_deref()).to_lowercase();
+                        let active_fish_network = fish_network.lock().await.clone();
+                        find_fish_key(&keys, &config.network, &active_fish_network, &key_target).cloned()
+                    } else {
+                        None
+                    };
+                    let (topic, _, _) = reveal_fish_text(&topic, key_owned.as_deref(), &prefs);
                     // 332 has the server as prefix; only a TOPIC message names who set it.
                     let set_by = if msg.command == "332" {
                         None
@@ -2574,6 +2584,29 @@ mod cap_tests {
         assert_eq!(fish_command_parts("NOTICE bob :hi").unwrap().2, "hi");
         assert_eq!(fish_command_parts("TOPIC #c :new").unwrap().1, "#c");
         assert!(fish_command_parts("TOPIC #c").is_none());
+    }
+
+    #[test]
+    fn incoming_topic_decrypts_even_when_encrypt_topic_is_off() {
+        let key = "secret123";
+        let enc_topic = crate::FishCipher::new(key)
+            .encrypt("welcome to #my-chat")
+            .unwrap();
+        assert!(enc_topic.starts_with("+OK "));
+
+        let in_prefs = FishPrefs::default();
+        assert!(!in_prefs.encrypt_topic);
+        assert!(in_prefs.process_incoming);
+
+        let (plain, is_enc, _) = reveal_fish_text(&enc_topic, Some(key), &in_prefs);
+        assert!(is_enc);
+        assert_eq!(plain, "welcome to #my-chat");
+
+        let mut off_prefs = FishPrefs::default();
+        off_prefs.process_incoming = false;
+        let (raw, is_enc_off, _) = reveal_fish_text(&enc_topic, Some(key), &off_prefs);
+        assert!(!is_enc_off);
+        assert_eq!(raw, enc_topic);
     }
 }
 

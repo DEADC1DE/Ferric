@@ -3223,9 +3223,9 @@ fn write_notes(text: String, state: State<'_, Arc<AppSharedState>>) -> Result<()
 }
 
 /// Fetches an RSS or Atom feed text over HTTP/HTTPS, through the configured proxy when there is one.
-#[tauri::command]
-async fn fetch_rss_feed(
-    url: String,
+async fn fetch_public_text(
+    url: &str,
+    max_bytes: usize,
     proxy_kind: Option<String>,
     proxy_host: Option<String>,
     proxy_port: Option<u16>,
@@ -3235,10 +3235,10 @@ async fn fetch_rss_feed(
     if !url.starts_with("http://") && !url.starts_with("https://") {
         return Err("Invalid URL protocol, expected http or https".to_string());
     }
-    let parsed = reqwest::Url::parse(&url).map_err(|e| format!("Invalid URL: {e}"))?;
+    let parsed = reqwest::Url::parse(url).map_err(|e| format!("Invalid URL: {e}"))?;
     let host = parsed.host_str().ok_or_else(|| "URL has no host".to_string())?;
     if is_local_host(host) {
-        return Err("Feed host is a local or private address".to_string());
+        return Err("Host is a local or private address".to_string());
     }
     let proxy = build_proxy(proxy_kind, proxy_host, proxy_port, proxy_username)?;
     let password = proxy_password.filter(|p| !p.is_empty());
@@ -3246,32 +3246,61 @@ async fn fetch_rss_feed(
         let port = parsed.port_or_known_default().unwrap_or(80);
         let addrs: Vec<std::net::SocketAddr> = tokio::net::lookup_host((host, port))
             .await
-            .map_err(|e| format!("Failed to resolve feed host: {e}"))?
+            .map_err(|e| format!("Failed to resolve host: {e}"))?
             .collect();
         if addrs.iter().any(|a| is_local_host(&a.ip().to_string())) {
-            return Err("Feed host resolves to a local or private address".to_string());
+            return Err("Host resolves to a local or private address".to_string());
         }
         Some((host.to_string(), addrs))
     } else {
         None
     };
     let client = feed_client(proxy.as_ref(), password.as_deref(), pinned.as_ref())?;
-    let mut res = client.get(&url).send().await.map_err(|e| e.to_string())?;
+    let mut res = client.get(url).send().await.map_err(|e| e.to_string())?;
     if !res.status().is_success() {
         return Err(format!("HTTP error {}", res.status()));
     }
-    if res.content_length().is_some_and(|n| n > RSS_MAX_BYTES as u64) {
-        return Err(format!("Feed is larger than {} KiB", RSS_MAX_BYTES / 1024));
+    if res.content_length().is_some_and(|n| n > max_bytes as u64) {
+        return Err(format!("Response is larger than {} KiB", max_bytes / 1024));
     }
     // Read the body in chunks and stop at the limit, so a huge file cannot fill memory.
     let mut body: Vec<u8> = Vec::new();
     while let Some(chunk) = res.chunk().await.map_err(|e| e.to_string())? {
-        if body.len() + chunk.len() > RSS_MAX_BYTES {
-            return Err(format!("Feed is larger than {} KiB", RSS_MAX_BYTES / 1024));
+        if body.len() + chunk.len() > max_bytes {
+            return Err(format!("Response is larger than {} KiB", max_bytes / 1024));
         }
         body.extend_from_slice(&chunk);
     }
     Ok(String::from_utf8_lossy(&body).into_owned())
+}
+
+#[tauri::command]
+async fn fetch_rss_feed(
+    url: String,
+    proxy_kind: Option<String>,
+    proxy_host: Option<String>,
+    proxy_port: Option<u16>,
+    proxy_username: Option<String>,
+    proxy_password: Option<String>,
+) -> Result<String, String> {
+    fetch_public_text(&url, RSS_MAX_BYTES, proxy_kind, proxy_host, proxy_port, proxy_username, proxy_password).await
+}
+
+#[tauri::command]
+async fn lookup_local_ip(
+    host: String,
+    proxy_kind: Option<String>,
+    proxy_host: Option<String>,
+    proxy_port: Option<u16>,
+    proxy_username: Option<String>,
+    proxy_password: Option<String>,
+) -> Result<String, String> {
+    let trimmed = host.trim();
+    if trimmed.is_empty() || !trimmed.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-') {
+        return Err("Invalid lookup host".to_string());
+    }
+    let url = format!("https://{trimmed}");
+    fetch_public_text(&url, 4096, proxy_kind, proxy_host, proxy_port, proxy_username, proxy_password).await
 }
 
 /// Largest RSS feed that is read, in bytes.
@@ -3788,6 +3817,7 @@ async fn main() {
             export_language_template,
             write_notes,
             fetch_rss_feed,
+            lookup_local_ip,
             check_update,
             open_external_url
         ])

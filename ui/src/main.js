@@ -4588,6 +4588,17 @@ async function runReferencePopupAction(item, context) {
       if (item.key) saveAppOptions({ [item.key]: item.value });
       break;
     }
+    case "fish-cbc-flag": {
+      const target = fishTargetName(context);
+      if (context.network && target) {
+        const key = `${context.network}/${target.toLowerCase()}`;
+        const next = { ...(appOptions.fishDh1080Cbc || {}) };
+        if (item.value === false) next[key] = false;
+        else delete next[key];
+        saveAppOptions({ fishDh1080Cbc: next });
+      }
+      break;
+    }
     case "fish-style": saveAppOptions({ fishMarkStyle: item.value, fishMarkOut: true }); break;
     case "fish-show": await showFishKey(context); break;
     case "fish-set": await setFishKey(context); break;
@@ -4599,7 +4610,7 @@ async function runReferencePopupAction(item, context) {
     case "fish-ip-show": await showLocalIp(context); break;
     case "fish-open": await openFishModal(null); break;
     case "fish-about": if (context.network) pushStatusNotice(context.network, t("fish.about")); break;
-    case "dh1080": { const nick = context.fishTarget; if (isTauri && context.network && validIrcToken(nick)) { try { await invoke("start_dh1080", { network: context.network, nick, cbc: true }); } catch { pushStatusNotice(context.network, t("cmd.keyxFailed", { nick }), nick.toLowerCase()); } } break; }
+    case "dh1080": { const nick = context.fishTarget; if (isTauri && context.network && validIrcToken(nick)) { try { await invoke("start_dh1080", { network: context.network, nick, cbc: isDh1080CbcEnabled(context.network, nick) }); } catch { pushStatusNotice(context.network, t("cmd.keyxFailed", { nick }), nick.toLowerCase()); } } break; }
     case "close-network": await closeNetwork(context.network); break;
     case "notes": await openNotesModal(); break;
     case "ignore": addIgnoredNick(context.fishTarget); invalidateLog(); render(); break;
@@ -4627,7 +4638,14 @@ function filterPopupItems(list, modes) {
     .filter((item) => !item.needsPrefix || modes.includes(item.mode));
 }
 
-function currentFishOpts() {
+function isDh1080CbcEnabled(network, target) {
+  if (!network || !target) return true;
+  const map = appOptions.fishDh1080Cbc;
+  return !map || map[`${network}/${String(target).toLowerCase()}`] !== false;
+}
+
+function currentFishOpts(context = null) {
+  const target = context ? fishTargetName(context) : "";
   return {
     plainPrefix: typeof appOptions.fishPlainPrefix === "string" ? appOptions.fishPlainPrefix : "+p ",
     autoKeyx: appOptions.queryAutoKeyx !== false,
@@ -4641,6 +4659,7 @@ function currentFishOpts() {
     encryptNotice: !!appOptions.fishEncryptNotice,
     encryptAction: !!appOptions.fishEncryptAction,
     encryptTopic: !!appOptions.fishEncryptTopic,
+    dh1080Cbc: context ? isDh1080CbcEnabled(context.network, target) : true,
   };
 }
 
@@ -4743,8 +4762,16 @@ async function refreshLocalIp(announce) {
   const host = String(appOptions.localLookupWebsite || "icanhazip.com").trim().replace(/^https?:\/\//, "").split("/")[0];
   if (!/^[A-Za-z0-9.-]+$/.test(host)) return "";
   try {
-    const response = await fetch(`https://${host}`, { cache: "no-store" });
-    const ip = ipv4In(await response.text());
+    let body = "";
+    if (isTauri && invoke) {
+      const proxy = proxyConnectArgs();
+      if (proxy.error) throw new Error(proxy.error);
+      body = await invoke("lookup_local_ip", { host, ...proxy.args });
+    } else {
+      const response = await fetch(`https://${host}`, { cache: "no-store" });
+      body = await response.text();
+    }
+    const ip = ipv4In(body);
     if (!ip) throw new Error("no address");
     saveAppOptions({ localIpAddress: ip });
     return ip;
@@ -4782,7 +4809,7 @@ async function showLocalIp(context) {
 function showReferencePopup(menu, kind, context, x, y) {
   const modes = kind === "nicklist" ? prefixModesFor(context.network) : [];
   const source = kind === "fishbar"
-    ? fishMenuItems(t, currentFishOpts(), fishMenuTarget(context, context.fishKind || "menu"))
+    ? fishMenuItems(t, currentFishOpts(context), fishMenuTarget(context, context.fishKind || "menu"))
     : REFERENCE_POPUPS[kind];
   if (!source) return false;
   // Hide OWNER/PROTECT when the network's PREFIX has no such letter.
@@ -4792,7 +4819,7 @@ function showReferencePopup(menu, kind, context, x, y) {
   const flyouts = new Map();
   const entryHtml = (item) => {
     if (item.fishMenu) {
-      item = { labelKey: "pop.fish", children: fishMenuItems(t, currentFishOpts(), fishMenuTarget(context, item.fishMenu)) };
+      item = { labelKey: "pop.fish", children: fishMenuItems(t, currentFishOpts(context), fishMenuTarget(context, item.fishMenu)) };
     }
     if (item.separator) return '<div class="context-menu-separator"></div>';
     if (item.heading || item.headingKey) return `<div class="context-menu-heading">${escapeHtml(item.headingKey ? t(item.headingKey) : item.heading)}</div>`;

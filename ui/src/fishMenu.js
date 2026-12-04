@@ -16,6 +16,7 @@ export const FISH_MENU_DEFAULTS = {
   encryptNotice: false,
   encryptAction: false,
   encryptTopic: false,
+  dh1080Cbc: true,
 };
 
 function stateOf(t, on) {
@@ -53,15 +54,18 @@ export function fishMenuItems(t, opts, target) {
   const name = target?.name || "";
   const items = [];
   if (name) {
+    if (target.kind === "query" || target.kind === "nick") {
+      items.push(
+        { label: t("pop.dh1080KeyXchange"), action: "dh1080" },
+        { separator: true },
+      );
+    }
     items.push(
       { label: t("fish.showKey"), action: "fish-show" },
       { label: t("fish.setKey"), action: "fish-set" },
       { label: t("fish.setKeyUtf8"), action: "fish-set" },
       { label: t("fish.removeKey"), action: "fish-remove" },
     );
-    if (target.kind === "query" || target.kind === "nick") {
-      items.push({ label: t("pop.dh1080KeyXchange"), action: "dh1080" });
-    }
     if (target.kind === "nick" && target.channel) {
       items.push({ label: t("fish.sameKey", { channel: target.channel }), action: "fish-same" });
     }
@@ -116,6 +120,14 @@ export function fishMenuItems(t, opts, target) {
         { label: t("fish.openIni"), action: "fish-open" },
         { label: t("fish.about"), action: "fish-about" },
         flag(t, t("fish.topic"), o.encryptTopic, "fishEncryptTopic"),
+        ...(target?.kind === "query" ? [{
+          label: withState(t, t("fish.cbcKeyx"), o.dh1080Cbc !== false),
+          children: enableDisable(
+            t,
+            { action: "fish-cbc-flag", value: true },
+            { action: "fish-cbc-flag", value: false },
+          ),
+        }] : []),
       ],
     },
   );

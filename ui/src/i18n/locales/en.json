@@ -1064,6 +1064,7 @@
     "fish.notice": "Encrypt NOTICE",
     "fish.action": "Encrypt ACTION",
     "fish.topic": "Encrypt TOPIC",
+    "fish.cbcKeyx": "CBC key exchange",
     "fish.openIni": "Open blow.ini",
     "fish.about": "FiSH 10 - based on FiSH 1.30 by RXD",
     "fish.prefixAsk": "Enter new plain-prefix:",
