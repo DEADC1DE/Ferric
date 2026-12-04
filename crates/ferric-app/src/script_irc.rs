@@ -245,7 +245,7 @@ async fn send_one(
             let Some(raw) = other.line() else {
                 return Err("internal: no line for this IRC effect".into());
             };
-            client.send_raw(&raw)?;
+            client.send_irc_line(&raw).await?;
         }
     }
     Ok(())

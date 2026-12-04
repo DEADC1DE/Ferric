@@ -13,6 +13,211 @@ use crate::debuglog::{DebugLog, Trace};
 use crate::crypto::fish::FishCipher;
 use crate::protocol::{IrcMessage, IrcPrefix};
 
+fn default_true() -> bool {
+    true
+}
+
+fn default_plain_prefix() -> String {
+    "+p ".to_string()
+}
+
+/// FiSH 10 switches from the menu. Defaults match fish_10: encrypt messages, leave
+/// NOTICE, ACTION and TOPIC in the clear, plain-prefix `+p `.
+#[derive(Clone, Debug, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FishPrefs {
+    #[serde(default = "default_true")]
+    pub process_outgoing: bool,
+    #[serde(default = "default_true")]
+    pub process_incoming: bool,
+    #[serde(default)]
+    pub encrypt_notice: bool,
+    #[serde(default)]
+    pub encrypt_action: bool,
+    #[serde(default)]
+    pub encrypt_topic: bool,
+    #[serde(default = "default_plain_prefix")]
+    pub plain_prefix: String,
+    /// 0 off, 1 suffix, 2 prefix. Incoming decrypted lines only.
+    #[serde(default)]
+    pub mark_incoming: u8,
+    #[serde(default)]
+    pub nick_track: bool,
+}
+
+impl Default for FishPrefs {
+    fn default() -> Self {
+        Self {
+            process_outgoing: true,
+            process_incoming: true,
+            encrypt_notice: false,
+            encrypt_action: false,
+            encrypt_topic: false,
+            plain_prefix: default_plain_prefix(),
+            mark_incoming: 0,
+            nick_track: false,
+        }
+    }
+}
+
+impl FishPrefs {
+    pub fn normalized(mut self) -> Self {
+        self.plain_prefix = self
+            .plain_prefix
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(32)
+            .collect();
+        if self.mark_incoming > 2 {
+            self.mark_incoming = 0;
+        }
+        self
+    }
+}
+
+/// The mark FiSH 10 draws on a decrypted line: bold, color 12, a middle dot.
+const FISH_MARK: &str = "\u{2}\u{3}12·\u{3}\u{2}";
+
+struct PreparedSend {
+    wire: String,
+    echo: String,
+    key: Option<String>,
+    encrypted: bool,
+}
+
+fn action_inner(text: &str) -> Option<&str> {
+    let rest = text.strip_prefix("\u{1}ACTION ")?;
+    let inner = rest.strip_suffix('\u{1}')?;
+    if inner.contains('\u{1}') {
+        return None;
+    }
+    Some(inner)
+}
+
+fn looks_encrypted(text: &str) -> bool {
+    let trimmed = text.trim_start();
+    trimmed.starts_with("+OK") || trimmed.starts_with("mcps ")
+}
+
+fn wants_encryption(verb: &str, text: &str, prefs: &FishPrefs) -> bool {
+    if !prefs.process_outgoing {
+        return false;
+    }
+    if verb.eq_ignore_ascii_case("NOTICE") && (!prefs.encrypt_notice || text.starts_with("DH")) {
+        return false;
+    }
+    if verb.eq_ignore_ascii_case("TOPIC") && !prefs.encrypt_topic {
+        return false;
+    }
+    if text.starts_with('\u{1}') {
+        return action_inner(text).is_some() && prefs.encrypt_action;
+    }
+    true
+}
+
+/// The body that goes on the wire, the text to show locally, and the key still to apply.
+fn prepare_outgoing(verb: &str, text: &str, key: Option<&str>, prefs: &FishPrefs) -> Result<PreparedSend, String> {
+    let inner = action_inner(text);
+    let visible = inner.unwrap_or(text);
+    if !prefs.plain_prefix.is_empty() && visible.starts_with(prefs.plain_prefix.as_str()) {
+        let stripped = &visible[prefs.plain_prefix.len()..];
+        let wire = match inner {
+            Some(_) => format!("\u{1}ACTION {stripped}\u{1}"),
+            None => stripped.to_string(),
+        };
+        return Ok(PreparedSend { echo: wire.clone(), wire, key: None, encrypted: false });
+    }
+    let encrypt = key.is_some() && wants_encryption(verb, text, prefs);
+    if encrypt && inner.is_some() {
+        let enc = FishCipher::new(key.unwrap()).encrypt(inner.unwrap())?;
+        return Ok(PreparedSend {
+            echo: text.to_string(),
+            wire: format!("\u{1}ACTION {enc}\u{1}"),
+            key: None,
+            encrypted: true,
+        });
+    }
+    Ok(PreparedSend {
+        wire: text.to_string(),
+        echo: text.to_string(),
+        key: if encrypt { key.map(str::to_string) } else { None },
+        encrypted: encrypt,
+    })
+}
+
+fn stamp_mark(text: String, prefs: &FishPrefs) -> String {
+    match prefs.mark_incoming {
+        1 => format!("{text}{FISH_MARK}"),
+        2 => format!("{FISH_MARK}{text}"),
+        _ => text,
+    }
+}
+
+/// Decrypts a PRIVMSG or NOTICE body and strips a CTCP ACTION frame.
+/// `force_action` is true when the line was an action before decryption.
+fn reveal_fish_text(text: &str, key: Option<&str>, prefs: &FishPrefs) -> (String, bool, bool) {
+    if !prefs.process_incoming {
+        return match action_inner(text) {
+            Some(inner) => (inner.to_string(), false, true),
+            None => (text.to_string(), false, false),
+        };
+    }
+    let mut display = text.to_string();
+    let mut encrypted = false;
+    let mut action = false;
+    if let Some(inner) = action_inner(text) {
+        if looks_encrypted(inner) {
+            if let Some(k) = key {
+                if let Ok(dec) = FishCipher::new(k).decrypt(inner.trim_start()) {
+                    display = ansi_to_irc(&dec);
+                    encrypted = true;
+                    action = true;
+                }
+            }
+        }
+    }
+    if !encrypted && looks_encrypted(text) {
+        if let Some(k) = key {
+            if let Ok(dec) = FishCipher::new(k).decrypt(text.trim_start()) {
+                display = ansi_to_irc(&dec);
+                encrypted = true;
+            }
+        }
+    }
+    if !action {
+        if let Some(inner) = action_inner(&display) {
+            action = true;
+            display = inner.to_string();
+        }
+    }
+    if encrypted {
+        display = stamp_mark(display, prefs);
+    }
+    (display, encrypted, action)
+}
+
+fn might_be_fish(text: &str) -> bool {
+    if looks_encrypted(text) {
+        return true;
+    }
+    action_inner(text).is_some_and(looks_encrypted)
+}
+
+/// NOTICE and TOPIC lines the FiSH switches apply to. Anything else is sent unchanged.
+pub(crate) fn fish_command_parts(line: &str) -> Option<(&str, &str, &str)> {
+    let line = line.trim_start();
+    let (verb, rest) = line.split_once(' ')?;
+    if !verb.eq_ignore_ascii_case("NOTICE") && !verb.eq_ignore_ascii_case("TOPIC") {
+        return None;
+    }
+    let (target, text) = rest.trim_start().split_once(" :")?;
+    let target = target.split_whitespace().next()?;
+    if target.is_empty() || text.contains(['\r', '\n', '\0']) {
+        return None;
+    }
+    Some((verb, target, text))
+}
+
 /// `user@host` of a prefix when the server gave both parts.
 fn address_of(p: &IrcPrefix) -> Option<String> {
     match (&p.user, &p.host) {
@@ -310,6 +515,8 @@ pub struct IrcClient {
     writer_tx: Option<mpsc::Sender<String>>,
     fish_keys: Arc<Mutex<std::collections::HashMap<String, String>>>,
     fish_network: Arc<Mutex<String>>,
+    /// Shared with the app, so a menu change reaches a connection that is already open.
+    fish_prefs: Arc<std::sync::Mutex<FishPrefs>>,
     /// Our nick as the server knows it: starts as the configured nick, updated from 001 and NICK.
     own_nick: Arc<std::sync::Mutex<String>>,
     /// Proxy and its password. Memory only; `connect` takes it, so the password
@@ -555,6 +762,7 @@ impl IrcClient {
             writer_tx: None,
             fish_keys: Arc::new(Mutex::new(std::collections::HashMap::new())),
             fish_network: Arc::new(Mutex::new(fish_network)),
+            fish_prefs: Arc::new(std::sync::Mutex::new(FishPrefs::default())),
             own_nick,
             proxy: None,
             debug_log: None,
@@ -568,6 +776,11 @@ impl IrcClient {
     /// Write the connect steps of the next `connect` to this log. The log has no secret fields.
     pub fn set_debug_log(&mut self, log: Option<Arc<DebugLog>>) {
         self.debug_log = log;
+    }
+
+    /// Use the app's FiSH switches. Call it before `connect`, so the read loop shares them.
+    pub fn use_fish_prefs(&mut self, prefs: Arc<std::sync::Mutex<FishPrefs>>) {
+        self.fish_prefs = prefs;
     }
 
     /// Replaces the 20 second limit for DNS, TCP and TLS together.
@@ -645,6 +858,7 @@ impl IrcClient {
             .ok_or_else(|| "Connection was already started".to_string())?;
         let fish_keys = Arc::clone(&self.fish_keys);
         let fish_network = Arc::clone(&self.fish_network);
+        let fish_prefs = Arc::clone(&self.fish_prefs);
         let own_nick = Arc::clone(&self.own_nick);
 
         // Lines waiting for the socket. A full queue means the server has stopped reading: a send
@@ -726,6 +940,7 @@ impl IrcClient {
                         event_tx,
                         fish_keys,
                         fish_network,
+                        fish_prefs,
                         own_nick,
                         trace,
                     )
@@ -742,6 +957,7 @@ impl IrcClient {
                         event_tx,
                         fish_keys,
                         fish_network,
+                        fish_prefs,
                         own_nick,
                         trace,
                     )
@@ -779,17 +995,30 @@ impl IrcClient {
     }
 
     async fn send_text(&self, verb: &str, target: &str, text: &str) -> Result<(String, bool), String> {
+        let prefs = self.fish_prefs.lock().map(|p| p.clone()).unwrap_or_default();
         let network = self.fish_network.lock().await.clone();
-        let keys = self.fish_keys.lock().await;
-        let key_opt = find_fish_key(&keys, &self.config.network, &network, target);
-        let is_enc = key_opt.is_some();
-        let lines = build_message_lines(verb, target, text, key_opt.map(String::as_str))?;
-        drop(keys);
+        let key_owned = {
+            let keys = self.fish_keys.lock().await;
+            find_fish_key(&keys, &self.config.network, &network, target).cloned()
+        };
+        let prepared = prepare_outgoing(verb, text, key_owned.as_deref(), &prefs)
+            .map_err(|_| "FiSH encryption failed; message was not sent".to_string())?;
+        let lines = build_message_lines(verb, target, &prepared.wire, prepared.key.as_deref())?;
 
         for line in &lines {
             self.send_raw(line)?;
         }
-        Ok((text.to_string(), is_enc))
+        Ok((prepared.echo, prepared.encrypted))
+    }
+
+    /// Sends one IRC line. NOTICE and TOPIC go through the FiSH switches; every other line is raw.
+    pub async fn send_irc_line(&self, line: &str) -> Result<(), String> {
+        if let Some((verb, target, text)) = fish_command_parts(line) {
+            self.send_text(verb, target, text).await?;
+            Ok(())
+        } else {
+            self.send_raw(line)
+        }
     }
 
     pub fn send_raw(&self, line: &str) -> Result<(), String> {
@@ -986,6 +1215,7 @@ async fn run_client_loops<R, W>(
     event_tx: mpsc::Sender<IrcEvent>,
     fish_keys: Arc<Mutex<std::collections::HashMap<String, String>>>,
     fish_network: Arc<Mutex<String>>,
+    fish_prefs: Arc<std::sync::Mutex<FishPrefs>>,
     own_nick: Arc<std::sync::Mutex<String>>,
     trace: Trace,
 ) where
@@ -1338,14 +1568,9 @@ async fn run_client_loops<R, W>(
                         let sender_address = msg.prefix.as_ref().and_then(address_of);
                         let is_notice = msg.command == "NOTICE";
 
-                        let mut is_action = false;
-                        let mut display_text = text.clone();
-
-                        // Check FiSH encryption
-                        let mut is_encrypted = false;
-                        let trimmed_wire = display_text.trim_start();
-                        if trimmed_wire.starts_with("+OK") || trimmed_wire.starts_with("mcps ") {
-                            // Only a line that may be encrypted needs the keys; plain text takes no lock.
+                        let prefs = fish_prefs.lock().map(|p| p.clone()).unwrap_or_default();
+                        // Only a line that may be encrypted needs the keys; plain text takes no lock.
+                        let key_owned = if prefs.process_incoming && might_be_fish(&text) {
                             let keys = fish_keys.lock().await;
                             let own = own_nick.lock().map(|n| n.clone()).unwrap_or_default();
                             let clean_target = crate::text::strip_status_prefix(target, chantypes.as_deref());
@@ -1359,22 +1584,11 @@ async fn run_client_loops<R, W>(
                                 sender.to_lowercase()
                             };
                             let active_fish_network = fish_network.lock().await.clone();
-                            let key_opt = find_fish_key(&keys, &config.network, &active_fish_network, &key_target);
-                            if let Some(k) = key_opt {
-                                let cipher = FishCipher::new(k);
-                                if let Ok(dec) = cipher.decrypt(trimmed_wire) {
-                                    // Decrypted text can carry ANSI colours too (bots send them under FiSH).
-                                    display_text = ansi_to_irc(&dec);
-                                    is_encrypted = true;
-                                }
-                            }
-                        }
-
-                        // CTCP ACTION, checked after decryption: an encrypted action has its frame inside the cipher text.
-                        if display_text.starts_with("\x01ACTION ") && display_text.ends_with('\x01') {
-                            is_action = true;
-                            display_text = display_text[8..display_text.len() - 1].to_string();
-                        }
+                            find_fish_key(&keys, &config.network, &active_fish_network, &key_target).cloned()
+                        } else {
+                            None
+                        };
+                        let (display_text, is_encrypted, is_action) = reveal_fish_text(&text, key_owned.as_deref(), &prefs);
 
                         let spans = Vec::new();
 
@@ -2239,7 +2453,11 @@ mod reply_tests {
 
 #[cfg(test)]
 mod cap_tests {
-    use super::{base64_encode, capabilities_to_request, is_own_echo, sasl_chunks};
+    use super::{
+        base64_encode, capabilities_to_request, fish_command_parts, is_own_echo, prepare_outgoing,
+        reveal_fish_text, sasl_chunks, FishPrefs, FISH_MARK,
+    };
+    use crate::crypto::fish::FishCipher;
     use std::collections::HashSet;
 
     #[test]
@@ -2282,6 +2500,80 @@ mod cap_tests {
         let enabled: HashSet<String> = ["server-time".to_string()].into();
         assert_eq!(capabilities_to_request(&offered, &enabled, false), vec!["multi-prefix"]);
         assert_eq!(capabilities_to_request(&offered, &enabled, true), vec!["multi-prefix", "sasl"]);
+    }
+
+    #[test]
+    fn fish_defaults_leave_actions_notices_and_topics_clear() {
+        let prefs = FishPrefs::default();
+        let key = Some("secret123");
+        let action = prepare_outgoing("PRIVMSG", "\u{1}ACTION hi\u{1}", key, &prefs).unwrap();
+        assert!(!action.encrypted);
+        assert_eq!(action.wire, "\u{1}ACTION hi\u{1}");
+        let notice = prepare_outgoing("NOTICE", "hello", key, &prefs).unwrap();
+        assert!(!notice.encrypted);
+        let topic = prepare_outgoing("TOPIC", "hello", key, &prefs).unwrap();
+        assert!(!topic.encrypted);
+        let msg = prepare_outgoing("PRIVMSG", "hello", key, &prefs).unwrap();
+        assert!(msg.encrypted);
+        assert_eq!(msg.key.as_deref(), key);
+    }
+
+    #[test]
+    fn fish_plain_prefix_strips_and_skips_the_key() {
+        let prefs = FishPrefs::default();
+        let out = prepare_outgoing("PRIVMSG", "+p hello", Some("secret123"), &prefs).unwrap();
+        assert!(!out.encrypted);
+        assert_eq!(out.wire, "hello");
+        assert!(out.key.is_none());
+    }
+
+    #[test]
+    fn fish_action_on_wraps_the_ciphertext() {
+        let mut prefs = FishPrefs::default();
+        prefs.encrypt_action = true;
+        let out = prepare_outgoing("PRIVMSG", "\u{1}ACTION hi\u{1}", Some("secret123"), &prefs).unwrap();
+        assert!(out.encrypted);
+        assert!(out.wire.starts_with("\u{1}ACTION +OK "));
+        assert!(out.wire.ends_with('\u{1}'));
+        assert_eq!(out.echo, "\u{1}ACTION hi\u{1}");
+        assert!(out.key.is_none());
+    }
+
+    #[test]
+    fn fish_notice_starting_with_dh_stays_clear() {
+        let mut prefs = FishPrefs::default();
+        prefs.encrypt_notice = true;
+        let out = prepare_outgoing("NOTICE", "DH1080_INIT abc", Some("secret123"), &prefs).unwrap();
+        assert!(!out.encrypted);
+    }
+
+    #[test]
+    fn fish_incoming_mark_and_action_frame() {
+        let cipher = FishCipher::new("secret123");
+        let enc = cipher.encrypt("hi").unwrap();
+        let mut prefs = FishPrefs::default();
+        prefs.mark_incoming = 2;
+        let (text, encrypted, action) = reveal_fish_text(&enc, Some("secret123"), &prefs);
+        assert!(encrypted);
+        assert!(!action);
+        assert!(text.starts_with(FISH_MARK));
+        assert!(text.ends_with("hi"));
+        let wrapped = format!("\u{1}ACTION {enc}\u{1}");
+        let (inner, encrypted, action) = reveal_fish_text(&wrapped, Some("secret123"), &prefs);
+        assert!(encrypted && action);
+        assert!(inner.contains("hi"));
+        prefs.process_incoming = false;
+        let (raw, encrypted, _) = reveal_fish_text(&enc, Some("secret123"), &prefs);
+        assert!(!encrypted);
+        assert_eq!(raw, enc);
+    }
+
+    #[test]
+    fn fish_command_parts_take_notice_and_topic_only() {
+        assert!(fish_command_parts("PRIVMSG #c :hi").is_none());
+        assert_eq!(fish_command_parts("NOTICE bob :hi").unwrap().2, "hi");
+        assert_eq!(fish_command_parts("TOPIC #c :new").unwrap().1, "#c");
+        assert!(fish_command_parts("TOPIC #c").is_none());
     }
 }
 

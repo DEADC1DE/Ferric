@@ -2,9 +2,11 @@ import { unlockServers } from "./serverStore.js";
 import { t, tp, has, applyI18n, setLanguage, getLanguage, getLanguageChoice, getAvailableLanguages, onLanguageChange, translateBackend, formatDateTime, formatTime, validateLocale, registerLocale, unregisterLocale, languageTemplate } from "./i18n/index.js";
 import { askText } from "./textPrompt.js";
 import { renderSpansToHtml, parseIrcToHtml, sliceRawIrcText, sliceSpansToRawIrc, escapeHtml, IRC_COLORS } from "./utils/ircColors.js";
-import { listedBuffers, networkTitle, reconcileHistoryLog, setBoundedCache, trimTopRows, updateSidebarInPlace, updateSwitchbarInPlace } from "./utils/logReconcile.js";
+import { listedBuffers, networkTitle, setBoundedCache, updateSidebarInPlace, updateSwitchbarInPlace } from "./utils/logReconcile.js";
+import { buildOffsets, rowAt, windowRange } from "./utils/logWindow.js";
 import { applyRemoteGuiPreference, createVisibilitySyncGate, effectiveRssMode, resolveRemoteGuiFlag, resolveUiStylePreference } from "./utils/remoteGui.js";
 import { fetchScriptMenuNodes, renderScriptMenuNodes, bindScriptMenuItems, runScriptMenuNode } from "./scriptMenus.js";
+import { fishMenuItems, outgoingMark } from "./fishMenu.js";
 import { icons } from "./icons.js";
 import { openChannelCentral, closeChannelCentral, refreshChannelCentral, redrawChannelCentral, channelCentralTarget } from "./channelCentral.js";
 import { initScriptDialog, isScriptDialogOpen, getOpenScriptDialogTarget, refreshOpenScriptDialog, closeOpenScriptDialog } from "./scriptDialog.js";
@@ -553,14 +555,12 @@ function setText(el, value) {
 
 function invalidateLog() {
   rendered.log = null;
-  tailCacheEpoch += 1;
-  tailHtmlCache.clear();
 }
 
 function clearRowCaches() {
   rowHtmlCache.clear();
-  tailCacheEpoch += 1;
-  tailHtmlCache.clear();
+  logWin.heightBySig.clear();
+  rendered.log = null;
 }
 
 function parseFishKey(value) {
@@ -638,6 +638,7 @@ function mountAppShell() {
           <button type="button" role="menuitem" data-menu-action="open-fish" data-i18n="menu.fish">FiSH key manager…</button>
         </div>
       </details>
+      <button type="button" class="menu-fish" id="btn-menu-fish" data-i18n="menu.fishTop">FiSH</button>
     </header>
 
     <div class="app-toolbar main-toolbar" role="toolbar" aria-label="IRC actions" data-i18n-aria-label="tb.aria">
@@ -1168,6 +1169,26 @@ function attachStaticHandlers() {
   });
   bindLogFind();
 
+  document.getElementById("btn-menu-fish")?.addEventListener("click", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    document.querySelectorAll(".menu-dropdown[open]").forEach((el) => { el.open = false; });
+    const menu = document.getElementById("context-menu");
+    if (!menu) return;
+    const net = state.networks[state.active_network];
+    const buf = net ? net.buffers[net.active_buffer] : null;
+    const fishKind = !buf || buf.name.toLowerCase() === "status" ? "menu" : buf.is_channel ? "channel" : "query";
+    const rect = event.currentTarget.getBoundingClientRect();
+    showReferencePopup(menu, "fishbar", {
+      network: net?.id || "",
+      channel: buf?.is_channel ? buf.name : "",
+      nick: fishKind === "query" ? buf.name : "",
+      nicks: [],
+      fishTarget: fishKind === "menu" ? "" : buf.name,
+      fishKind,
+    }, rect.left, rect.bottom + 1);
+  });
+
   document.querySelectorAll("[data-menu-action]").forEach((item) => {
     item.addEventListener("click", () => {
       const menu = item.closest("details");
@@ -1295,6 +1316,7 @@ function attachStaticHandlers() {
             return;
           }
           if (await invoke("connect_remembered", { network: net.id })) {
+            pushStatusNotice(net.id, t("connect.started", { target: net.server || net.id }));
             await syncFromBackend();
             return;
           }
@@ -1656,13 +1678,6 @@ function markSwitchFor(bufKey, name) {
   const s = frontendPerf.pendingSwitch;
   if (s && s.key === String(bufKey).toLowerCase()) markSwitch(s, name);
 }
-function countFillStep(bufKey, ms) {
-  const s = frontendPerf.pendingSwitch;
-  if (!s || s.key !== String(bufKey).toLowerCase()) return;
-  s.fill.steps++;
-  s.fill.workMs += ms;
-  s.fill.maxStepMs = Math.max(s.fill.maxStepMs, ms);
-}
 
 // The observer delivers entries late, so the switch pending at delivery is not always the one the task ran in.
 // A task counts for a switch only when it started after the click; a task still running at the click is kept as preClickMs.
@@ -1707,8 +1722,6 @@ function markSwitchHistoryDone(pending) {
 function tryFinishSwitch() {
   const s = frontendPerf.pendingSwitch;
   if (!s || !s.historyDone) return;
-  const cur = rendered.log;
-  if (cur && typeof cur === "object" && cur.drawnFrom > 0) return;
   // Long tasks still queued in the observer belong to this switch.
   if (longTaskObserver) handleLongTasks(longTaskObserver.takeRecords());
   frontendPerf.pendingSwitch = null;
@@ -1721,7 +1734,7 @@ function tryFinishSwitch() {
   frontendPerf.maxSwitchMs = Math.max(frontendPerf.maxSwitchMs, total);
   markSwitch(s, "top");
   if (!frontendPerf.slowestSwitch || total > frontendPerf.slowestSwitch.totalMs) {
-    frontendPerf.slowestSwitch = { label: s.label, totalMs: total, marks: s.marks, longTasks: s.longTaskList.slice(0, 3), fill: s.fill, preClickMs: s.preClickMs };
+    frontendPerf.slowestSwitch = { label: s.label, totalMs: total, marks: s.marks, longTasks: s.longTaskList.slice(0, 3), preClickMs: s.preClickMs };
   }
 }
 
@@ -1869,24 +1882,8 @@ async function loadBufferHistory(networkId, key) {
     const changed = buf.messages.length !== before.length
       || (buf.messages[0] && before[0] && buf.messages[0].id !== before[0].id);
     if (!changed) return;
-    // Reconcile against what is already in #messages-log so opening a channel never wipes and
-    // rebuilds the visible tail rows a second time when full scrollback arrives from the backend.
-    const bufKey = `${networkId}/${buf.name}`;
-    const logEl = document.getElementById("messages-log");
-    const wasAtBottom = !logEl || logEl.scrollHeight - logEl.scrollTop - logEl.clientHeight < 80;
-    const plan = reconcileHistoryLog(rendered.log, bufKey, buf.messages, rowSig);
-    const clockKey = rendered.log?.clockKey;
-    if (plan.action === "keep") {
-      rendered.log = { ...plan.nextLog, clockKey };
-      if (plan.needFill) scheduleLogFill(bufKey, wasAtBottom);
-    } else if (plan.action === "append") {
-      rendered.log = { ...plan.nextLog, clockKey };
-      render();
-      if (plan.needFill) scheduleLogFill(bufKey, wasAtBottom);
-    } else {
-      invalidateLog();
-      render();
-    }
+    // The log keeps the rows at the view and its place in the scrollback (see syncLogWindow).
+    render();
   } catch (err) {
     console.warn("get_buffer_history failed:", err);
   }
@@ -2131,7 +2128,7 @@ async function syncOnce() {
   }
 }
 
-const logFind = { index: 0, case: false, word: false, re: false };
+const logFind = { index: 0, case: false, word: false, re: false, matches: [] };
 
 function isLogFindOpen() {
   const bar = document.getElementById("log-find");
@@ -2160,13 +2157,87 @@ function openLogFind() {
   refreshLogFind(true);
 }
 
-function refreshLogFind(resetIndex) {
+// Hits of the query in one text: [start, end] pairs, whole words only when the option asks.
+function logFindHits(raw, query, pattern) {
+  const hits = [];
+  if (pattern) {
+    pattern.lastIndex = 0;
+    let match;
+    while ((match = pattern.exec(raw))) {
+      const at = match.index;
+      hits.push([at, at + match[0].length]);
+      if (match[0].length === 0) pattern.lastIndex = at + 1;
+    }
+  } else {
+    const needle = logFind.case ? query : query.toLocaleLowerCase();
+    const hay = logFind.case ? raw : raw.toLocaleLowerCase();
+    let from = 0;
+    while (from <= hay.length - needle.length) {
+      const at = hay.indexOf(needle, from);
+      if (at < 0) break;
+      hits.push([at, at + needle.length]);
+      from = at + Math.max(needle.length, 1);
+    }
+  }
+  if (!logFind.word) return hits;
+  return hits.filter(([at, end]) => {
+    const left = at === 0 || !/[\p{L}\p{N}_]/u.test(raw[at - 1]);
+    const right = end === raw.length || !/[\p{L}\p{N}_]/u.test(raw[end]);
+    return left && right;
+  });
+}
+
+// What a row shows for a message, without IRC colour and style codes, for the find.
+function logFindText(msg) {
+  const body = msg.event ? eventText(msg) : `${msg.sender} ${msg.text || ""}`;
+  return body.replace(/\x03(\d{1,2}(,\d{1,2})?)?|[\x02\x0f\x11\x16\x1d\x1e\x1f]/g, "");
+}
+
+// Every hit in the buffer, not only in the rows in the DOM: { idx, at, end } per hit, in message order.
+function logFindMatches(query, pattern, msgs) {
+  const out = [];
+  const hidden = hiddenMessages(msgs);
+  msgs.forEach((msg, idx) => {
+    if (hidden[idx]) return;
+    for (const [at, end] of logFindHits(logFindText(msg), query, pattern)) out.push({ idx, at, end });
+  });
+  return out;
+}
+
+// Ranges of the hits in the text nodes of one row, in order.
+function logFindRanges(el, query, pattern) {
+  const ranges = [];
+  const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  let node;
+  while ((node = walker.nextNode())) {
+    for (const [at, end] of logFindHits(node.nodeValue || "", query, pattern)) {
+      const range = document.createRange();
+      range.setStart(node, at);
+      range.setEnd(node, end);
+      ranges.push(range);
+    }
+  }
+  return ranges;
+}
+
+// Brings the row of a message into view when it is not, with the window moved to it.
+function revealLogIndex(log, idx) {
+  const offsets = logWin.offsets;
+  const buf = logActiveBuffer();
+  if (!offsets || !buf || idx + 1 >= offsets.length) return;
+  const top = offsets[idx];
+  const bottom = offsets[idx + 1];
+  if (top >= log.scrollTop && bottom <= log.scrollTop + log.clientHeight) return;
+  log.scrollTop = Math.max(0, top - log.clientHeight / 3);
+  syncLogWindow(log, buf.messages, logWin.key);
+}
+
+function refreshLogFind(resetIndex, reveal = true) {
   const log = document.getElementById("messages-log");
   const input = document.getElementById("log-find-input");
   const count = document.getElementById("log-find-count");
   if (!log || !input) return;
   const query = input.value;
-  const ranges = [];
   let pattern = null;
   if (logFind.re && query) {
     try {
@@ -2176,59 +2247,34 @@ function refreshLogFind(resetIndex) {
     }
   }
   input.classList.toggle("is-bad", pattern === false);
-  if (query && pattern !== false) {
-    const needle = logFind.case ? query : query.toLocaleLowerCase();
-    const walker = document.createTreeWalker(log, NodeFilter.SHOW_TEXT);
-    let node;
-    while ((node = walker.nextNode())) {
-      const raw = node.nodeValue || "";
-      const hits = [];
-      if (pattern) {
-        pattern.lastIndex = 0;
-        let match;
-        while ((match = pattern.exec(raw))) {
-          const at = match.index;
-          const end = at + match[0].length;
-          hits.push([at, end]);
-          if (match[0].length === 0) pattern.lastIndex = at + 1;
-        }
-      } else {
-        const hay = logFind.case ? raw : raw.toLocaleLowerCase();
-        let from = 0;
-        while (from <= hay.length - needle.length) {
-          const at = hay.indexOf(needle, from);
-          if (at < 0) break;
-          hits.push([at, at + needle.length]);
-          from = at + Math.max(needle.length, 1);
-        }
-      }
-      for (const [at, end] of hits) {
-        const left = at === 0 || !/[\p{L}\p{N}_]/u.test(raw[at - 1]);
-        const right = end === raw.length || !/[\p{L}\p{N}_]/u.test(raw[end]);
-        if (logFind.word && (!left || !right)) continue;
-        const range = document.createRange();
-        range.setStart(node, at);
-        range.setEnd(node, end);
-        ranges.push(range);
-      }
-    }
+  const buf = logActiveBuffer();
+  const matches = query && pattern !== false && buf ? logFindMatches(query, pattern, buf.messages) : [];
+  logFind.matches = matches;
+  if (resetIndex || logFind.index >= matches.length) logFind.index = 0;
+  if (count) count.textContent = query ? `${matches.length ? logFind.index + 1 : 0}/${matches.length}` : "";
+  const cur = matches[logFind.index];
+  if (reveal && cur) revealLogIndex(log, cur.idx);
+
+  // Highlights are drawn for the rows in the DOM; the current one is the same occurrence in its row.
+  if (!CSS.highlights || typeof Highlight === "undefined") return;
+  const curSig = cur && logWin.sigs[cur.idx] !== undefined ? logWin.sigs[cur.idx] : null;
+  const occurrence = cur ? matches.slice(0, logFind.index).filter((m) => m.idx === cur.idx).length : 0;
+  const all = [];
+  let current = null;
+  for (const row of logWin.rows) {
+    const ranges = query && pattern !== false ? logFindRanges(row.el, query, pattern) : [];
+    all.push(...ranges);
+    if (curSig !== null && row.sig === curSig && ranges[occurrence]) current = ranges[occurrence];
   }
-  if (resetIndex || logFind.index >= ranges.length) logFind.index = 0;
-  const current = ranges[logFind.index];
-  if (CSS.highlights && typeof Highlight !== "undefined") {
-    CSS.highlights.set("log-find", new Highlight(...ranges.filter((_, i) => i !== logFind.index)));
-    CSS.highlights.set("log-find-current", new Highlight(...(current ? [current] : [])));
-  }
-  if (count) count.textContent = query ? `${ranges.length ? logFind.index + 1 : 0}/${ranges.length}` : "";
-  current?.startContainer?.parentElement?.scrollIntoView({ block: "nearest" });
+  CSS.highlights.set("log-find", new Highlight(...all.filter((r) => r !== current)));
+  CSS.highlights.set("log-find-current", new Highlight(...(current ? [current] : [])));
 }
 
 function stepLogFind(delta) {
-  const count = document.getElementById("log-find-count")?.textContent || "";
-  const total = Number(count.split("/")[1]);
+  const total = logFind.matches.length;
   if (!total) return;
   logFind.index = (logFind.index + delta + total) % total;
-  refreshLogFind(false);
+  refreshLogFind(false, true);
 }
 
 function bindLogFind() {
@@ -2373,7 +2419,8 @@ function render() {
     keepLogPinned(logEl);
   }
 
-  if (isLogFindOpen()) refreshLogFind(false);
+  // A redraw keeps the view where it is: the current match is not revealed again.
+  if (isLogFindOpen()) refreshLogFind(false, false);
 
   const renderEnd = performance.now();
   frontendPerf.lastRenderTotalMs = renderEnd - renderStart;
@@ -2382,7 +2429,18 @@ function render() {
   frontendPerf.lastNicklistMs = tNick1 - tNick0;
   const renderMs = renderEnd - renderStart;
   if (!frontendPerf.slowestRender || renderMs > frontendPerf.slowestRender.ms) {
-    frontendPerf.slowestRender = { ms: renderMs, caller: renderCaller };
+    // The parts of the slowest render, so a long one can be told apart: the log, the lists, or the rest.
+    const sel = window.getSelection();
+    frontendPerf.slowestRender = {
+      ms: renderMs,
+      caller: renderCaller,
+      sidebarMs: tSide1 - tSide0,
+      msgsMs: tMsg1 - tMsg0,
+      nicklistMs: tNick1 - tNick0,
+      rows: logEl ? logEl.querySelectorAll(":scope > [data-msg-id]").length : 0,
+      messages: activeBuf?.messages?.length ?? 0,
+      selection: Boolean(sel && !sel.isCollapsed),
+    };
   }
 }
 
@@ -2618,7 +2676,7 @@ function activateBuffer(networkId, bufferName) {
   let pending = null;
   if (!sameBuffer) {
     reportShownBuffer();
-    pending = { startedAt: switchT0, syncMs: 0, historyDone: false, longTaskCount: 0, preClickMs: 0, fill: { steps: 0, workMs: 0, maxStepMs: 0 }, longTaskMaxMs: 0, label: `${networkId}/${buffer.name}`, key: `${networkId}/${key}`.toLowerCase(), marks: [], longTaskList: [] };
+    pending = { startedAt: switchT0, syncMs: 0, historyDone: false, longTaskCount: 0, preClickMs: 0, longTaskMaxMs: 0, label: `${networkId}/${buffer.name}`, key: `${networkId}/${key}`.toLowerCase(), marks: [], longTaskList: [] };
     frontendPerf.pendingSwitch = pending;
     if (hasFullHistory(`${networkId}/${key}`)) {
       // Every line is here already: drawn in one pass below, no history to wait for.
@@ -2630,7 +2688,7 @@ function activateBuffer(networkId, bufferName) {
     }
   }
 
-  // Render synchronously in a single pass (draws up to FIRST_DRAW_ROWS immediately).
+  // Render synchronously: the rows near the view are drawn in this pass.
   if (!sameBuffer || !rendered.log || typeof rendered.log !== "object" || rendered.log.key !== `${networkId}/${buffer.name}`) {
     render();
   } else {
@@ -2646,65 +2704,229 @@ function activateBuffer(networkId, bufferName) {
   if (input && !input.disabled) input.focus({ preventScroll: true });
 }
 
-// Every loaded line is in the DOM, so the scroll height and the scrollbar cover the whole
-// history. A buffer switch draws the newest lines at once; the older ones follow in vsync-aligned
-// transition frames via offscreen DocumentFragment so the switch stays fast and tear-free.
-const FIRST_DRAW_ROWS = 150;
-// Batch size for 1st-visit backlog fill; 450 keeps each step under ~50 ms so it avoids Long Tasks.
-const FILL_STEP_ROWS = 450;
-let logFillJob = 0;
+// The log holds only the rows near the view (logWindow.js). The rows above and below are two spacer
+// elements whose heights add up the measured or estimated heights of every message, so the scrollbar
+// covers the whole scrollback. Heights are kept per message text: a row measured once keeps its height.
+const LOG_MIN_OVERSCAN_PX = 300;
 let logPinJob = 0;
+const logWin = {
+  key: null,        // "network/buffer" the rows belong to
+  sigs: [],         // rowSig of every message, in order
+  offsets: null,    // tops of every message, from logWindow.buildOffsets
+  lo: 0,
+  hi: 0,            // messages [lo, hi) are in the window
+  rows: [],         // { el, sig } of the rows in the DOM, in order; hidden messages have no row
+  top: null,
+  bottom: null,     // the two spacers
+  layoutKey: "",    // width, font and clock format the heights were measured at
+  heightBySig: new Map(),
+  trimPending: false, // rows were kept for a selection; trim them when the selection ends
+  observedLog: null,
+};
 
-const scheduleTransitionFrame = (fn) => (
-  document.visibilityState === "visible" && typeof window.requestAnimationFrame === "function"
-    ? window.requestAnimationFrame(fn)
-    : setTimeout(fn, 16)
-);
-
-// Draws the older lines of the shown buffer above the drawn ones in vsync-aligned batches.
-// A new draw of the log or another buffer cancels the job.
-function scheduleLogFill(bufKey, stickBottom = false) {
-  markSwitchFor(bufKey, "fill");
-  const job = ++logFillJob;
-  let keepBottom = stickBottom;
-  const step = () => {
-    if (job !== logFillJob) return;
-    const log = document.getElementById("messages-log");
-    const cur = rendered.log;
-    if (!log || !cur || typeof cur !== "object" || cur.key !== bufKey || !(cur.drawnFrom > 0)) return;
-    const net = state.networks[state.active_network];
-    const buf = net ? net.buffers[net.active_buffer] : null;
-    if (!buf || `${state.active_network}/${buf.name}` !== bufKey) return;
-    const stepT0 = performance.now();
-    const from = Math.max(0, cur.drawnFrom - FILL_STEP_ROWS);
-    const html = renderMessageRows(buf.messages.slice(from, cur.drawnFrom));
-    const tpl = document.createElement("template");
-    tpl.innerHTML = html;
-    // Older lines go above the drawn ones, out of view: they may skip layout until scrolled to.
-    for (const el of tpl.content.children) el.classList.add("cv");
-    if (keepBottom) {
-      log.prepend(tpl.content);
-      log.scrollTop = log.scrollHeight;
-    } else {
-      const oldHeight = log.scrollHeight;
-      const oldTop = log.scrollTop;
-      const atBottom = oldHeight - oldTop - log.clientHeight < 80;
-      keepBottom = atBottom;
-      log.prepend(tpl.content);
-      log.scrollTop = atBottom ? log.scrollHeight : oldTop + (log.scrollHeight - oldHeight);
-    }
-    cur.drawnFrom = from;
-    if (buf.messages[from]) cur.drawnFirst = rowSig(buf.messages[from]);
-    countFillStep(bufKey, performance.now() - stepT0);
-    if (from === 0) tryFinishSwitch();
-    if (from > 0) scheduleTransitionFrame(step);
-  };
-  scheduleTransitionFrame(step);
+function logBufferKey(buf) {
+  return `${state.active_network}/${buf.name}`;
 }
 
-// Rows the view has not reached yet count with an estimated height (content-visibility). Lines in
-// view get their real height a frame later and can push the newest line out of view, so the log is
-// pinned to the bottom again for a few frames, until the user scrolls up.
+function logActiveBuffer() {
+  const net = state.networks[state.active_network];
+  const buf = net ? net.buffers[net.active_buffer] : null;
+  return buf && buf.messages ? buf : null;
+}
+
+function selectionInLog(log) {
+  const sel = window.getSelection();
+  if (!sel || sel.isCollapsed) return false;
+  return log.contains(sel.anchorNode) || log.contains(sel.focusNode);
+}
+
+// Renders the messages [from, to) as rows. Hidden messages (ignored senders) give no row.
+function renderLogRows(msgs, sigs, from, to) {
+  if (to <= from) return [];
+  const pieces = renderMessageRowList(msgs.slice(from, to));
+  const idx = [];
+  let html = "";
+  pieces.forEach((piece, k) => {
+    if (piece) {
+      html += piece;
+      idx.push(from + k);
+    }
+  });
+  const tpl = document.createElement("template");
+  tpl.innerHTML = html;
+  return [...tpl.content.children].map((el, k) => ({ el, sig: sigs[idx[k]], fresh: true }));
+}
+
+// Brings the rows in the DOM to the window the view needs and the spacers to the rest. `stick` puts the
+// view at the newest message; otherwise the message at the top of the view stays where it was, even
+// when older messages go in above it or the scrollback drops some. `full` redraws every row.
+function syncLogWindow(log, msgs, bufKey, { stick = false, full = false } = {}) {
+  const n = msgs.length;
+  const switched = logWin.key !== bufKey;
+
+  // The anchor is a row that is in the DOM, so the rows on screen do not move when the window changes.
+  // Where the view starts above or below the rows in the DOM, the first or last of them is the anchor.
+  const oldOffsets = logWin.offsets;
+  const oldTop = log.scrollTop;
+  let anchorSig = null;
+  let anchorRel = 0;
+  if (!stick && !switched && oldOffsets && logWin.rows.length > 0) {
+    let a = rowAt(oldOffsets, oldTop);
+    a = Math.min(Math.max(a, logWin.rows[0].idx), logWin.rows[logWin.rows.length - 1].idx);
+    anchorSig = logWin.sigs[a] ?? null;
+    anchorRel = oldTop - oldOffsets[a];
+  }
+
+  const layoutKey = `${Math.round(log.clientWidth)}|${appOptions.fontFamily || ""}|${appOptions.fontSize || ""}|${logClockKey()}|${state.nickColors ? 1 : 0}`;
+  if (layoutKey !== logWin.layoutKey) {
+    // Heights measured at another width, font or clock format do not hold.
+    logWin.layoutKey = layoutKey;
+    logWin.heightBySig.clear();
+    full = true;
+  }
+  if (!logWin.top || logWin.top.parentNode !== log) {
+    logWin.top = document.createElement("div");
+    logWin.top.className = "log-spacer";
+    logWin.bottom = document.createElement("div");
+    logWin.bottom.className = "log-spacer";
+    log.replaceChildren(logWin.top, logWin.bottom);
+    logWin.rows = [];
+    full = true;
+  }
+
+  const sigs = msgs.map(rowSig);
+  const sigIndex = new Map();
+  sigs.forEach((sig, i) => sigIndex.set(sig, i));
+  const hidden = hiddenMessages(msgs);
+  const est = log._rowEstimate > 0 ? log._rowEstimate : 18;
+  const heights = sigs.map((sig, i) => (hidden[i] ? 0 : (logWin.heightBySig.get(sig) ?? est)));
+  let offsets = buildOffsets(heights);
+
+  const viewport = log.clientHeight;
+  const overscan = Math.max(LOG_MIN_OVERSCAN_PX, viewport);
+  const newIdx = anchorSig !== null ? (sigIndex.get(anchorSig) ?? -1) : -1;
+  const wantTop = () => (stick ? offsets[n] : newIdx >= 0 ? offsets[newIdx] + anchorRel : Math.min(oldTop, offsets[n]));
+  let { lo, hi } = windowRange(offsets, wantTop(), viewport, overscan);
+
+  // Rows that are still in the DOM and still in the list.
+  const present = logWin.rows.map((row) => ({ row, idx: full || switched ? undefined : sigIndex.get(row.sig) }));
+  if (!full && !switched && selectionInLog(log)) {
+    // A selection keeps its rows: the window only grows until the selection ends.
+    let minKept = Infinity;
+    let maxKept = -1;
+    for (const p of present) {
+      if (p.idx === undefined) continue;
+      minKept = Math.min(minKept, p.idx);
+      maxKept = Math.max(maxKept, p.idx);
+    }
+    if (maxKept >= 0) {
+      const wantLo = lo;
+      const wantHi = hi;
+      lo = Math.min(lo, minKept);
+      hi = Math.max(hi, maxKept + 1);
+      logWin.trimPending = lo !== wantLo || hi !== wantHi;
+    }
+  } else {
+    logWin.trimPending = false;
+  }
+
+  const keep = [];
+  for (const p of present) {
+    if (p.idx === undefined || p.idx < lo || p.idx >= hi) {
+      p.row.el.remove();
+    } else {
+      keep.push({ ...p.row, idx: p.idx });
+    }
+  }
+
+  // New rows: the part of the window before the kept rows, and the part after them.
+  let rows;
+  if (keep.length === 0) {
+    const fresh = renderLogRows(msgs, sigs, lo, hi);
+    const frag = document.createDocumentFragment();
+    for (const row of fresh) frag.append(row.el);
+    log.insertBefore(frag, logWin.bottom);
+    rows = fresh;
+  } else {
+    const firstKept = keep[0].idx;
+    const lastKept = keep[keep.length - 1].idx;
+    const before = renderLogRows(msgs, sigs, lo, firstKept);
+    const after = renderLogRows(msgs, sigs, lastKept + 1, hi);
+    if (before.length) {
+      const frag = document.createDocumentFragment();
+      for (const row of before) frag.append(row.el);
+      log.insertBefore(frag, keep[0].el);
+    }
+    if (after.length) {
+      const frag = document.createDocumentFragment();
+      for (const row of after) frag.append(row.el);
+      log.insertBefore(frag, keep[keep.length - 1].el.nextSibling);
+    }
+    rows = [...before, ...keep, ...after];
+  }
+
+  // Heights of the new rows are read now, once, and the offsets follow them.
+  let changed = false;
+  for (const row of rows) {
+    if (!row.fresh) continue;
+    const h = row.el.getBoundingClientRect().height;
+    logWin.heightBySig.set(row.sig, h);
+    const i = sigIndex.get(row.sig);
+    if (heights[i] !== h) {
+      heights[i] = h;
+      changed = true;
+    }
+  }
+  if (changed) offsets = buildOffsets(heights);
+
+  logWin.top.style.height = `${offsets[lo]}px`;
+  logWin.bottom.style.height = `${offsets[n] - offsets[hi]}px`;
+  logWin.key = bufKey;
+  logWin.sigs = sigs;
+  logWin.offsets = offsets;
+  logWin.lo = lo;
+  logWin.hi = hi;
+  logWin.rows = rows.map((row) => ({ el: row.el, sig: row.sig, idx: sigIndex.get(row.sig) }));
+
+  if (stick) {
+    log.scrollTop = log.scrollHeight;
+  } else {
+    log.scrollTop = newIdx >= 0 ? offsets[newIdx] + anchorRel : Math.min(oldTop, offsets[n]);
+  }
+}
+
+// Scrolling into the edge of the window brings the next rows in, and drops the far ones.
+function onLogScroll() {
+  // Synchronous: the rows for the new view are in place before the frame is painted, so no blank rows show.
+  const log = document.getElementById("messages-log");
+  const buf = logActiveBuffer();
+  if (!log || !buf || !logWin.offsets || logBufferKey(buf) !== logWin.key) return;
+  const n = logWin.offsets.length - 1;
+  const top = log.scrollTop;
+  const viewport = log.clientHeight;
+  const half = Math.max(LOG_MIN_OVERSCAN_PX, viewport) / 2;
+  const needAbove = logWin.lo > 0 && top - half < logWin.offsets[logWin.lo];
+  const needBelow = logWin.hi < n && top + viewport + half > logWin.offsets[logWin.hi];
+  if (needAbove || needBelow) syncLogWindow(log, buf.messages, logWin.key);
+}
+
+function observeLogOnce(log) {
+  if (logWin.observedLog === log) return;
+  logWin.observedLog = log;
+  log.addEventListener("scroll", onLogScroll, { passive: true });
+  new ResizeObserver(() => {
+    const buf = logActiveBuffer();
+    if (buf && logBufferKey(buf) === logWin.key) syncLogWindow(log, buf.messages, logWin.key);
+  }).observe(log);
+  document.addEventListener("selectionchange", () => {
+    if (!logWin.trimPending || selectionInLog(log)) return;
+    const buf = logActiveBuffer();
+    if (buf && logBufferKey(buf) === logWin.key) syncLogWindow(log, buf.messages, logWin.key);
+  });
+}
+
+// Rows the view has not reached yet count with an estimated height, and fonts can settle a frame later.
+// The log is pinned to the bottom again for a few frames, until the user scrolls up.
 function keepLogPinned(log, frames = 4) {
   const job = ++logPinJob;
   let pinnedTop = log.scrollTop;
@@ -2717,30 +2939,20 @@ function keepLogPinned(log, frames = 4) {
   step(frames);
 }
 
-// Rows above the newest EXACT_TAIL_ROWS skip layout until the view comes near them
-// (content-visibility). The newest rows are always laid out, so the bottom of the log has its real
-// height when it is drawn and the view does not shift a frame later.
-const EXACT_TAIL_ROWS = 150;
-function markOlderRows(log) {
-  const rows = log.children;
-  for (let i = 0; i < rows.length - EXACT_TAIL_ROWS; i++) rows[i].classList.add("cv");
-}
-
 // The estimate is the height of a one-line row in the current font: the smallest of the newest rows.
 function syncRowEstimate(log) {
   const fontKey = `${appOptions.fontFamily || ""}|${appOptions.fontSize || ""}`;
   if (log._rowEstimate > 0 && log._rowEstimateFont === fontKey) return;
   let h = 0;
-  let row = log.lastElementChild;
-  for (let i = 0; i < 12 && row; i++, row = row.previousElementSibling) {
-    const rh = row.offsetHeight;
+  const rows = logWin.rows;
+  for (let i = rows.length - 1, seen = 0; i >= 0 && seen < 12; i--, seen++) {
+    const rh = rows[i].el.getBoundingClientRect().height;
     if (rh > 0 && (h === 0 || rh < h)) h = rh;
   }
   if (h > 0) {
     log._rowEstimateFont = fontKey;
     if (log._rowEstimate !== h) {
       log._rowEstimate = h;
-      log.style.setProperty("--row-estimate", `${h}px`);
     }
   }
 }
@@ -2851,106 +3063,35 @@ function updateMessages(activeBuf, wasAtBottom = true) {
     if (rendered.log !== emptyKey) {
       log.innerHTML = `<div class="empty-state">${emptyMsg}</div>`;
       rendered.log = emptyKey;
+      logWin.key = null;
+      logWin.rows = [];
+      logWin.top = null;
+      logWin.bottom = null;
     }
     return false;
   }
 
-  const bufKey = `${state.active_network}/${activeBuf.name}`;
+  observeLogOnce(log);
+  const bufKey = logBufferKey(activeBuf);
   const msgs = activeBuf.messages;
   const count = msgs.length;
   const first = count > 0 ? rowSig(msgs[0]) : "";
   const last = count > 0 ? rowSig(msgs[count - 1]) : "";
-  const prev = rendered.log && rendered.log !== "empty" ? rendered.log : null;
+  const prev = rendered.log && typeof rendered.log === "object" ? rendered.log : null;
   const clockKey = logClockKey();
 
   // Keine Abhängigkeiten mehr von activeBuf.users (kein Komplett-Redraw bei JOIN/PART/QUIT)
-  if (prev && prev.key === bufKey && prev.count === count && prev.first === first && prev.last === last) {
-    if (prev.clockKey === undefined) {
-      prev.clockKey = clockKey;
-      return false;
-    }
-    if (prev.clockKey === clockKey) return false;
+  if (prev && prev.key === bufKey && prev.count === count && prev.first === first && prev.last === last && prev.clockKey === clockKey) {
+    return false;
   }
 
-  const isAtBottom = wasAtBottom;
-  const switched = !prev || prev.key !== bufKey;
-  const clockChanged = Boolean(prev && prev.clockKey !== undefined && prev.clockKey !== clockKey);
-
-  let appendFrom = -1;
-  if (!switched && !clockChanged && prev.count > 0) {
-    for (let i = count - 1; i >= 0; i--) {
-      if (rowSig(msgs[i]) === prev.last) {
-        appendFrom = i + 1;
-        break;
-      }
-    }
-  }
-
-  if (appendFrom >= 0) {
-    if (appendFrom < count) {
-      log.insertAdjacentHTML("beforeend", renderMessageRows(msgs.slice(appendFrom)));
-    }
-    // Messages dropped from the front of the list also leave the top of the DOM, as far as they were drawn.
-    const droppedFront = Math.max(0, prev.count - appendFrom);
-    const drawnFrom = prev.drawnFrom ?? 0;
-    const droppedDrawn = Math.max(0, droppedFront - drawnFrom);
-    const rowsNow = log.querySelectorAll(":scope > [data-msg-id]").length;
-    const removed = trimTopRows(log, Math.min(scrollbackLines(), Math.max(0, rowsNow - droppedDrawn)), !isAtBottom);
-    let nextDrawnFrom = Math.max(0, drawnFrom - droppedFront);
-    if (removed > droppedDrawn) {
-      const firstId = log.querySelector(":scope > [data-msg-id]")?.dataset?.msgId;
-      if (firstId !== undefined) {
-        const idx = msgs.findIndex((m) => String(m.id ?? "") === firstId);
-        if (idx >= 0) nextDrawnFrom = idx;
-      }
-    }
-    rendered.log = {
-      key: bufKey,
-      count,
-      first,
-      last,
-      drawnFrom: nextDrawnFrom,
-      drawnFirst: count > nextDrawnFrom ? rowSig(msgs[nextDrawnFrom]) : "",
-      clockKey,
-    };
-    return isAtBottom || switched;
-  } else {
-    // Redrawn in place: defer scrollTop update until the end of render() so layout runs once.
-    const distFromBottom = !switched && !isAtBottom ? (log.scrollHeight - log.scrollTop - log.clientHeight) : 0;
-    // A switch to a buffer whose whole scrollback is here draws it all at once (offscreen rows are
-    // cheap with content-visibility), so the scrollbar does not change size afterwards.
-    const drawAll = switched && hasFullHistory(`${state.active_network}/${activeBuf.name.toLowerCase()}`);
-    const drawnFrom = drawAll ? 0 : Math.max(0, count - FIRST_DRAW_ROWS);
-    const drawnFirst = count > drawnFrom ? rowSig(msgs[drawnFrom]) : "";
-    if (drawAll) {
-      log.innerHTML = renderMessageRows(msgs);
-      markOlderRows(log);
-    } else {
-      const tailKey = `${tailCacheEpoch}|${clockKey}|${bufKey}|${drawnFirst}|${last}|${count - drawnFrom}|${state.nickColors ? 1 : 0}|${activeBuf.lists_hash ?? ""}`;
-      let tailHtml = tailHtmlCache.get(tailKey);
-      if (tailHtml === undefined) {
-        tailHtml = renderMessageRows(msgs.slice(drawnFrom));
-      }
-      setBoundedCache(tailHtmlCache, TAIL_CACHE_MAX, tailKey, tailHtml);
-      log.innerHTML = tailHtml;
-    }
-    if (!switched && !isAtBottom) {
-      pendingRestores.push(() => {
-        log.scrollTop = Math.max(0, log.scrollHeight - log.clientHeight - distFromBottom);
-      });
-    }
-    rendered.log = {
-      key: bufKey,
-      count,
-      first,
-      last,
-      drawnFrom,
-      drawnFirst,
-      clockKey,
-    };
-    if (drawnFrom > 0) scheduleLogFill(bufKey, isAtBottom || switched);
-  }
-  return isAtBottom || switched;
+  // A new buffer, or a log that was invalidated (ignore list, clear), is drawn in full. Otherwise the
+  // rows that are still right stay in the DOM.
+  const full = !prev || prev.clockKey !== clockKey;
+  rendered.log = { key: bufKey, count, first, last, clockKey };
+  const stick = logWin.key !== bufKey || wasAtBottom;
+  syncLogWindow(log, msgs, bufKey, { stick, full });
+  return stick;
 }
 
 // Message timestamps are Unix milliseconds. Tokens: HH hh nn ss, and ms for milliseconds (3 digits).
@@ -2996,28 +3137,39 @@ function classifyMessage(msg) {
 }
 
 // Rows are only hidden at render time; the messages stay in state.
-function renderMessageRows(list) {
+// Which messages give no row: those from an ignored sender, unless they are a join, part, quit or event line.
+function hiddenMessages(list) {
   const ignored = new Set(readIgnoreList());
-  // Many rows share a sender: ignore check, nick color and mode prefix run once per sender in this render, not once per row.
-  const senderMetaMap = new Map();
+  // Many rows share a sender: the ignore check runs once per sender, not once per message.
+  const senderHidden = new Map();
   return list.map((msg) => {
+    const sender = String(msg.sender);
+    let hidden = senderHidden.get(sender);
+    if (hidden === undefined) {
+      hidden = Boolean((ignored.size && ignored.has(sender.toLowerCase())) || isUserIgnored(msg.sender, state.active_network || "", senderHostFor(msg.sender)));
+      senderHidden.set(sender, hidden);
+    }
+    if (!hidden) return false;
+    const kind = classifyMessage(msg);
+    return kind === "chat" || kind === "action" || kind === "notice";
+  });
+}
+
+// One entry per message: the row markup, or "" for a hidden message.
+function renderMessageRowList(list) {
+  const hidden = hiddenMessages(list);
+  // Nick color and mode prefix run once per sender in this render, not once per row.
+  const senderMetaMap = new Map();
+  return list.map((msg, i) => {
+    if (hidden[i]) return "";
     const sender = String(msg.sender);
     let meta = senderMetaMap.get(sender);
     if (meta === undefined) {
-      const hidden = Boolean((ignored.size && ignored.has(sender.toLowerCase())) || isUserIgnored(msg.sender, state.active_network || "", senderHostFor(msg.sender)));
-      meta = { hidden, nickColor: null, modePrefix: null };
+      meta = { hidden: false, nickColor: senderColor(msg.sender), modePrefix: senderUser(msg.sender)?.prefix || "" };
       senderMetaMap.set(sender, meta);
     }
-    if (meta.hidden) {
-      const kind = classifyMessage(msg);
-      if (kind === "chat" || kind === "action" || kind === "notice") return "";
-    }
-    if (meta.nickColor === null) {
-      meta.nickColor = senderColor(msg.sender);
-      meta.modePrefix = senderUser(msg.sender)?.prefix || "";
-    }
     return renderMessageRow(msg, meta);
-  }).join("");
+  });
 }
 
 // Row markup is a pure function of the message, the sender's colour and mode prefix. Switching
@@ -3026,9 +3178,6 @@ function renderMessageRows(list) {
 // switching back and forth between two busy channels parses nothing again.
 const rowHtmlCache = new Map();
 const ROW_CACHE_MAX = 4000;
-const tailHtmlCache = new Map();
-const TAIL_CACHE_MAX = 24;
-let tailCacheEpoch = 0;
 
 // The text of a system line in the active language. A line without an event, or with an event
 // this version does not know, keeps the text the backend wrote.
@@ -3048,7 +3197,7 @@ function eventText(msg) {
 function renderMessageRow(msg, meta) {
   const nickColor = meta ? meta.nickColor : senderColor(msg.sender);
   const modePrefix = meta ? meta.modePrefix : (senderUser(msg.sender)?.prefix || "");
-  const fmtKey = typeof appOptions !== "undefined" ? `${appOptions.timestampEvents ? 1 : 0}:${appOptions.timestampFormat}:${appOptions.prefixShowModes ? 1 : 0}` : "";
+  const fmtKey = typeof appOptions !== "undefined" ? `${appOptions.timestampEvents ? 1 : 0}:${appOptions.timestampFormat}:${appOptions.prefixShowModes ? 1 : 0}:${appOptions.fishMarkOut ? 1 : 0}:${appOptions.fishMarkStyle || 2}` : "";
   const cacheKey = `${getLanguage()}|${msg.id}|${msg.timestamp}|${msg.from_log ? 1 : 0}|${fmtKey}|${msg.sender}|${msg.is_notice ? 1 : 0}${msg.is_action ? 1 : 0}${msg.is_highlight ? 1 : 0}|${msg.spans ? msg.spans.length : 0}|${nickColor}|${modePrefix}|${state.nickColors ? 1 : 0}|${state.networks[state.active_network]?.nick || ""}|${state.networks[state.active_network]?.active_buffer || ""}`;
   const hit = rowHtmlCache.get(cacheKey);
   if (hit !== undefined) return hit;
@@ -3061,8 +3210,11 @@ function buildMessageRow(msg, nickColor, modePrefix) {
   const time = formatClock(msg.timestamp, msg.from_log);
   const kind = classifyMessage(msg);
   const isEvent = kind === "join" || kind === "quit";
+  const netForOwn = state.networks[state.active_network];
+  const ownNick = netForOwn ? (netForOwn.current_nick || netForOwn.nick) : "";
+  const isOwn = ownNick.toLowerCase() === (msg.sender || "").toLowerCase();
 
-  const shownText = eventText(msg);
+  const shownText = msg.is_encrypted ? outgoingMark(eventText(msg), currentFishOpts(), isOwn) : eventText(msg);
   let contentHtml;
   if (isEvent && !(msg.spans && msg.spans.length > 0)) {
     contentHtml = parseIrcToHtml(shownText.replace(/^\s*\*+\s*/, ""));
@@ -3072,8 +3224,7 @@ function buildMessageRow(msg, nickColor, modePrefix) {
       : parseIrcToHtml(shownText);
   }
 
-  const net = state.networks[state.active_network];
-  const ownNick = net ? (net.current_nick || net.nick) : "";
+  const net = netForOwn;
   const buf = net ? net.buffers[net.active_buffer] : null;
   const hlInfo = checkAddressBookHighlight(msg.text || "", msg.sender || "", buf?.name || "", ownNick);
 
@@ -3081,6 +3232,7 @@ function buildMessageRow(msg, nickColor, modePrefix) {
   if (msg.is_highlight || hlInfo.matched) extraClass += " highlight";
   if (msg.is_notice) extraClass += " msg-notice";
   if (msg.is_action) extraClass += " msg-action";
+  if (msg.is_encrypted && isOwn && appOptions.fishMarkOut && Number(appOptions.fishMarkStyle) === 3) extraClass += " fish-mark-nick";
 
   let lead = "";
   if (kind === "join") lead = `<span class="msg-tag" style="color: var(--col-join)">(${escapeHtml(t("msg.tagJoin"))})</span> `;
@@ -3090,7 +3242,6 @@ function buildMessageRow(msg, nickColor, modePrefix) {
   else if (kind === "chat") {
     const showModes = typeof appOptions === "undefined" || appOptions.prefixShowModes !== false;
     const prefix = showModes ? modePrefix : "";
-    const isOwn = state.networks[state.active_network]?.nick?.toLowerCase() === (msg.sender || "").toLowerCase();
     const finalNickColor = isOwn ? "var(--col-own)" : (state.nickColors ? nickColor : "var(--col-normal)");
     lead = `<span class="msg-sender" data-nick="${escapeHtml(msg.sender)}" style="color: ${escapeHtml(finalNickColor)}">(${escapeHtml(prefix)}${escapeHtml(msg.sender)})</span> `;
   }
@@ -3439,6 +3590,8 @@ async function runServerCommand(args) {
         tls_fingerprint: null,
       },
     });
+    await syncFromBackend();
+    pushStatusNotice(target.host, t("connect.linkUp"));
   } catch (e) {
     notifyNoNetwork(t("server.err.connect", { error: translateBackend(e) }));
     await syncFromBackend();
@@ -3627,13 +3780,16 @@ async function handleUserInput(text) {
         pushStatusNotice(net.id, `6. [Channel Switch] last: ${swMs(fp.lastSwitchMs)} (click to first draw: ${swMs(fp.lastSwitchSyncMs)}), max: ${swMs(fp.maxSwitchMs)}, switches: ${fp.switchCount}, long tasks in last switch: ${fp.lastSwitchLongTasks} (max ${fp.lastSwitchLongTaskMaxMs.toFixed(1)}ms); long tasks total: ${fp.longTaskCount} (max ${fp.maxLongTaskMs.toFixed(1)}ms)${swWarn}`, net.active_buffer);
         const worst = fp.slowestSwitch;
         const slowest = worst
-          ? `7. [Slowest switch] ${worst.label}: ${worst.totalMs.toFixed(1)}ms (${worst.marks.map(([n, ms]) => `${n} ${ms.toFixed(1)}ms`).join(", ")}); fill steps ${worst.fill.steps}, work ${worst.fill.workMs.toFixed(1)}ms, max step ${worst.fill.maxStepMs.toFixed(1)}ms${worst.preClickMs ? `; earlier task still running at click: ${worst.preClickMs.toFixed(0)}ms` : ""}${worst.longTasks.length ? `; long tasks: ${worst.longTasks.map((x) => `${x.dur.toFixed(0)}ms at +${x.at.toFixed(0)}ms after ${x.cause}`).join(", ")}` : ""}`
+          ? `7. [Slowest switch] ${worst.label}: ${worst.totalMs.toFixed(1)}ms (${worst.marks.map(([n, ms]) => `${n} ${ms.toFixed(1)}ms`).join(", ")})${worst.preClickMs ?`; earlier task still running at click: ${worst.preClickMs.toFixed(0)}ms` : ""}${worst.longTasks.length ? `; long tasks: ${worst.longTasks.map((x) => `${x.dur.toFixed(0)}ms at +${x.at.toFixed(0)}ms after ${x.cause}`).join(", ")}` : ""}`
           : "7. [Slowest switch] none yet";
         pushStatusNotice(net.id, slowest, net.active_buffer);
         const tasks = fp.worstLongTasks.map((t) => `${t.dur.toFixed(0)}ms after ${t.cause}${t.during ? ` (during switch ${t.during})` : ""}`);
         pushStatusNotice(net.id, `8. [Longest tasks] ${tasks.length ? tasks.join("; ") : "none"}`, net.active_buffer);
         const slowRender = fp.slowestRender;
-        pushStatusNotice(net.id, `9. [Slowest render] ${slowRender ? `${slowRender.ms.toFixed(1)}ms after ${slowRender.caller}` : "none yet"}`, net.active_buffer);
+        const slowRenderText = slowRender
+          ? `${slowRender.ms.toFixed(1)}ms after ${slowRender.caller} (sidebar ${slowRender.sidebarMs.toFixed(1)}ms, msgs ${slowRender.msgsMs.toFixed(1)}ms, nicklist ${slowRender.nicklistMs.toFixed(1)}ms, other ${(slowRender.ms - slowRender.sidebarMs - slowRender.msgsMs - slowRender.nicklistMs).toFixed(1)}ms; rows ${slowRender.rows} of ${slowRender.messages} messages; selection ${slowRender.selection ? "yes" : "no"})`
+          : "none yet";
+        pushStatusNotice(net.id, `9. [Slowest render] ${slowRenderText}`, net.active_buffer);
         render();
         break;
       }
@@ -3917,7 +4073,7 @@ async function handleUserInput(text) {
         break;
       }
       case "ME": {
-        // /me <text>: an action in the active channel or query. The FiSH key applies, as for a message.
+        // /me <text>: an action in the active channel or query. Encrypted only when Encrypt ACTION is on.
         const actionText = args.join(" ").replace(/\x01/g, "");
         const actionBuf = net.buffers[net.active_buffer];
         if (!actionBuf || actionBuf.name.toLowerCase() === "status") {
@@ -4144,10 +4300,10 @@ const REFERENCE_POPUPS = {
     { headingKey: "pop.query" }, { labelKey: "pop.queryDots", action: "query" },
     { headingKey: "pop.other" }, { labelKey: "pop.queryDots", action: "query" }, { labelKey: "pop.whoisDots", action: "whois" }, { labelKey: "pop.changeNickDots", action: "nick" },
     { headingKey: "pop.away" }, { labelKey: "pop.setAwayDots", action: "away-prompt" }, { labelKey: "pop.setBack", action: "raw", command: "AWAY" },
-    { labelKey: "pop.listChannels", action: "raw", command: "LIST" }, { labelKey: "pop.fishKeyManagerDots", action: "fish" }, { separator: true },
+    { labelKey: "pop.listChannels", action: "raw", command: "LIST" }, { labelKey: "pop.fishKeyManagerDots", action: "fish" }, { fishMenu: "menu" }, { separator: true },
     { labelKey: "pop.editNotes", action: "notes" }, { labelKey: "pop.quitIRC", action: "raw", command: "QUIT :Leaving", danger: true },
   ],
-  channel: [{ labelKey: "pop.channelModes", action: "channel-modes" }, { separator: true }, { labelKey: "pop.fishKeyDots", action: "fish" }],
+  channel: [{ labelKey: "pop.channelModes", action: "channel-modes" }, { separator: true }, { fishMenu: "channel" }],
   // Right-click on a network entry in the tree. No separate Disconnect: the app has no such action.
   network: [{ labelKey: "pop.close", action: "close-network", danger: true }],
   menubar: [
@@ -4162,7 +4318,7 @@ const REFERENCE_POPUPS = {
   ],
   query: [
     { labelKey: "pop.info", action: "whois" }, { labelKey: "pop.whois", action: "whois" }, { labelKey: "pop.query", action: "query" },
-    { separator: true }, { labelKey: "pop.fishKeyDots", action: "fish" }, { labelKey: "pop.dh1080KeyXchange", action: "dh1080" }, { labelKey: "pop.ignore", action: "ignore" }, { separator: true }, { headingKey: "pop.ctcp" },
+    { separator: true }, { fishMenu: "query" }, { labelKey: "pop.ignore", action: "ignore" }, { separator: true }, { headingKey: "pop.ctcp" },
     { labelKey: "pop.ping", action: "ctcp", command: "PING" }, { labelKey: "pop.time", action: "ctcp", command: "TIME" },
     { labelKey: "pop.version", action: "ctcp", command: "VERSION" },
   ],
@@ -4192,7 +4348,7 @@ const REFERENCE_POPUPS = {
       { labelKey: "pop.ping", action: "ctcp", command: "PING" }, { labelKey: "pop.time", action: "ctcp", command: "TIME" },
       { labelKey: "pop.version", action: "ctcp", command: "VERSION" },
     ] },
-    { labelKey: "pop.fish", children: [{ labelKey: "pop.fishKeyDots", action: "fish" }, { labelKey: "pop.dh1080KeyXchange", action: "dh1080" }] },
+    { fishMenu: "nick" },
     { labelKey: "pop.fun", children: [{ labelKey: "pop.slapExcl", action: "slap" }] },
   ],
 };
@@ -4428,6 +4584,21 @@ async function runReferencePopupAction(item, context) {
       break;
     }
     case "fish": { await openFishModal(context.fishTarget || null); break; }
+    case "fish-flag": {
+      if (item.key) saveAppOptions({ [item.key]: item.value });
+      break;
+    }
+    case "fish-style": saveAppOptions({ fishMarkStyle: item.value, fishMarkOut: true }); break;
+    case "fish-show": await showFishKey(context); break;
+    case "fish-set": await setFishKey(context); break;
+    case "fish-remove": await removeFishKey(context); break;
+    case "fish-same": await copyChannelFishKey(context); break;
+    case "fish-prefix": await askFishPrefix(); break;
+    case "fish-ip-now": await refreshLocalIp(true); break;
+    case "fish-ip-copy": await copyLocalIp(context); break;
+    case "fish-ip-show": await showLocalIp(context); break;
+    case "fish-open": await openFishModal(null); break;
+    case "fish-about": window.open("https://github.com/flakes/mirc_fish_10", "_blank", "noopener"); break;
     case "dh1080": { const nick = context.fishTarget; if (isTauri && context.network && validIrcToken(nick)) { try { await invoke("start_dh1080", { network: context.network, nick, cbc: true }); } catch { pushStatusNotice(context.network, t("cmd.keyxFailed", { nick }), nick.toLowerCase()); } } break; }
     case "close-network": await closeNetwork(context.network); break;
     case "notes": await openNotesModal(); break;
@@ -4456,16 +4627,173 @@ function filterPopupItems(list, modes) {
     .filter((item) => !item.needsPrefix || modes.includes(item.mode));
 }
 
+function currentFishOpts() {
+  return {
+    plainPrefix: typeof appOptions.fishPlainPrefix === "string" ? appOptions.fishPlainPrefix : "+p ",
+    autoKeyx: appOptions.queryAutoKeyx !== false,
+    ipAfterConnect: !!appOptions.fishSetIpOnConnect,
+    encryptOutgoing: appOptions.fishEncryptOutgoing !== false,
+    decryptIncoming: appOptions.fishDecryptIncoming !== false,
+    markIn: Number(appOptions.fishMarkIn) || 0,
+    markOut: !!appOptions.fishMarkOut,
+    markStyle: Number(appOptions.fishMarkStyle) || 2,
+    nickTrack: !!appOptions.fishNickTrack,
+    encryptNotice: !!appOptions.fishEncryptNotice,
+    encryptAction: !!appOptions.fishEncryptAction,
+    encryptTopic: !!appOptions.fishEncryptTopic,
+  };
+}
+
+function fishMenuTarget(context, kind) {
+  if (kind === "nick") return { kind, name: context.nick || "", channel: context.channel || "" };
+  if (kind === "query") return { kind, name: context.fishTarget || context.nick || "", channel: "" };
+  if (kind === "channel") return { kind, name: context.fishTarget || context.channel || "", channel: context.channel || "" };
+  return { kind: "menu", name: context.fishTarget || "", channel: context.channel || "" };
+}
+
+function fishTargetName(context) {
+  return context.fishTarget || context.nick || context.channel || "";
+}
+
+async function showFishKey(context) {
+  const target = fishTargetName(context);
+  if (!isTauri || !context.network || !target) return;
+  let key = "";
+  try {
+    key = await invoke("get_buffer_fish_key", { network: context.network, target }) || "";
+  } catch {
+    return;
+  }
+  if (!key) {
+    pushStatusNotice(context.network, t("fish.keyMissing", { name: target }), target.toLowerCase());
+    return;
+  }
+  await askText(t("fish.showKeyFor", { name: target }), { value: key });
+}
+
+async function setFishKey(context) {
+  const target = fishTargetName(context);
+  if (!isTauri || !context.network || !target || target.length > 200 || /[\s\x00-\x1f\x7f]/.test(target)) return;
+  if (!target) return;
+  const entered = await askText(t("fish.setKeyFor", { name: target }));
+  if (entered === null) return;
+  const key = formatFishCommandKey(entered);
+  if (!key.trim()) return;
+  try {
+    await invoke("save_fish_key_entry", { network: context.network, target, key });
+    fishKeyCache.clear();
+    pushStatusNotice(context.network, t("fish.keySet", { name: target }), target.toLowerCase());
+  } catch (error) {
+    pushStatusNotice(context.network, t("fishm.importFailed", { error: String(error) }), target.toLowerCase());
+  }
+}
+
+async function removeFishKey(context) {
+  const target = fishTargetName(context);
+  if (!isTauri || !context.network || !target) return;
+  try {
+    await invoke("delete_fish_key_entry", { section: fishSection(context.network, target) });
+    fishKeyCache.clear();
+    pushStatusNotice(context.network, t("fish.keyRemoved", { name: target }), target.toLowerCase());
+  } catch (error) {
+    pushStatusNotice(context.network, t("fishm.importFailed", { error: String(error) }), target.toLowerCase());
+  }
+}
+
+async function copyChannelFishKey(context) {
+  const channel = context.channel || "";
+  const nick = context.nick || "";
+  if (!isTauri || !context.network || !channel || !validIrcToken(nick)) return;
+  let key = "";
+  try {
+    key = await invoke("get_buffer_fish_key", { network: context.network, target: channel }) || "";
+  } catch {
+    return;
+  }
+  if (!key) {
+    pushStatusNotice(context.network, t("fish.keyMissing", { name: channel }), channel.toLowerCase());
+    return;
+  }
+  try {
+    await invoke("save_fish_key_entry", { network: context.network, target: nick, key });
+    fishKeyCache.clear();
+    pushStatusNotice(context.network, t("fish.sameDone", { channel, name: nick }), nick.toLowerCase());
+  } catch (error) {
+    pushStatusNotice(context.network, t("fishm.importFailed", { error: String(error) }), nick.toLowerCase());
+  }
+}
+
+async function askFishPrefix() {
+  const entered = await askText(t("fish.prefixAsk"), { value: appOptions.fishPlainPrefix ?? "+p " });
+  if (entered === null) return;
+  saveAppOptions({ fishPlainPrefix: String(entered).replace(/[\r\n\0]/g, "").slice(0, 32) });
+}
+
+function ipv4In(text) {
+  const match = String(text).match(/\b(\d{1,3}(?:\.\d{1,3}){3})\b/);
+  if (!match) return "";
+  const parts = match[1].split(".").map((part) => Number(part));
+  if (parts.some((part) => part > 254) || parts[0] < 1) return "";
+  return match[1];
+}
+
+let localIpLookupAt = 0;
+
+async function refreshLocalIp(announce) {
+  const host = String(appOptions.localLookupWebsite || "icanhazip.com").trim().replace(/^https?:\/\//, "").split("/")[0];
+  if (!/^[A-Za-z0-9.-]+$/.test(host)) return "";
+  try {
+    const response = await fetch(`https://${host}`, { cache: "no-store" });
+    const ip = ipv4In(await response.text());
+    if (!ip) throw new Error("no address");
+    saveAppOptions({ localIpAddress: ip });
+    return ip;
+  } catch {
+    if (announce) {
+      const net = state.networks[state.active_network];
+      if (net) pushStatusNotice(net.id, t("fish.ipFailed"));
+    }
+    return "";
+  }
+}
+
+async function copyLocalIp(context) {
+  const ip = appOptions.localIpAddress || "";
+  if (!ip) {
+    if (context.network) pushStatusNotice(context.network, t("fish.ipNone"));
+    return;
+  }
+  try {
+    await navigator.clipboard.writeText(ip);
+  } catch {
+    await askText(t("fish.ipIs", { ip }), { value: ip });
+  }
+}
+
+async function showLocalIp(context) {
+  const ip = appOptions.localIpAddress || "";
+  if (!ip) {
+    if (context.network) pushStatusNotice(context.network, t("fish.ipNone"));
+    return;
+  }
+  await askText(t("fish.ipIs", { ip }), { value: ip });
+}
+
 function showReferencePopup(menu, kind, context, x, y) {
-  const allItems = REFERENCE_POPUPS[kind];
-  if (!allItems) return false;
-  // Hide OWNER/PROTECT when the network's PREFIX has no such letter.
   const modes = kind === "nicklist" ? prefixModesFor(context.network) : [];
-  const items = filterPopupItems(allItems, modes);
+  const source = kind === "fishbar"
+    ? fishMenuItems(t, currentFishOpts(), fishMenuTarget(context, context.fishKind || "menu"))
+    : REFERENCE_POPUPS[kind];
+  if (!source) return false;
+  // Hide OWNER/PROTECT when the network's PREFIX has no such letter.
+  const items = filterPopupItems(source, modes);
   // Leaves are numbered as they are drawn, so a click finds its item whichever menu it is in.
   const leaves = [];
   const flyouts = new Map();
   const entryHtml = (item) => {
+    if (item.fishMenu) {
+      item = { labelKey: "pop.fish", children: fishMenuItems(t, currentFishOpts(), fishMenuTarget(context, item.fishMenu)) };
+    }
     if (item.separator) return '<div class="context-menu-separator"></div>';
     if (item.heading || item.headingKey) return `<div class="context-menu-heading">${escapeHtml(item.headingKey ? t(item.headingKey) : item.heading)}</div>`;
     if (item.children) {
@@ -4476,7 +4804,10 @@ function showReferencePopup(menu, kind, context, x, y) {
     leaves.push(item);
     return `<div class="context-menu-item${item.disabled ? " is-disabled" : ""}${item.danger ? " danger" : ""}" data-popup-index="${leaves.length - 1}"${item.disabled ? ' aria-disabled="true"' : ""}>${escapeHtml(item.labelKey ? t(item.labelKey) : item.label)}</div>`;
   };
-  menu.innerHTML = `<div class="context-menu-header">${escapeHtml(context.nick || context.channel || (kind === "network" ? context.network : "") || kind)}</div>${items.map(entryHtml).join("")}`;
+  const header = kind === "fishbar"
+    ? (context.fishTarget || t("menu.fishTop"))
+    : (context.nick || context.channel || (kind === "network" ? context.network : "") || kind);
+  menu.innerHTML = `<div class="context-menu-header">${escapeHtml(header)}</div>${items.map(entryHtml).join("")}`;
   menu.style.display = "block";
   const rect = menu.getBoundingClientRect();
   menu.style.left = `${Math.max(10, Math.min(x, window.innerWidth - rect.width - 10))}px`;
@@ -5023,6 +5354,17 @@ const DEFAULT_APP_OPTIONS = {
   queryNotifyNicks: true,
   queryWhoisOnOpen: true,
   queryAutoKeyx: true,
+  fishPlainPrefix: "+p ",
+  fishEncryptOutgoing: true,
+  fishDecryptIncoming: true,
+  fishEncryptNotice: false,
+  fishEncryptAction: false,
+  fishEncryptTopic: false,
+  fishMarkIn: 0,
+  fishMarkOut: false,
+  fishMarkStyle: 2,
+  fishNickTrack: false,
+  fishSetIpOnConnect: false,
   querySingleWindow: false,
   queryCopyMessages: true,
   channelAutoJoinOnInvite: true,
@@ -5233,6 +5575,7 @@ function saveAppOptions(opts) {
   void applySelfSignedSetting();
   void applyPythonSettings();
   void applyQueryAutoKeyxSetting();
+  void applyFishPrefs();
   void applyMinimizeToTraySetting();
   clearRowCaches();
   render();
@@ -5252,6 +5595,26 @@ async function applySelfSignedSetting() {
     await invoke("set_allow_self_signed", { value: appOptions.sslAllowSelfSigned !== false && !appOptions.sslRejectInvalid });
   } catch (err) {
     console.warn("set_allow_self_signed failed:", err);
+  }
+}
+
+async function applyFishPrefs() {
+  if (!isTauri) return;
+  try {
+    await invoke("set_fish_prefs", {
+      prefs: {
+        processOutgoing: appOptions.fishEncryptOutgoing !== false,
+        processIncoming: appOptions.fishDecryptIncoming !== false,
+        encryptNotice: !!appOptions.fishEncryptNotice,
+        encryptAction: !!appOptions.fishEncryptAction,
+        encryptTopic: !!appOptions.fishEncryptTopic,
+        plainPrefix: String(appOptions.fishPlainPrefix ?? "+p ").slice(0, 32),
+        markIncoming: Number(appOptions.fishMarkIn) || 0,
+        nickTrack: !!appOptions.fishNickTrack,
+      },
+    });
+  } catch (err) {
+    console.warn("set_fish_prefs failed:", err);
   }
 }
 
@@ -5401,7 +5764,28 @@ async function loadConnectdWithProxy() {
   const proxy = proxyConnectArgs();
   if (proxy.error) throw new Error(proxy.error);
   if (!(await unlockServers(invoke))) throw new Error(t("master.lockedNotConnected"));
-  return invoke("load_connectd", proxy.args);
+  const report = await invoke("load_connectd", proxy.args);
+  // The sync brings in networks that were just added, so their status windows exist for the report.
+  await syncFromBackend();
+  reportConnectStarts(report);
+  return report;
+}
+
+// Says what connect-all did with each network: started, already running, or disabled. Each network's
+// line goes to its own status window; a summary goes to the window that is open.
+function reportConnectStarts(report) {
+  if (!Array.isArray(report)) return;
+  const counts = { started: 0, connected: 0, connecting: 0, disabled: 0 };
+  for (const entry of report) {
+    counts[entry.outcome] = (counts[entry.outcome] || 0) + 1;
+    const text = entry.outcome === "started" ? t("connect.started", { target: `${entry.host}:${entry.port}` })
+      : entry.outcome === "connected" ? t("connect.busyConnected", { network: entry.network })
+      : entry.outcome === "connecting" ? t("connect.busyConnecting", { network: entry.network })
+      : t("connect.disabled", { network: entry.network });
+    pushStatusNotice(entry.network, text);
+  }
+  const net = state.networks[state.active_network];
+  if (report.length && net) pushStatusNotice(net.id, t("connect.summary", counts), net.active_buffer);
 }
 
 // Notes (Edit Notes in the status popup): text lives in notes.txt next to the app, read and
@@ -7272,6 +7656,7 @@ async function initTauri() {
       await applySelfSignedSetting();
       await applyPythonSettings();
       await applyQueryAutoKeyxSetting();
+      await applyFishPrefs();
       await applyMinimizeToTraySetting();
 
       // Periodically sync backend state (1500ms) without replacing input or disrupting scroll.
@@ -7311,6 +7696,10 @@ async function initTauri() {
           // runs after the sync that follows, once per window (see runQueryFollowUps).
           const openNewQuery = isQueryMessage && !net.buffers[queryKey];
           const replyToOpenQuery = isQueryMessage && Boolean(net.buffers[queryKey]);
+          if (ircEvent?.type === "Connected" && appOptions.fishSetIpOnConnect && Date.now() - localIpLookupAt > 30000) {
+            localIpLookupAt = Date.now();
+            void refreshLocalIp(false);
+          }
           if (openNewQuery || replyToOpenQuery) {
             queueQueryFollowUp({
               network: payload.network,

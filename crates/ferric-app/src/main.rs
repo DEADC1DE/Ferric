@@ -15,7 +15,7 @@ use ferric_core::server_list::ServerRow;
 use ferric_core::server_store::ServerStore;
 use ferric_core::{
     is_python_script, AppState, BlowEntry, BufferState, ConnectConfig,
-    IrcClient, IrcEvent, NetworkState, ScriptContent, ScriptError, ScriptFileInfo, ScriptStore,
+    FishPrefs, IrcClient, IrcEvent, NetworkState, ScriptContent, ScriptError, ScriptFileInfo, ScriptStore,
 };
 use ferric_core::crypto::dh1080::{self, Dh1080Keypair, Dh1080Kind};
 use ferric_core::debuglog::DebugLog;
@@ -191,6 +191,8 @@ struct AppSharedState {
     allow_self_signed: AtomicBool,
     /// The Options setting "DH1080 key exchange on open". Starts on, which is the Options default.
     query_auto_keyx: AtomicBool,
+    /// FiSH 10 switches. Shared with every connection so a menu change applies at once.
+    fish_prefs: Arc<std::sync::Mutex<FishPrefs>>,
     /// The Options setting "Minimize to system tray".
     minimize_to_tray: AtomicBool,
     python_autoloaded: AtomicBool,
@@ -659,6 +661,7 @@ async fn open_connection(
     let mut client = IrcClient::new(config, event_tx);
     client.set_proxy(proxy, proxy_password);
     client.set_debug_log(Some(Arc::clone(&state.debug_log)));
+    client.use_fish_prefs(Arc::clone(&state.fish_prefs));
     let (blow_keys, _) = load_fish_keys(state.as_ref());
     for (target, key) in &blow_keys {
         client.set_fish_key(target, key).await;
@@ -787,6 +790,7 @@ async fn connect_network(
     let mut client = IrcClient::new(config.clone(), event_tx);
     client.set_proxy(proxy, proxy_password);
     client.set_debug_log(Some(Arc::clone(&state.debug_log)));
+    client.use_fish_prefs(Arc::clone(&state.fish_prefs));
     for (target, key) in &blow_keys {
         client.set_fish_key(target, key).await;
     }
@@ -809,6 +813,16 @@ async fn connect_network(
     Ok(format!("Connected to {}", network_id))
 }
 
+/// What connect-all did with one network, for the status windows.
+#[derive(serde::Serialize)]
+struct ConnectStart {
+    network: String,
+    host: String,
+    port: u16,
+    /// "started", "connecting" (already connecting), "connected" (already connected) or "disabled".
+    outcome: &'static str,
+}
+
 #[tauri::command]
 async fn load_connectd(
     proxy_kind: Option<String>,
@@ -818,7 +832,7 @@ async fn load_connectd(
     proxy_password: Option<String>,
     state: State<'_, Arc<AppSharedState>>,
     app_handle: tauri::AppHandle,
-) -> Result<Vec<String>, String> {
+) -> Result<Vec<ConnectStart>, String> {
     let proxy = build_proxy(proxy_kind, proxy_host, proxy_port, proxy_username)?;
     let proxy_password = proxy_password.filter(|p| !p.is_empty());
 
@@ -891,11 +905,23 @@ async fn load_connectd(
     }
 
     let mut pending_servers = Vec::new();
+    let mut report = Vec::new();
     for server in servers {
+        let (network, host, port) = (server.network_id.clone(), server.host.clone(), server.port);
         // A disabled server keeps its sidebar entry, shown as offline, but is not connected.
-        if server.enabled {
-            if let Some(conn_token) = reserve_connection(state.inner().as_ref(), &server.network_id).await {
+        if !server.enabled {
+            report.push(ConnectStart { network, host, port, outcome: "disabled" });
+            continue;
+        }
+        match reserve_connection(state.inner().as_ref(), &server.network_id).await {
+            Some(conn_token) => {
+                report.push(ConnectStart { network, host, port, outcome: "started" });
                 pending_servers.push((server, conn_token));
+            }
+            None => {
+                let connected = state.clients.lock().await.contains_key(&network);
+                let outcome = if connected { "connected" } else { "connecting" };
+                report.push(ConnectStart { network, host, port, outcome });
             }
         }
     }
@@ -941,6 +967,7 @@ async fn load_connectd(
             let mut client = IrcClient::new(config, event_tx);
             client.set_proxy(proxy_clone, proxy_password_clone);
             client.set_debug_log(Some(Arc::clone(&state_clone.debug_log)));
+            client.use_fish_prefs(Arc::clone(&state_clone.fish_prefs));
 
             for (target, key) in blow_keys_clone.iter() {
                 client.set_fish_key(target, key).await;
@@ -977,7 +1004,7 @@ async fn load_connectd(
         });
     }
 
-    Ok(net_ids)
+    Ok(report)
 }
 
 /// One message we sent, as state, the log and the UI record it.
@@ -1085,12 +1112,20 @@ async fn send_raw(
     raw: String,
     state: State<'_, Arc<AppSharedState>>,
 ) -> Result<(), String> {
-    let clients = state.clients.lock().await;
-    if let Some(client) = clients.get(&network) {
-        client.send_raw(&raw)?;
+    let client = state.clients.lock().await.get(&network).cloned();
+    if let Some(client) = client {
+        client.send_irc_line(&raw).await?;
         Ok(())
     } else {
         Err(format!("Network '{}' not found", network))
+    }
+}
+
+/// The FiSH 10 switches. Every open connection reads the same value.
+#[tauri::command]
+fn set_fish_prefs(prefs: FishPrefs, state: State<'_, Arc<AppSharedState>>) {
+    if let Ok(mut slot) = state.fish_prefs.lock() {
+        *slot = prefs.normalized();
     }
 }
 
@@ -2135,6 +2170,17 @@ async fn process_event(state: &AppSharedState, app: Option<&tauri::AppHandle>, n
     if let IrcEvent::Error { message, .. } = event {
         if message.starts_with("Connection failed") {
             run_lifecycle_event(state, app, Some(network), "connectfail", message.clone()).await;
+        }
+    }
+    if let IrcEvent::NickChange { old_nick, new_nick, .. } = event {
+        let track = state.fish_prefs.lock().map(|prefs| prefs.nick_track).unwrap_or(false);
+        if track && !new_nick.eq_ignore_ascii_case(&own_nick) && !old_nick.eq_ignore_ascii_case(new_nick) {
+            let client = state.clients.lock().await.get(network).cloned();
+            if let Some(client) = client {
+                if let Some(key) = client.get_fish_key(old_nick).await {
+                    let _ = store_fish_key(state, Some(network), new_nick, &key).await;
+                }
+            }
         }
     }
     run_script_event(state, app, network, &own_nick, event).await;
@@ -3593,6 +3639,7 @@ async fn main() {
                 exiting: AtomicBool::new(false),
                 allow_self_signed: AtomicBool::new(true),
                 query_auto_keyx: AtomicBool::new(true),
+                fish_prefs: Arc::new(std::sync::Mutex::new(FishPrefs::default())),
                 minimize_to_tray: AtomicBool::new(false),
                 python_autoloaded: AtomicBool::new(false),
                 debug_log: Arc::new(DebugLog::new(log_dir.clone())),
@@ -3690,6 +3737,7 @@ async fn main() {
             tls_fingerprint,
             set_allow_self_signed,
             set_query_auto_keyx,
+            set_fish_prefs,
             set_minimize_to_tray,
             set_python_settings,
             get_fish_keys,
@@ -4031,6 +4079,7 @@ mod tests {
             exiting: AtomicBool::new(false),
             allow_self_signed: AtomicBool::new(true),
             query_auto_keyx: AtomicBool::new(true),
+            fish_prefs: Arc::new(std::sync::Mutex::new(FishPrefs::default())),
             minimize_to_tray: AtomicBool::new(false),
             python_autoloaded: AtomicBool::new(false),
             logging: std::sync::Mutex::new(LogSettings {

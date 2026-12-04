@@ -267,6 +267,28 @@ summary:focus-visible,
   background: var(--hover);
 }
 
+.menu-fish {
+  display: flex;
+  height: 100%;
+  align-items: center;
+  padding: 0 9px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+  cursor: default;
+}
+
+.menu-fish:hover {
+  background: var(--hover);
+}
+
+.msg-row.fish-mark-nick .msg-sender {
+  font-weight: 700;
+  color: #00f !important;
+}
+
 .menu-dropdown[open] > summary {
   background: var(--menu-open);
 }
@@ -1102,9 +1124,8 @@ summary:focus-visible,
   flex-direction: column;
   overflow-x: hidden;
   overflow-y: auto;
-  /* Rows above the view get their real height only when they come near it (content-visibility);
-     anchoring keeps the visible lines in place while that happens. */
-  overflow-anchor: auto;
+  /* Rows come and go around the view (logWindow.js keeps the visible line in place): no browser anchoring. */
+  overflow-anchor: none;
   scrollbar-gutter: stable;
   overscroll-behavior: contain;
   padding: 4px 8px;
@@ -1143,11 +1164,9 @@ summary:focus-visible,
   contain: layout style;
 }
 
-/* Older rows (class set by the UI, never the newest ones) skip layout and paint while out of view, so a
-   full scrollback costs little to draw. Until shown, a row counts as one line in the current font. */
-.msg-row.cv {
-  content-visibility: auto;
-  contain-intrinsic-size: auto var(--row-estimate, 18px);
+/* Stand-ins for the rows out of the DOM: their heights make the scrollbar cover the whole scrollback. */
+.log-spacer {
+  flex: 0 0 auto;
 }
 
 .msg-row:hover {
@@ -1315,7 +1334,8 @@ body.is-resizing * {
   flex-basis: 20px;
 }
 
-#app.compact .menu-dropdown > summary {
+#app.compact .menu-dropdown > summary,
+#app.compact .menu-fish {
   padding: 0 6px;
 }
 
@@ -4431,7 +4451,9 @@ input[type="checkbox"] {
 }
 
 :root[data-style="fluent"] .menu-dropdown > summary,
-:root[data-style="modern-fluent"] .menu-dropdown > summary {
+:root[data-style="modern-fluent"] .menu-dropdown > summary,
+:root[data-style="fluent"] .menu-fish,
+:root[data-style="modern-fluent"] .menu-fish {
   border-radius: var(--fluent-radius-sm);
   padding: 4px 9px;
 }

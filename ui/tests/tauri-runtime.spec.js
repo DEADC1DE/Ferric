@@ -99,7 +99,7 @@ async function openTauriUi(page, { locked = false, history = 0, second = false, 
         }
         if (cmd === "load_connectd") {
           if (store.locked) throw new Error("LOCKED");
-          return [];
+          return store.connectReport || [];
         }
         if (cmd === "connect_remembered") return !store.noSettings;
         if (cmd === "get_fish_keys") return structuredClone(store.fish);
@@ -349,7 +349,10 @@ test("the Options choose which windows reload their log lines when opened", asyn
 
 test("the scrollbar covers the whole history and every line can be scrolled to", async ({ page }) => {
   await openTauriUi(page, { history: 1500 });
-  await expect(page.locator(".msg-row")).toHaveCount(1500);
+  // Only the rows near the view are in the DOM; the rest of the scrollback is spacer height.
+  const rowsInDom = await page.evaluate(() => document.querySelectorAll("#messages-log > [data-msg-id]").length);
+  expect(rowsInDom).toBeGreaterThan(0);
+  expect(rowsInDom).toBeLessThan(400);
   const view = (top) => page.evaluate(async (top) => {
     const log = document.getElementById("messages-log");
     if (top !== undefined) log.scrollTop = top;
@@ -385,7 +388,7 @@ test("switching away and back lands on the newest line", async ({ page }) => {
   await page.evaluate(() => { document.getElementById("messages-log").scrollTop = 4000; });
   await page.locator("#nav-section .channel-item", { hasText: "other" }).first().click();
   await expect(page.locator("#topic-title")).toHaveText("#other");
-  // #room's whole scrollback is still here: the switch back draws every line in one pass, without
+  // #room's whole scrollback is still here: the switch back draws the rows at the view, without
   // asking the backend for the history again.
   const back = await page.evaluate(() => {
     const historyCalls = () => window.__testTauri.calls.filter((c) => c.cmd === "get_buffer_history").length;
@@ -394,7 +397,9 @@ test("switching away and back lands on the newest line", async ({ page }) => {
     item.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 }));
     return { rows: document.querySelectorAll("#messages-log > [data-msg-id]").length, fetched: historyCalls() - before };
   });
-  expect(back).toEqual({ rows: 1500, fetched: 0 });
+  expect(back.fetched).toBe(0);
+  expect(back.rows).toBeGreaterThan(0);
+  expect(back.rows).toBeLessThan(400);
   await expect(page.locator("#topic-title")).toHaveText("#room");
   await expect.poll(gap, { timeout: 3000 }).toBeLessThan(3);
 });
@@ -577,6 +582,7 @@ test("/PERF reports the timing of the last channel switch", async ({ page }) => 
   await expect(page.locator("#messages-log")).toContainText("7. [Slowest switch]");
   await expect(page.locator("#messages-log")).toContainText("8. [Longest tasks]");
   await expect(page.locator("#messages-log")).toContainText("9. [Slowest render]");
+  await expect(page.locator("#messages-log")).toContainText("(sidebar ");
 });
 
 test("nicks without a mode prefix start at the left edge, prefixed nicks shift right", async ({ page }) => {
@@ -590,4 +596,42 @@ test("nicks without a mode prefix start at the left edge, prefixed nicks shift r
   expect(aliceName.x - aliceRow.x).toBeLessThan(8);
   // A prefixed nick starts after its prefix column.
   expect(testerName.x).toBeGreaterThan(aliceName.x + 5);
+});
+
+test("log find reaches a line far above the rows in the DOM and brings it into view", async ({ page }) => {
+  await openTauriUi(page, { history: 1500 });
+  await page.keyboard.press("Control+KeyF");
+  await page.locator("#log-find-input").fill("history line 1234");
+  await expect(page.locator("#log-find-count")).toHaveText("1/1");
+  await expect(page.locator("#messages-log")).toContainText("history line 1234");
+  const rows = await page.evaluate(() => document.querySelectorAll("#messages-log > [data-msg-id]").length);
+  expect(rows).toBeLessThan(400);
+});
+
+test("a selection keeps its rows while the view scrolls, and the rows go when it is cleared", async ({ page }) => {
+  await openTauriUi(page, { history: 1500 });
+  await page.evaluate(() => {
+    const range = document.createRange();
+    range.selectNodeContents(document.getElementById("messages-log"));
+    const sel = window.getSelection();
+    sel.removeAllRanges();
+    sel.addRange(range);
+  });
+  await page.evaluate(() => { document.getElementById("messages-log").scrollTop = 0; });
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  await expect(page.locator("#messages-log")).toContainText("history line 1499");
+  await page.evaluate(() => window.getSelection().removeAllRanges());
+  await expect.poll(() => page.evaluate(() => document.querySelectorAll("#messages-log > [data-msg-id]").length)).toBeLessThan(400);
+});
+
+test("connect all reports the networks it started, the ones already running and the disabled ones", async ({ page }) => {
+  await openTauriUi(page);
+  await page.evaluate(() => {
+    window.__testTauri.store.connectReport = [
+      { network: "local", host: "127.0.0.1", port: 6667, outcome: "connecting" },
+      { network: "other", host: "other.example", port: 6697, outcome: "disabled" },
+    ];
+  });
+  await page.locator("#btn-load-connectd").click();
+  await expect(page.locator("#messages-log")).toContainText(/Connect all: 0 started, 0 already connected, 1 already connecting, 1 disabled\.|Alle verbinden: 0 gestartet, 0 schon verbunden, 1 verbinden gerade, 1 deaktiviert\./);
 });
