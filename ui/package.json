@@ -1,0 +1,34 @@
+{
+  "name": "ui",
+  "private": true,
+  "version": "0.2.1",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "lint": "node scripts/lint.mjs",
+    "test": "node --test src/*.test.js src/utils/*.test.js src/i18n/*.test.js",
+    "test:browser": "playwright test",
+    "check:i18n": "node scripts/check-i18n.mjs",
+    "preview": "vite preview"
+  },
+  "devDependencies": {
+    "@codemirror/streamparser": "^6.0.0",
+    "@playwright/test": "^1.65.1",
+    "@tauri-apps/cli": "2.12.6",
+    "vite": "^6.1.0"
+  },
+  "dependencies": {
+    "@codemirror/autocomplete": "^6.20.4",
+    "@codemirror/commands": "^6.11.2",
+    "@codemirror/lang-python": "^6.2.1",
+    "@codemirror/language": "^6.13.1",
+    "@codemirror/lint": "^6.9.8",
+    "@codemirror/search": "^6.7.3",
+    "@codemirror/state": "^6.7.6",
+    "@codemirror/view": "^6.44.2",
+    "@lezer/highlight": "^1.2.5",
+    "@tauri-apps/api": "^2.2.0",
+    "codemirror": "^6.0.2"
+  }
+}

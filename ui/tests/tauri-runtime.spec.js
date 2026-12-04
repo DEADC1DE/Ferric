@@ -1,0 +1,637 @@
+import { test, expect } from "@playwright/test";
+
+async function openTauriUi(page, { locked = false, history = 0, second = false, logged = 0 } = {}) {
+  await page.addInitScript(({ locked, history, second, logged }) => {
+    const callbacks = {};
+    const listeners = new Map();
+    const state = {
+      networks: {
+        local: {
+          id: "local",
+          server: "127.0.0.1:6667",
+          nick: "Tester",
+          connected: true,
+          active_buffer: "#room",
+          label: null,
+          order: 0,
+          enabled: true,
+          buffers: {
+            status: {
+              name: "status",
+              is_channel: false,
+              topic: "Network status",
+              users: {},
+              messages: [],
+              unread_count: 0,
+              highlight_count: 0,
+            },
+            "#room": {
+              name: "#room",
+              is_channel: true,
+              topic: "Loopback room",
+              users: {
+                tester: { nick: "Tester", prefix: "@" },
+                alice: { nick: "Alice", prefix: null },
+              },
+              messages: [],
+              unread_count: 0,
+              highlight_count: 0,
+              topic_set_by: null,
+              topic_history: [],
+              channel_flags: "nt",
+              channel_key: null,
+              channel_limit: null,
+              bans: [],
+              excepts: [],
+              invites: [],
+            },
+          },
+        },
+      },
+      active_network: "local",
+      network_prefix: {},
+      next_msg_id: 1,
+      revision: 1,
+    };
+    const store = { history: [], master: "pw", locked, fish: [{ section: "net:#old", target: "#old", key: "k1", date: "01.01.2026" }] };
+    store.history = Array.from({ length: history }, (_, i) => ({
+      id: 1000 + i,
+      sender: "Alice",
+      text: `history line ${i}`,
+      spans: [],
+      is_notice: false,
+      is_action: false,
+      is_encrypted: false,
+      is_highlight: false,
+      timestamp: 1700000000000 + i * 1000,
+      from_log: i < logged,
+    }));
+    // The app shows the newest 200 lines at first; older ones come with get_buffer_history.
+    state.networks.local.buffers["#room"].messages = store.history.slice(-200);
+    if (second) {
+      state.networks.local.buffers["#other"] = { name: "#other", is_channel: true, topic: "Other", users: {}, messages: [], unread_count: 0, highlight_count: 0, topic_set_by: null, topic_history: [], channel_flags: "", channel_key: null, channel_limit: null, bans: [], excepts: [], invites: [] };
+    }
+    window.__testTauri = { calls: [], state, listeners, store };
+    window.__TAURI_INTERNALS__ = {
+      callbacks,
+      transformCallback(callback) {
+        const id = Object.keys(callbacks).length + 1;
+        callbacks[id] = callback;
+        return id;
+      },
+      unregisterCallback(id) {
+        delete callbacks[id];
+      },
+      async invoke(cmd, args = {}) {
+        window.__testTauri.calls.push({ cmd, args });
+        if (cmd === "get_state") return structuredClone(state);
+        if (cmd === "get_buffer_history") return structuredClone(store.history);
+        if (cmd === "server_store_status") return { has_master: true, locked: store.locked };
+        if (cmd === "list_language_files") return [];
+        if (cmd === "read_language_file") {
+          return JSON.stringify({ code: "fr", name: "Français", messages: { "opt.language": "Langue", "msg.join": "{nick} a rejoint {channel}" } });
+        }
+        if (cmd === "save_language_file") return "languages/fr.json";
+        if (cmd === "unlock_server_store") {
+          if (args.master !== store.master) throw new Error("Wrong master password.");
+          store.locked = false;
+          return null;
+        }
+        if (cmd === "load_connectd") {
+          if (store.locked) throw new Error("LOCKED");
+          return store.connectReport || [];
+        }
+        if (cmd === "connect_remembered") return !store.noSettings;
+        if (cmd === "get_fish_keys") return structuredClone(store.fish);
+        if (cmd === "plugin:dialog|open") return args.options?.defaultPath || null;
+        if (cmd === "import_blow_ini") {
+          const report = { path: args.path || "C:\Ferric\blow.ini", total: 2, added: 1, same: 1, different: 0, cbc: 1, ecb: 1, removed: false };
+          if (args.apply && !store.fish.some((e) => e.section === "net:#new")) {
+            store.fish.push({ section: "net:#new", target: "#new", key: "cbc:k2", date: "29.11.2026" });
+          }
+          report.removed = Boolean(args.apply && args.remove);
+          return report;
+        }
+        if (cmd === "plugin:event|listen") {
+          listeners.set(args.event, callbacks[args.handler]);
+          return 1;
+        }
+        if (cmd === "plugin:event|unlisten") {
+          listeners.delete(args.event);
+          return null;
+        }
+        if (cmd === "send_message") {
+          const net = state.networks[args.network];
+          const buffer = net?.buffers[args.target.toLowerCase()];
+          if (!buffer) throw new Error("buffer not found");
+          buffer.messages.push({
+            id: state.next_msg_id++,
+            sender: net.nick,
+            text: args.text,
+            spans: [],
+            is_notice: false,
+            is_action: false,
+            is_encrypted: false,
+            is_highlight: false,
+            timestamp: Date.now(),
+          });
+          state.revision++;
+        }
+        return null;
+      },
+    };
+    window.__TAURI_EVENT_PLUGIN_INTERNALS__ = {
+      unregisterListener(event) {
+        listeners.delete(event);
+      },
+    };
+  }, { locked, history, second, logged });
+  await page.goto("/");
+  if (locked) return;
+  await expect(page.locator("#chat-input")).toBeVisible();
+  await expect(page.locator("#topic-title")).toHaveText("#room");
+}
+
+test("a line read back from the log shows its time in whole seconds", async ({ page }) => {
+  await openTauriUi(page, { history: 2, logged: 1 });
+  // Log lines carry no milliseconds, so their clock has none; a live line keeps its milliseconds.
+  await expect(page.locator('.msg-row[data-msg-id="1000"] .msg-time')).toHaveText(/^\[\d{2}:\d{2}:\d{2}\]$/);
+  await expect(page.locator('.msg-row[data-msg-id="1001"] .msg-time')).toHaveText(/^\[\d{2}:\d{2}:\d{2}:\d{3}\]$/);
+});
+
+test("Tauri chat input sends the expected IPC command and renders its echoed message", async ({ page }) => {
+  await openTauriUi(page);
+  const input = page.locator("#chat-input");
+  await input.fill("hello through IPC");
+  await input.press("Enter");
+
+  await expect(page.locator("#messages-log")).toContainText("hello through IPC");
+  expect(await page.evaluate(() => window.__testTauri.calls.filter((call) => call.cmd === "send_message"))).toEqual([
+    { cmd: "send_message", args: { network: "local", target: "#room", text: "hello through IPC" } },
+  ]);
+});
+
+test("an IRC event refreshes the active chat from the backend state", async ({ page }) => {
+  await openTauriUi(page);
+  await page.evaluate(() => {
+    const { state, listeners } = window.__testTauri;
+    state.networks.local.buffers["#room"].messages.push({
+      id: state.next_msg_id++,
+      sender: "Alice",
+      text: "incoming IRC event",
+      spans: [],
+      is_notice: false,
+      is_action: false,
+      is_encrypted: false,
+      is_highlight: false,
+      timestamp: Date.now(),
+    });
+    state.revision++;
+    listeners.get("irc-event")({
+      event: "irc-event",
+      id: 1,
+      payload: {
+        type: "Message",
+        payload: {
+          network: "local",
+          target: "#room",
+          sender: "Alice",
+          text: "incoming IRC event",
+          is_notice: false,
+        },
+      },
+    });
+  });
+  await expect(page.locator("#messages-log")).toContainText("incoming IRC event");
+});
+
+test("defers IRC event sync while document is hidden and catches up on visibility restore", async ({ page }) => {
+  await openTauriUi(page);
+  await page.evaluate(() => {
+    Object.defineProperty(document, "hidden", { value: true, configurable: true });
+    const { state, listeners } = window.__testTauri;
+    state.networks.local.buffers["#room"].messages.push({
+      id: state.next_msg_id++,
+      sender: "Bob",
+      text: "deferred while hidden",
+      spans: [],
+      is_notice: false,
+      is_action: false,
+      is_encrypted: false,
+      is_highlight: false,
+      timestamp: Date.now(),
+    });
+    state.revision++;
+    listeners.get("irc-event")({
+      event: "irc-event",
+      id: 2,
+      payload: {
+        type: "Message",
+        payload: {
+          network: "local",
+          target: "#room",
+          sender: "Bob",
+          text: "deferred while hidden",
+          is_notice: false,
+        },
+      },
+    });
+  });
+  await expect(page.locator("#messages-log")).not.toContainText("deferred while hidden");
+
+  await page.evaluate(() => {
+    Object.defineProperty(document, "hidden", { value: false, configurable: true });
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await expect(page.locator("#messages-log")).toContainText("deferred while hidden");
+});
+
+
+test("a locked server list asks for the master password before connecting on start", async ({ page }) => {
+  await openTauriUi(page, { locked: true });
+  const input = page.locator(".text-prompt-input");
+  await expect(input).toHaveAttribute("type", "password");
+  await input.fill("wrong");
+  await input.press("Enter");
+  await expect(page.locator(".text-prompt-question")).toHaveText("Wrong master password. Try again:");
+  await page.locator(".text-prompt-input").fill("pw");
+  await page.locator(".text-prompt-input").press("Enter");
+  await expect.poll(() => page.evaluate(() => window.__testTauri.calls.some((c) => c.cmd === "load_connectd"))).toBe(true);
+  await expect(page.locator("#topic-title")).toHaveText("#room");
+});
+
+test("typing cbc: in the key field selects CBC and a bare key selects ECB", async ({ page }) => {
+  await openTauriUi(page);
+  await page.evaluate(() => {
+    window.__testTauri.store.fish.push({ section: "local:#room", target: "#room", key: "cbc:roomkey", date: "02.12.2026" });
+  });
+  await page.locator("#btn-open-fish").click();
+  const key = page.locator("#quick-key-input");
+  const mode = page.locator("#quick-fish-mode");
+  await expect(key).toHaveValue("cbc:roomkey");
+  await expect(mode).toHaveValue("cbc");
+  await page.locator('.btn-edit-entry[data-key="cbc:roomkey"]').click();
+  await expect(key).toHaveValue("cbc:roomkey");
+  await expect(mode).toHaveValue("cbc");
+
+  await key.fill("secret");
+  await expect(mode).toHaveValue("ecb");
+  await mode.selectOption("cbc");
+  await key.fill("plain");
+  await expect(mode).toHaveValue("ecb");
+  await key.fill("cbc:Secret");
+  await expect(mode).toHaveValue("cbc");
+  await key.fill("ECB:Secret");
+  await expect(mode).toHaveValue("ecb");
+  await mode.selectOption("cbc");
+  await page.locator("#btn-save-quick-key").click();
+  await expect.poll(() => page.evaluate(() => window.__testTauri.calls.filter((c) => c.cmd === "save_fish_key_entry").length)).toBe(1);
+  await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 0)));
+  const stripped = await page.evaluate(() => window.__testTauri.calls.filter((c) => c.cmd === "save_fish_key_entry").pop());
+  expect(stripped.args.key).toBe("Secret");
+
+  await key.fill("plain");
+  await mode.selectOption("cbc");
+  await page.locator("#btn-save-quick-key").click();
+  await expect.poll(() => page.evaluate(() => window.__testTauri.calls.filter((c) => c.cmd === "save_fish_key_entry").length)).toBe(2);
+  const picked = await page.evaluate(() => window.__testTauri.calls.filter((c) => c.cmd === "save_fish_key_entry").pop());
+  expect(picked.args.key).toBe("cbc:plain");
+});
+
+test("the key manager shows the mode of each key and imports a blow.ini", async ({ page }) => {
+  await openTauriUi(page);
+  page.on("dialog", (dialog) => dialog.accept());
+  await page.locator("#btn-open-fish").click();
+  await expect(page.locator(".fish-table tbody tr")).toHaveCount(1);
+  await expect(page.locator(".fish-mode-badge")).toHaveText(["ECB"]);
+
+  await page.locator("#btn-fish-import").click();
+  await expect(page.locator(".fish-mode-badge")).toHaveText(["ECB", "CBC"]);
+  const opened = await page.evaluate(() => window.__testTauri.calls.find((c) => c.cmd === "plugin:dialog|open"));
+  expect(opened.args.options.directory).toBe(false);
+  expect(opened.args.options.filters[0].extensions).toEqual(["ini"]);
+  const imports = await page.evaluate(() => window.__testTauri.calls.filter((c) => c.cmd === "import_blow_ini").map((c) => c.args));
+  expect(imports.at(-1)).toMatchObject({ apply: true, remove: true });
+
+  await page.locator("#fish-mode-filter").selectOption("CBC");
+  await expect(page.locator(".fish-table tbody tr")).toHaveCount(1);
+});
+
+test("a language file is imported from Options and offered with its share of translations", async ({ page }) => {
+  await openTauriUi(page);
+  await page.keyboard.press("Alt+KeyO");
+  await page.locator('[data-page="display-options"]').click();
+  await page.locator("#options-language-import").click();
+  await page.locator(".text-prompt-input").fill("C:\lang\fr.json");
+  await page.locator(".text-prompt-input").press("Enter");
+  await expect(page.locator("#options-language option:checked")).toHaveText(/Français \(\d+%\)/);
+  await expect(page.locator(".options-section legend").first()).toHaveText("Langue");
+  const saved = await page.evaluate(() => window.__testTauri.calls.find((c) => c.cmd === "save_language_file"));
+  expect(saved.args.code).toBe("fr");
+});
+
+test("the Options choose which windows reload their log lines when opened", async ({ page }) => {
+  await openTauriUi(page, { second: true });
+  await page.keyboard.press("Alt+KeyO");
+  await page.locator('[data-page="irc-logging"]').click();
+  await page.locator('[data-subdialog="LoggingOptions"]').click();
+  await expect(page.locator("#sub-reloadLogChannel")).not.toBeChecked();
+  await expect(page.locator("#sub-reloadLogQuery")).toBeChecked();
+  await page.locator("#sub-reloadLogChannel").check();
+  await page.locator("#submodal-ok").click();
+  await page.locator("#options-ok").click();
+
+  await page.locator("#nav-section .channel-item", { hasText: "other" }).first().click();
+  await expect(page.locator("#topic-title")).toHaveText("#other");
+  const args = await page.evaluate(() => window.__testTauri.calls.filter((c) => c.cmd === "get_buffer_history").map((c) => c.args).pop());
+  expect(args).toMatchObject({ network: "local", buffer: "#other", reloadChannel: true, reloadQuery: true, reloadLines: 100 });
+});
+
+test("the scrollbar covers the whole history and every line can be scrolled to", async ({ page }) => {
+  await openTauriUi(page, { history: 1500 });
+  // Only the rows near the view are in the DOM; the rest of the scrollback is spacer height.
+  const rowsInDom = await page.evaluate(() => document.querySelectorAll("#messages-log > [data-msg-id]").length);
+  expect(rowsInDom).toBeGreaterThan(0);
+  expect(rowsInDom).toBeLessThan(400);
+  const view = (top) => page.evaluate(async (top) => {
+    const log = document.getElementById("messages-log");
+    if (top !== undefined) log.scrollTop = top;
+    await new Promise((resolve) => requestAnimationFrame(() => resolve()));
+    const r = log.getBoundingClientRect();
+    const el = document.elementFromPoint(r.left + 20, r.top + 4);
+    return {
+      height: log.scrollHeight,
+      gap: log.scrollHeight - log.clientHeight - log.scrollTop,
+      topText: el?.closest(".msg-row")?.textContent ?? null,
+    };
+  }, top);
+
+  const bottom = await view();
+  expect(bottom.height).toBeGreaterThan(1500 * 8);
+  expect(bottom.gap).toBeLessThan(3);
+
+  const middle = await view(3000);
+  expect(middle.topText).toContain("history line");
+
+  const top = await view(0);
+  expect(top.topText).toContain("history line 0");
+  expect(Math.abs(top.height - bottom.height) / bottom.height).toBeLessThan(0.02);
+});
+
+test("switching away and back lands on the newest line", async ({ page }) => {
+  await openTauriUi(page, { history: 1500, second: true });
+  await page.addStyleTag({ content: ".messages-log { font-size: 15px; }" });
+  const gap = () => page.evaluate(() => {
+    const log = document.getElementById("messages-log");
+    return log.scrollHeight - log.clientHeight - log.scrollTop;
+  });
+  await page.evaluate(() => { document.getElementById("messages-log").scrollTop = 4000; });
+  await page.locator("#nav-section .channel-item", { hasText: "other" }).first().click();
+  await expect(page.locator("#topic-title")).toHaveText("#other");
+  // #room's whole scrollback is still here: the switch back draws the rows at the view, without
+  // asking the backend for the history again.
+  const back = await page.evaluate(() => {
+    const historyCalls = () => window.__testTauri.calls.filter((c) => c.cmd === "get_buffer_history").length;
+    const before = historyCalls();
+    const item = [...document.querySelectorAll("#nav-section .channel-item")].find((el) => el.textContent.includes("room"));
+    item.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 }));
+    return { rows: document.querySelectorAll("#messages-log > [data-msg-id]").length, fetched: historyCalls() - before };
+  });
+  expect(back.fetched).toBe(0);
+  expect(back.rows).toBeGreaterThan(0);
+  expect(back.rows).toBeLessThan(400);
+  await expect(page.locator("#topic-title")).toHaveText("#room");
+  await expect.poll(gap, { timeout: 3000 }).toBeLessThan(3);
+});
+
+test("sidebar and switchbar update unread badges in-place while preserving DOM node identity", async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem("ferric-switchbar", "on");
+  });
+  await openTauriUi(page, { second: true });
+
+  // Capture initial DOM node references and trigger a background unread message on #other
+  await page.evaluate(() => {
+    window.__otherSidebarNode = document.querySelector('#nav-section .channel-item[data-buf="#other"]');
+    window.__otherSwitchbarNode = document.querySelector('#switchbar .switchbar-tab[data-buf="#other"]');
+    const { state, listeners } = window.__testTauri;
+    const otherBuf = state.networks.local.buffers["#other"];
+    otherBuf.unread_count = 4;
+    otherBuf.highlight_count = 1;
+    otherBuf.messages.push({
+      id: state.next_msg_id++,
+      sender: "Alice",
+      text: "ping in #other",
+      spans: [],
+      is_notice: false,
+      is_action: false,
+      is_encrypted: false,
+      is_highlight: true,
+      timestamp: Date.now(),
+    });
+    state.revision++;
+    listeners.get("irc-event")({
+      event: "irc-event",
+      id: 3,
+      payload: {
+        type: "Message",
+        payload: {
+          network: "local",
+          target: "#other",
+          sender: "Alice",
+          text: "ping in #other",
+          is_notice: false,
+        },
+      },
+    });
+  });
+
+  await expect(page.locator('#nav-section .channel-item[data-buf="#other"] .badge.highlight')).toHaveText("4");
+  await expect(page.locator('#switchbar .switchbar-tab[data-buf="#other"] .switchbar-unread')).toHaveText("4");
+
+  const checkInPlace = await page.evaluate(() => {
+    const sidebarNode = document.querySelector('#nav-section .channel-item[data-buf="#other"]');
+    const switchbarNode = document.querySelector('#switchbar .switchbar-tab[data-buf="#other"]');
+    return {
+      sameSidebarNode: sidebarNode === window.__otherSidebarNode,
+      sameSwitchbarNode: switchbarNode === window.__otherSwitchbarNode,
+      sidebarSig: sidebarNode?._sig,
+      switchbarSig: switchbarNode?._sig,
+    };
+  });
+  expect(checkInPlace.sameSidebarNode).toBe(true);
+  expect(checkInPlace.sameSwitchbarNode).toBe(true);
+  expect(checkInPlace.sidebarSig).toBe("0|0|4|1");
+  expect(checkInPlace.switchbarSig).toBe("0|0|1|4");
+});
+
+test("a channel the server refused to rejoin leaves the lists and comes back on our own join", async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem("ferric-switchbar", "on");
+  });
+  await openTauriUi(page, { second: true });
+  const sidebarItem = '#nav-section .channel-item[data-buf="#other"]';
+  const switchbarTab = '#switchbar .switchbar-tab[data-buf="#other"]';
+  await expect(page.locator(sidebarItem)).toHaveCount(1);
+  await expect(page.locator(switchbarTab)).toHaveCount(1);
+
+  // 473: the backend marks the buffer left and writes one line into its log.
+  await page.evaluate(() => {
+    const { state, listeners } = window.__testTauri;
+    const buf = state.networks.local.buffers["#other"];
+    buf.left = true;
+    buf.messages.push({
+      id: state.next_msg_id++,
+      sender: "*",
+      text: "Not in #other any more (invite only, +i).",
+      spans: [],
+      is_notice: true,
+      is_action: false,
+      is_encrypted: false,
+      is_highlight: false,
+      timestamp: Date.now(),
+    });
+    state.revision++;
+    listeners.get("irc-event")({
+      event: "irc-event",
+      id: 4,
+      payload: { type: "JoinRefused", payload: { network: "local", channel: "#other" } },
+    });
+  });
+
+  await expect(page.locator(sidebarItem)).toHaveCount(0);
+  await expect(page.locator(switchbarTab)).toHaveCount(0);
+  const log = await page.evaluate(() => window.__testTauri.state.networks.local.buffers["#other"].messages.map((m) => m.text));
+  expect(log).toContain("Not in #other any more (invite only, +i).");
+
+  // Our own join brings the channel back into both lists.
+  await page.evaluate(() => {
+    const { state, listeners } = window.__testTauri;
+    state.networks.local.buffers["#other"].left = false;
+    state.revision++;
+    listeners.get("irc-event")({
+      event: "irc-event",
+      id: 5,
+      payload: { type: "Join", payload: { network: "local", channel: "#other", nick: state.networks.local.nick, host: null, address: null } },
+    });
+  });
+  await expect(page.locator(sidebarItem)).toHaveCount(1);
+  await expect(page.locator(switchbarTab)).toHaveCount(1);
+});
+
+
+test("the network header shows the server's network name and our nick", async ({ page }) => {
+  await openTauriUi(page);
+  await page.evaluate(() => {
+    const { state, listeners } = window.__testTauri;
+    state.networks.local.server_network = "EFNet";
+    state.networks.local.nick = "DEADCODE";
+    state.revision++;
+    listeners.get("irc-event")({ event: "irc-event", id: 11, payload: { type: "Message", payload: { network: "local", target: "#room", sender: "Alice", text: "hi", is_notice: false } } });
+  });
+  await expect(page.locator("#nav-section .network-name")).toHaveText("EFNet DEADCODE");
+});
+
+test("the toolbar plug disconnects a connected network with QUIT and opens no dialog", async ({ page }) => {
+  await openTauriUi(page);
+  const plug = page.locator("#btn-open-connect");
+  await expect(plug).toHaveAttribute("data-action", "disconnect");
+  await plug.click();
+  await expect.poll(() => page.evaluate(() => window.__testTauri.calls.some((c) => c.cmd === "send_raw" && c.args.raw === "QUIT :Leaving"))).toBe(true);
+  await expect(page.locator("#modal-network")).toHaveCount(0);
+});
+
+test("the toolbar plug connects a disconnected network again with its last settings", async ({ page }) => {
+  await openTauriUi(page);
+  await page.evaluate(() => {
+    const { state, listeners } = window.__testTauri;
+    state.networks.local.connected = false;
+    state.revision++;
+    listeners.get("irc-event")({ event: "irc-event", id: 9, payload: { type: "Disconnected", payload: { network: "local", reason: "test" } } });
+  });
+  const plug = page.locator("#btn-open-connect");
+  await expect(plug).toHaveAttribute("data-action", "connect");
+  await plug.click();
+  await expect.poll(() => page.evaluate(() => window.__testTauri.calls.some((c) => c.cmd === "connect_remembered" && c.args.network === "local"))).toBe(true);
+  await expect(page.locator("#modal-network")).toHaveCount(0);
+});
+
+test("the toolbar plug asks for a server when the network has no settings to connect with", async ({ page }) => {
+  await openTauriUi(page);
+  await page.evaluate(() => {
+    const { state, listeners, store } = window.__testTauri;
+    store.noSettings = true;
+    state.networks.local.connected = false;
+    state.revision++;
+    listeners.get("irc-event")({ event: "irc-event", id: 10, payload: { type: "Disconnected", payload: { network: "local", reason: "test" } } });
+  });
+  await expect(page.locator("#btn-open-connect")).toHaveAttribute("data-action", "connect");
+  await page.locator("#btn-open-connect").click();
+  await expect(page.locator("#modal-network")).toHaveCount(1);
+});
+
+test("/PERF reports the timing of the last channel switch", async ({ page }) => {
+  await openTauriUi(page, { second: true });
+  await page.locator('.channel-item[data-buf="#other"]').click();
+  await expect(page.locator("#topic-title")).toHaveText("#other");
+  const input = page.locator("#chat-input");
+  await input.fill("/PERF");
+  await input.press("Enter");
+  await expect(page.locator("#messages-log")).toContainText("6. [Channel Switch] last:");
+  await expect(page.locator("#messages-log")).toContainText("switches: 1");
+  await expect(page.locator("#messages-log")).toContainText("7. [Slowest switch]");
+  await expect(page.locator("#messages-log")).toContainText("8. [Longest tasks]");
+  await expect(page.locator("#messages-log")).toContainText("9. [Slowest render]");
+  await expect(page.locator("#messages-log")).toContainText("(sidebar ");
+});
+
+test("nicks without a mode prefix start at the left edge, prefixed nicks shift right", async ({ page }) => {
+  await openTauriUi(page);
+  const alice = page.locator('.nick-item[data-nick="Alice"]');
+  const tester = page.locator('.nick-item[data-nick="Tester"]');
+  const aliceRow = await alice.boundingBox();
+  const aliceName = await alice.locator(".nick-name").boundingBox();
+  const testerName = await tester.locator(".nick-name").boundingBox();
+  // Only the row padding sits in front of a nick without a prefix.
+  expect(aliceName.x - aliceRow.x).toBeLessThan(8);
+  // A prefixed nick starts after its prefix column.
+  expect(testerName.x).toBeGreaterThan(aliceName.x + 5);
+});
+
+test("log find reaches a line far above the rows in the DOM and brings it into view", async ({ page }) => {
+  await openTauriUi(page, { history: 1500 });
+  await page.keyboard.press("Control+KeyF");
+  await page.locator("#log-find-input").fill("history line 1234");
+  await expect(page.locator("#log-find-count")).toHaveText("1/1");
+  await expect(page.locator("#messages-log")).toContainText("history line 1234");
+  const rows = await page.evaluate(() => document.querySelectorAll("#messages-log > [data-msg-id]").length);
+  expect(rows).toBeLessThan(400);
+});
+
+test("a selection keeps its rows while the view scrolls, and the rows go when it is cleared", async ({ page }) => {
+  await openTauriUi(page, { history: 1500 });
+  await page.evaluate(() => {
+    const range = document.createRange();
+    range.selectNodeContents(document.getElementById("messages-log"));
+    const sel = window.getSelection();
+    sel.removeAllRanges();
+    sel.addRange(range);
+  });
+  await page.evaluate(() => { document.getElementById("messages-log").scrollTop = 0; });
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  await expect(page.locator("#messages-log")).toContainText("history line 1499");
+  await page.evaluate(() => window.getSelection().removeAllRanges());
+  await expect.poll(() => page.evaluate(() => document.querySelectorAll("#messages-log > [data-msg-id]").length)).toBeLessThan(400);
+});
+
+test("connect all reports the networks it started, the ones already running and the disabled ones", async ({ page }) => {
+  await openTauriUi(page);
+  await page.evaluate(() => {
+    window.__testTauri.store.connectReport = [
+      { network: "local", host: "127.0.0.1", port: 6667, outcome: "connecting" },
+      { network: "other", host: "other.example", port: 6697, outcome: "disabled" },
+    ];
+  });
+  await page.locator("#btn-load-connectd").click();
+  await expect(page.locator("#messages-log")).toContainText(/Connect all: 0 started, 0 already connected, 1 already connecting, 1 disabled\.|Alle verbinden: 0 gestartet, 0 schon verbunden, 1 verbinden gerade, 1 deaktiviert\./);
+});
