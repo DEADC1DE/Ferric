@@ -65,6 +65,12 @@ Rust core · Tauri 2 shell · Windows and Linux
   </tr>
 </table>
 
+<div align="center">
+  <img src="assets/screenshots/fish-menu.png" alt="FiSH menubar menu: Show key, Set new key, Set new key (UTF-8), Remove key, plain-prefix, Auto-KeyXchange, Local IP and Misc config" width="85%">
+  <br>
+  <sub><b>FiSH menu</b> · per-target keys, plain-prefix (<code>+p </code>), DH1080 Auto-KeyXchange, Local IP and encryption switches</sub>
+</div>
+
 ## Features
 
 | Area | What you get |
@@ -74,7 +80,7 @@ Rust core · Tauri 2 shell · Windows and Linux
 | **Themes** | **Options → Themes**: Fluent Dark, Fluent Light, Classic Dark, and Classic Light, or follow the system's dark mode. The chat colors follow the theme until you pick a color scheme in **Colors…** (Alt+K). |
 | **Channel Central** | Double-click the topic bar or an empty part of the chat: topic with history, channel modes, and the ban, exception and invite lists. |
 | **TLS** | Options → Connect: **Allow self-signed certificates** (on by default) and **Reject invalid certificates** (off by default; it also refuses self-signed ones). A self-signed certificate is trusted on the first connect and its fingerprint is stored. Later connects are refused if the certificate changed. See [Security](#security). |
-| **FiSH** | ECB by default. A key stored with the `cbc:` prefix sends in CBC. Incoming CBC messages are recognized by their `+OK *` or `mcps *` prefix, independent of the key. Key exchange via DH1080 for private queries. Manage keys in **Tools → FiSH key manager…** or with `/fish`, `/keys`, and `/delkey`. The key manager shows the mode of every key, filters by CBC or ECB, and imports any `blow.ini` with **Import blow.ini…**. |
+| **FiSH** | ECB by default; keys with a `cbc:` prefix send in CBC. Incoming CBC messages (`+OK *` / `mcps *`) and encrypted channel topics (`TOPIC` / `332`) are decrypted automatically when a key is set. Key exchange via DH1080 for private queries, with optional per-query CBC key exchange. Use the **FiSH** menubar menu, channel/query/nick context menus, **Tools → FiSH key manager…**, or `/fish`, `/keys`, and `/delkey` to manage keys, `+p ` plain-prefix, `Auto-KeyXchange`, `Local IP`, and encryption switches (`Encrypt outgoing`, `NOTICE`, `ACTION`, `TOPIC`, `Process incoming`). The key manager filters by CBC/ECB and imports any `blow.ini` with **Import blow.ini…**. |
 | **Context menus** | Right-click menus for the sidebar, the status window, channels, queries, the nick list, chat senders, and the menu bar. |
 | **Nick colors** | Nick list and chat names follow the channel mode (`~`, `&`, `@`, `%`, `+`), first match wins. |
 | **Queries** | Double-click a nick or use `/query <nick> [message]` to open a private conversation. `/close` or the close button ends it. |
@@ -84,7 +90,7 @@ Rust core · Tauri 2 shell · Windows and Linux
 | **Server manager** | **Tools → Server manager…** is the one place for your servers: add, edit, reorder, name, enable, disable, or delete them. **Master password…** sets, changes, or removes the master password. A save is refused when the list changed since it was opened. |
 | **RSS ticker** | Optional headline ticker in the toolbar: a fixed set of headlines (default, three at a time) or a scrolling ticker. Feeds go through your proxy settings. |
 | **Languages** | English and German built in; English is the default. **Options → Display → Language** picks a language or **System default**, imports a language file (JSON) after checking it, exports an English template for translators, and removes an imported language. The picker shows how much of each language is translated; missing texts fall back to English. |
-| **Interface** | Per-area fonts (**View → Font…**), an optional nick list, a Switchbar toggle, a notes window, and minimize to tray. |
+| **Interface** | Per-area fonts (**View → Font…**), an optional nick list, a Switchbar toggle, a virtualized message log with automatic log reload on open, a notes window, and minimize to tray. |
 
 <details>
 <summary><b>Commands</b></summary>
@@ -134,7 +140,7 @@ Anything the interpreter does not know stops the script with a clear message in 
 ## Quick start
 
 > [!TIP]
-> Ready-made builds for Windows and Linux are attached to the tagged releases on GitHub. Build from source as below if you want the latest `main`.
+> Ready-made builds for Windows (MSI installer, `setup.exe`, and `.zip`) and Linux (`.tar.gz`) are attached to tagged releases, and **File → Check for updates…** checks for newer versions. Build from source as below if you want the latest `main`.
 
 ### Windows
 
