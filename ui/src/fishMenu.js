@@ -1,4 +1,4 @@
-// FiSH 10 menu (flakes/mirc_fish_10). Labels come from `t`. The switches are the
+// FiSH 10 menu. Labels come from `t`. The switches are the
 // caller's options object; this module only describes the menu.
 
 export const FISH_MARK = "\x02\x0312·\x03\x02";

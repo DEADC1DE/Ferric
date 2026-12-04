@@ -2870,7 +2870,7 @@ function syncLogWindow(log, msgs, bufKey, { stick = false, full = false } = {}) 
   for (const row of rows) {
     if (!row.fresh) continue;
     const h = row.el.getBoundingClientRect().height;
-    logWin.heightBySig.set(row.sig, h);
+    setBoundedCache(logWin.heightBySig, 4000, row.sig, h);
     const i = sigIndex.get(row.sig);
     if (heights[i] !== h) {
       heights[i] = h;
@@ -4598,7 +4598,7 @@ async function runReferencePopupAction(item, context) {
     case "fish-ip-copy": await copyLocalIp(context); break;
     case "fish-ip-show": await showLocalIp(context); break;
     case "fish-open": await openFishModal(null); break;
-    case "fish-about": window.open("https://github.com/flakes/mirc_fish_10", "_blank", "noopener"); break;
+    case "fish-about": if (context.network) pushStatusNotice(context.network, t("fish.about")); break;
     case "dh1080": { const nick = context.fishTarget; if (isTauri && context.network && validIrcToken(nick)) { try { await invoke("start_dh1080", { network: context.network, nick, cbc: true }); } catch { pushStatusNotice(context.network, t("cmd.keyxFailed", { nick }), nick.toLowerCase()); } } break; }
     case "close-network": await closeNetwork(context.network); break;
     case "notes": await openNotesModal(); break;

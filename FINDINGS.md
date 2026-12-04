@@ -35,7 +35,7 @@ Keep this current. Newest state wins; delete what turns out wrong. Max 100 lines
 - 2026-12-03 Linux engine research (web, not measured here): Tauri 2 uses WebKitGTK's GTK3 port, scrolling capped near 60 fps on a 120 Hz screen (blog 2026-11-10); NVIDIA/DMABUF blank-window reports. Tauri CEF runtime (bundled Chromium) on Linux needs Tauri 3 alpha; Readest moved on 0.12.8 (10/2026); open bug: idle 100% CPU under CEF (tauri #16189). Native Rust: egui `ScrollArea::show_rows` and Slint `ListView` instantiate visible rows only; Iced leaves virtualization to the app. A native rewrite means rebuilding the whole JS UI.
 
 ## FiSH 10 menus (2026-12-04)
-- Menubar FiSH and the channel, query and nick menus follow flakes/mirc_fish_10. Defaults: messages encrypted, NOTICE, ACTION and TOPIC clear until enabled. Plain-prefix `+p `. Both set-key items store UTF-8. Local IP lookup runs only from the menu (or after connect, once that item is enabled). Not deployed.
+- Menubar FiSH and the channel, query and nick menus follow the FiSH 10 menu. Defaults: messages encrypted, NOTICE, ACTION and TOPIC clear until enabled. Plain-prefix `+p `. Both set-key items store UTF-8. Local IP lookup runs only from the menu (or after connect, once that item is enabled). The about item shows its text in the status window. Log row heights are capped at 4000 signatures. Not deployed.
 
 ## Open: connection behaviour (not live-tested)
 - 2026-12-04 cause: `chillzone.ydns.eu:59000` (A 5.181.180.54) answers slowly since 12-03. connect-debug: 12-02 tcp p50 15 ms, tls p50 80 ms, max 206 ms, 0 timeouts (n=251). 12-03 9 timeouts, tls max 18.6 s. 12-04 by 07:54 UTC: 35 timeouts, tcp p50 1.1 s, tls p90 15 s. 08:51 local burst died at `tls handshake` after the shared 20 s (`CONNECT_TIMEOUT` covers dns+tcp+tls). One network alone right after: tcp 15 ms, tls 100 ms. .NET probe same minute: tcp 3.2 s, TLS 1.3 done in 5.7 s, cert CN=host.unknown (ZNC). No cert error. TLS code unchanged since fd90244. A failed first connect is not retried.
@@ -58,5 +58,5 @@ Keep this current. Newest state wins; delete what turns out wrong. Max 100 lines
 - Decided 2026-12-02: log-read lines show their time in whole seconds (no `:ms`), so a window reads as a pause. `ChatMessage.from_log` marks them. Live lines unchanged. Not yet live-tested. The in-memory live line that opened a query still shows its ms.
 
 ## Rules learned
-- No "mIRC" in code, comments, docs or test names; no AI trailers in Ferric commits.
+- Do not name the classic Windows IRC client in code, comments, docs or test names; no AI trailers in Ferric commits.
 - Reports from other sessions are not proof: the 2000-row fix claimed `content-visibility` that no CSS applied.
