@@ -29,10 +29,20 @@ test("a menu without a target has no key commands", () => {
   assert.ok(text.some((label) => label.startsWith("fish.localIp")));
 });
 
-test("a nick menu can copy the channel key and start DH1080", () => {
+test("a nick menu puts DH1080 first and can copy the channel key", () => {
   const text = labels(fishMenuItems(t, FISH_MENU_DEFAULTS, { kind: "nick", name: "alice", channel: "#room" }));
-  assert.ok(text.some((label) => label.startsWith("pop.dh1080KeyXchange")));
+  assert.ok(text[0].startsWith("pop.dh1080KeyXchange"));
   assert.ok(text.some((label) => label.includes("#room")));
+  assert.equal(text.some((label) => label.startsWith("fish.cbcKeyx")), false);
+});
+
+test("a query menu includes per-query CBC key exchange toggle", () => {
+  const onText = labels(fishMenuItems(t, { ...FISH_MENU_DEFAULTS, dh1080Cbc: true }, { kind: "query", name: "alice" }));
+  assert.ok(onText[0].startsWith("pop.dh1080KeyXchange"));
+  assert.match(onText.find((label) => label.startsWith("fish.cbcKeyx")), /fish\.stateOn/);
+
+  const offText = labels(fishMenuItems(t, { ...FISH_MENU_DEFAULTS, dh1080Cbc: false }, { kind: "query", name: "alice" }));
+  assert.match(offText.find((label) => label.startsWith("fish.cbcKeyx")), /fish\.stateOff/);
 });
 
 test("outgoing mark follows the style and stays off the text for style 3", () => {

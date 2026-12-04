@@ -36,6 +36,7 @@ Keep this current. Newest state wins; delete what turns out wrong. Max 100 lines
 
 ## FiSH 10 menus (2026-12-04)
 - Menubar FiSH and the channel, query and nick menus follow the FiSH 10 menu. Defaults: messages encrypted, NOTICE, ACTION and TOPIC clear until enabled. Plain-prefix `+p `. Both set-key items store UTF-8. Local IP lookup runs only from the menu (or after connect, once that item is enabled). The about item shows its text in the status window. Log row heights are capped at 4000 signatures. Not deployed.
+- Incoming `TOPIC` and `332` (RPL_TOPIC) in `connection/client.rs` were never passed through `reveal_fish_text`; fixed so encrypted channel topics decrypt when `process_incoming` is on and a channel key exists. Not deployed.
 
 ## Open: connection behaviour (not live-tested)
 - 2026-12-04 cause: `chillzone.ydns.eu:59000` (A 5.181.180.54) answers slowly since 12-03. connect-debug: 12-02 tcp p50 15 ms, tls p50 80 ms, max 206 ms, 0 timeouts (n=251). 12-03 9 timeouts, tls max 18.6 s. 12-04 by 07:54 UTC: 35 timeouts, tcp p50 1.1 s, tls p90 15 s. 08:51 local burst died at `tls handshake` after the shared 20 s (`CONNECT_TIMEOUT` covers dns+tcp+tls). One network alone right after: tcp 15 ms, tls 100 ms. .NET probe same minute: tcp 3.2 s, TLS 1.3 done in 5.7 s, cert CN=host.unknown (ZNC). No cert error. TLS code unchanged since fd90244. A failed first connect is not retried.

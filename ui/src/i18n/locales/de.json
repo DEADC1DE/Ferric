@@ -1064,6 +1064,7 @@
     "fish.notice": "NOTICE verschlüsseln",
     "fish.action": "ACTION verschlüsseln",
     "fish.topic": "TOPIC verschlüsseln",
+    "fish.cbcKeyx": "CBC-Schlüsselaustausch",
     "fish.openIni": "blow.ini öffnen",
     "fish.about": "FiSH 10 - based on FiSH 1.30 by RXD",
     "fish.prefixAsk": "Neues Klartext-Präfix:",
