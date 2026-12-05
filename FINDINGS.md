@@ -5,6 +5,8 @@ Keep this current. Newest state wins; delete what turns out wrong. Max 100 lines
 ## Release v0.2.2 (2026-12-05)
 - Version bumped in 7 files (`9b8bbc6`), tag `v0.2.2`; `main` and the tag pushed to GitLab (origin/main was 413f41d, fast-forward). Tag pipeline result not checked: no API access without a token. Deployed 21:31: `C:AppsFerricerric-app.exe` is 0.2.2, SHA 76A6A844…, hash matches the release build.
 
+- GitHub (`C:deverric-github`, DEADC1DE/Ferric): not a mirror, a separate repo with its own `.github/workflows` (release builds installers there, older copy in this repo). Synced 2026-12-05 by copying `git archive HEAD` minus `FINDINGS.md` and `.github/`; commit `ed3a177` and tag `v0.2.2` pushed. Release workflow run 47566719376 was running at push time.
+
 ## Options > IRC wired (2026-12-05, merged into main as 0259a46, deployed 21:20, pushed in v0.2.2; branch and worktree removed)
 - Before: 17 of 20 IRC checkboxes were saved and never read. Now all but the four below are read by the backend (`IrcPrefs`, `set_irc_prefs`) or the UI.
 - Backend: invite join, rejoin when kicked, rejoin on connect (open channels, not parted ones), keep open on kick/disconnect, show notice/CTCP/invite/query/away/whois in the active window. CTCP to us is a status line, never a query.
