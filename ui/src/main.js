@@ -11,6 +11,8 @@ import { icons } from "./icons.js";
 import { openChannelCentral, closeChannelCentral, refreshChannelCentral, redrawChannelCentral, channelCentralTarget } from "./channelCentral.js";
 import { initScriptDialog, isScriptDialogOpen, getOpenScriptDialogTarget, refreshOpenScriptDialog, closeOpenScriptDialog } from "./scriptDialog.js";
 import { openServerManager, closeServerManager, isServerManagerOpen, renderServerManager } from "./serverManager.js";
+import { openPlayCentral } from "./playCentral.js";
+import { wantsClipboard } from "./playArgs.js";
 import { parseServerArgs, buildServerTarget, applyServerOverrides } from "./serverCommand.js";
 import { completeNick } from "./nickCompletion.js";
 import {
@@ -2135,12 +2137,19 @@ function isLogFindOpen() {
   return Boolean(bar && !bar.hidden);
 }
 
+function clearLogFindHighlights() {
+  CSS.highlights?.delete("log-find");
+  CSS.highlights?.delete("log-find-current");
+  for (const row of logWin.rows) {
+    row.el.classList.remove("is-find-match", "is-find-current");
+  }
+}
+
 function closeLogFind() {
   const bar = document.getElementById("log-find");
   if (!bar || bar.hidden) return false;
   bar.hidden = true;
-  CSS.highlights?.delete("log-find");
-  CSS.highlights?.delete("log-find-current");
+  clearLogFindHighlights();
   return true;
 }
 
@@ -2204,18 +2213,37 @@ function logFindMatches(query, pattern, msgs) {
   return out;
 }
 
-// Ranges of the hits in the text nodes of one row, in order.
+// Ranges of the hits across the row's full rendered text, mapped back to DOM text nodes.
 function logFindRanges(el, query, pattern) {
-  const ranges = [];
+  const segments = [];
+  let fullText = "";
   const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
   let node;
   while ((node = walker.nextNode())) {
-    for (const [at, end] of logFindHits(node.nodeValue || "", query, pattern)) {
-      const range = document.createRange();
-      range.setStart(node, at);
-      range.setEnd(node, end);
-      ranges.push(range);
+    const val = node.nodeValue || "";
+    if (!val) continue;
+    const start = fullText.length;
+    fullText += val;
+    segments.push({ node, start, end: fullText.length });
+  }
+  if (!segments.length) return [];
+  const ranges = [];
+  for (const [at, end] of logFindHits(fullText, query, pattern)) {
+    if (end <= at) continue;
+    let sSeg = null;
+    let eSeg = null;
+    for (const seg of segments) {
+      if (!sSeg && at < seg.end) sSeg = seg;
+      if (end <= seg.end) {
+        eSeg = seg;
+        break;
+      }
     }
+    if (!sSeg || !eSeg) continue;
+    const range = document.createRange();
+    range.setStart(sSeg.node, at - sSeg.start);
+    range.setEnd(eSeg.node, end - eSeg.start);
+    ranges.push(range);
   }
   return ranges;
 }
@@ -2227,9 +2255,11 @@ function revealLogIndex(log, idx) {
   if (!offsets || !buf || idx + 1 >= offsets.length) return;
   const top = offsets[idx];
   const bottom = offsets[idx + 1];
-  if (top >= log.scrollTop && bottom <= log.scrollTop + log.clientHeight) return;
+  const inView = top >= log.scrollTop && bottom <= log.scrollTop + log.clientHeight;
+  const inDom = idx >= logWin.lo && idx < logWin.hi;
+  if (inView && inDom) return;
   log.scrollTop = Math.max(0, top - log.clientHeight / 3);
-  syncLogWindow(log, buf.messages, logWin.key);
+  syncLogWindow(log, buf.messages, logWin.key, { anchorIdx: idx });
 }
 
 function refreshLogFind(resetIndex, reveal = true) {
@@ -2256,16 +2286,21 @@ function refreshLogFind(resetIndex, reveal = true) {
   if (reveal && cur) revealLogIndex(log, cur.idx);
 
   // Highlights are drawn for the rows in the DOM; the current one is the same occurrence in its row.
-  if (!CSS.highlights || typeof Highlight === "undefined") return;
   const curSig = cur && logWin.sigs[cur.idx] !== undefined ? logWin.sigs[cur.idx] : null;
   const occurrence = cur ? matches.slice(0, logFind.index).filter((m) => m.idx === cur.idx).length : 0;
+  const matchSigs = new Set(matches.map((m) => logWin.sigs[m.idx]).filter((s) => s !== undefined));
   const all = [];
   let current = null;
   for (const row of logWin.rows) {
-    const ranges = query && pattern !== false ? logFindRanges(row.el, query, pattern) : [];
+    const isMatch = matchSigs.has(row.sig);
+    const isCurrent = curSig !== null && row.sig === curSig;
+    row.el.classList.toggle("is-find-match", isMatch && !isCurrent);
+    row.el.classList.toggle("is-find-current", isCurrent);
+    const ranges = query && pattern !== false && isMatch ? logFindRanges(row.el, query, pattern) : [];
     all.push(...ranges);
-    if (curSig !== null && row.sig === curSig && ranges[occurrence]) current = ranges[occurrence];
+    if (isCurrent) current = ranges[occurrence] || ranges[0] || null;
   }
+  if (!CSS.highlights || typeof Highlight === "undefined") return;
   CSS.highlights.set("log-find", new Highlight(...all.filter((r) => r !== current)));
   CSS.highlights.set("log-find-current", new Highlight(...(current ? [current] : [])));
 }
@@ -2436,6 +2471,11 @@ function render() {
       caller: renderCaller,
       sidebarMs: tSide1 - tSide0,
       msgsMs: tMsg1 - tMsg0,
+      prepMs: logPhaseMs.prep,
+      rowsMs: logPhaseMs.rows,
+      measureMs: logPhaseMs.measure,
+      tailMs: logPhaseMs.tail,
+      freshRows: logPhaseMs.fresh,
       nicklistMs: tNick1 - tNick0,
       rows: logEl ? logEl.querySelectorAll(":scope > [data-msg-id]").length : 0,
       messages: activeBuf?.messages?.length ?? 0,
@@ -2757,22 +2797,33 @@ function renderLogRows(msgs, sigs, from, to) {
   return [...tpl.content.children].map((el, k) => ({ el, sig: sigs[idx[k]], fresh: true }));
 }
 
+// Time of the last syncLogWindow, in parts (telemetry, /PERF line 9): prep = reads and window math
+// before the new rows, rows = building and inserting them, measure = reading their heights (forced layout),
+// tail = spacer and scroll writes after that. fresh = rows built in this sync.
+const logPhaseMs = { prep: 0, rows: 0, measure: 0, tail: 0, fresh: 0 };
+
 // Brings the rows in the DOM to the window the view needs and the spacers to the rest. `stick` puts the
 // view at the newest message; otherwise the message at the top of the view stays where it was, even
 // when older messages go in above it or the scrollback drops some. `full` redraws every row.
-function syncLogWindow(log, msgs, bufKey, { stick = false, full = false } = {}) {
+function syncLogWindow(log, msgs, bufKey, { stick = false, full = false, anchorIdx = null } = {}) {
+  const tPrep0 = performance.now();
   const n = msgs.length;
   const switched = logWin.key !== bufKey;
 
   // The anchor is a row that is in the DOM, so the rows on screen do not move when the window changes.
   // Where the view starts above or below the rows in the DOM, the first or last of them is the anchor.
+  // When jumping to a specific row (anchorIdx), anchor on that row instead of the previous viewport.
   const oldOffsets = logWin.offsets;
   const oldTop = log.scrollTop;
   let anchorSig = null;
   let anchorRel = 0;
-  if (!stick && !switched && oldOffsets && logWin.rows.length > 0) {
-    let a = rowAt(oldOffsets, oldTop);
-    a = Math.min(Math.max(a, logWin.rows[0].idx), logWin.rows[logWin.rows.length - 1].idx);
+  if (!stick && !switched && oldOffsets && (anchorIdx !== null || logWin.rows.length > 0)) {
+    let a = anchorIdx !== null ? anchorIdx : rowAt(oldOffsets, oldTop);
+    if (anchorIdx === null) {
+      a = Math.min(Math.max(a, logWin.rows[0].idx), logWin.rows[logWin.rows.length - 1].idx);
+    } else {
+      a = Math.min(Math.max(a, 0), logWin.sigs.length - 1);
+    }
     anchorSig = logWin.sigs[a] ?? null;
     anchorRel = oldTop - oldOffsets[a];
   }
@@ -2840,6 +2891,8 @@ function syncLogWindow(log, msgs, bufKey, { stick = false, full = false } = {}) 
   }
 
   // New rows: the part of the window before the kept rows, and the part after them.
+  logPhaseMs.prep = performance.now() - tPrep0;
+  const tRows0 = performance.now();
   let rows;
   if (keep.length === 0) {
     const fresh = renderLogRows(msgs, sigs, lo, hi);
@@ -2864,8 +2917,10 @@ function syncLogWindow(log, msgs, bufKey, { stick = false, full = false } = {}) 
     }
     rows = [...before, ...keep, ...after];
   }
+  logPhaseMs.rows = performance.now() - tRows0;
 
   // Heights of the new rows are read now, once, and the offsets follow them.
+  const tMeasure0 = performance.now();
   let changed = false;
   for (const row of rows) {
     if (!row.fresh) continue;
@@ -2878,6 +2933,9 @@ function syncLogWindow(log, msgs, bufKey, { stick = false, full = false } = {}) 
     }
   }
   if (changed) offsets = buildOffsets(heights);
+  logPhaseMs.measure = performance.now() - tMeasure0;
+  logPhaseMs.fresh = rows.filter((row) => row.fresh).length;
+  const tTail0 = performance.now();
 
   logWin.top.style.height = `${offsets[lo]}px`;
   logWin.bottom.style.height = `${offsets[n] - offsets[hi]}px`;
@@ -2890,9 +2948,12 @@ function syncLogWindow(log, msgs, bufKey, { stick = false, full = false } = {}) 
 
   if (stick) {
     log.scrollTop = log.scrollHeight;
+  } else if (anchorIdx !== null && newIdx >= 0) {
+    log.scrollTop = Math.max(0, offsets[newIdx] - log.clientHeight / 3);
   } else {
     log.scrollTop = newIdx >= 0 ? offsets[newIdx] + anchorRel : Math.min(oldTop, offsets[n]);
   }
+  logPhaseMs.tail = performance.now() - tTail0;
 }
 
 // Scrolling into the edge of the window brings the next rows in, and drops the far ones.
@@ -2907,7 +2968,10 @@ function onLogScroll() {
   const half = Math.max(LOG_MIN_OVERSCAN_PX, viewport) / 2;
   const needAbove = logWin.lo > 0 && top - half < logWin.offsets[logWin.lo];
   const needBelow = logWin.hi < n && top + viewport + half > logWin.offsets[logWin.hi];
-  if (needAbove || needBelow) syncLogWindow(log, buf.messages, logWin.key);
+  if (needAbove || needBelow) {
+    syncLogWindow(log, buf.messages, logWin.key);
+    if (isLogFindOpen()) refreshLogFind(false, false);
+  }
 }
 
 function observeLogOnce(log) {
@@ -3055,6 +3119,12 @@ function logClockKey() {
 function updateMessages(activeBuf, wasAtBottom = true) {
   const log = document.getElementById("messages-log");
   if (!log) return false;
+  // Parts of this update only: a call that does not sync leaves them at zero.
+  logPhaseMs.prep = 0;
+  logPhaseMs.rows = 0;
+  logPhaseMs.measure = 0;
+  logPhaseMs.tail = 0;
+  logPhaseMs.fresh = 0;
 
   if (!activeBuf || !activeBuf.messages) {
     const hasNetworks = state.networks && Object.keys(state.networks).length > 0;
@@ -3787,7 +3857,7 @@ async function handleUserInput(text) {
         pushStatusNotice(net.id, `8. [Longest tasks] ${tasks.length ? tasks.join("; ") : "none"}`, net.active_buffer);
         const slowRender = fp.slowestRender;
         const slowRenderText = slowRender
-          ? `${slowRender.ms.toFixed(1)}ms after ${slowRender.caller} (sidebar ${slowRender.sidebarMs.toFixed(1)}ms, msgs ${slowRender.msgsMs.toFixed(1)}ms, nicklist ${slowRender.nicklistMs.toFixed(1)}ms, other ${(slowRender.ms - slowRender.sidebarMs - slowRender.msgsMs - slowRender.nicklistMs).toFixed(1)}ms; rows ${slowRender.rows} of ${slowRender.messages} messages; selection ${slowRender.selection ? "yes" : "no"})`
+          ? `${slowRender.ms.toFixed(1)}ms after ${slowRender.caller} (sidebar ${slowRender.sidebarMs.toFixed(1)}ms, msgs ${slowRender.msgsMs.toFixed(1)}ms (prep ${slowRender.prepMs.toFixed(1)}ms, rows ${slowRender.rowsMs.toFixed(1)}ms, measure ${slowRender.measureMs.toFixed(1)}ms, tail ${slowRender.tailMs.toFixed(1)}ms, ${slowRender.freshRows} new rows), nicklist ${slowRender.nicklistMs.toFixed(1)}ms, other ${(slowRender.ms - slowRender.sidebarMs - slowRender.msgsMs - slowRender.nicklistMs).toFixed(1)}ms; rows ${slowRender.rows} of ${slowRender.messages} messages; selection ${slowRender.selection ? "yes" : "no"})`
           : "none yet";
         pushStatusNotice(net.id, `9. [Slowest render] ${slowRenderText}`, net.active_buffer);
         render();
@@ -3801,6 +3871,17 @@ async function handleUserInput(text) {
       case "ABOOK":
       case "ADDRESS": {
         openAddressBookModal("users");
+        break;
+      }
+      case "PLAYCTRL": {
+        openPlayCentralWindow();
+        break;
+      }
+      case "PLAY": {
+        // /play with no parameters opens the play dialog; otherwise it queues a file.
+        const playArgs = args.filter(Boolean);
+        if (!playArgs.length) openPlayCentralWindow();
+        else await runPlayCommand(playArgs);
         break;
       }
       case "CTCP": {
@@ -5292,6 +5373,39 @@ function openColorsModal() {
   openColorsDialog();
 }
 
+// Runs `/play <args>` in the active window. For -b the clipboard text is handed to the app first.
+async function runPlayCommand(args) {
+  const net = state.networks[state.active_network];
+  if (!net || !isTauri) return;
+  if (wantsClipboard(args)) {
+    let text = "";
+    try {
+      text = await navigator.clipboard.readText();
+    } catch {
+      text = "";
+    }
+    if (!text) {
+      pushStatusNotice(net.id, t("play.noClipboard"), net.active_buffer);
+      return;
+    }
+    await invoke("play_set_clipboard", { text });
+  }
+  const result = await invoke("run_script_alias", { name: "play", args, network: net.id, buffer: net.active_buffer });
+  if (result) await syncFromBackend();
+}
+
+// Play Central: /play without parameters and /playctrl.
+function openPlayCentralWindow() {
+  openPlayCentral({
+    invoke: (name, payload) => (isTauri ? invoke(name, payload) : Promise.resolve(undefined)),
+    runPlay: (args) => runPlayCommand(args),
+    targets: () => {
+      const net = state.networks[state.active_network];
+      return net ? Object.values(net.buffers).map((b) => b.name).filter((n) => n.toLowerCase() !== "status") : [];
+    },
+  });
+}
+
 function openAddressBookModal(tab, nick) {
   closeSideDialogs();
   if (isColorsModalOpen()) closeColorsModal();
@@ -5381,6 +5495,7 @@ const DEFAULT_APP_OPTIONS = {
   queryNotifyNicks: true,
   queryWhoisOnOpen: true,
   queryAutoKeyx: true,
+  queryFocusOnOpen: true,
   fishPlainPrefix: "+p ",
   fishEncryptOutgoing: true,
   fishDecryptIncoming: true,
@@ -5602,6 +5717,7 @@ function saveAppOptions(opts) {
   void applySelfSignedSetting();
   void applyPythonSettings();
   void applyQueryAutoKeyxSetting();
+  void applyQueryFocusOnOpenSetting();
   void applyFishPrefs();
   void applyMinimizeToTraySetting();
   clearRowCaches();
@@ -5651,6 +5767,15 @@ async function applyQueryAutoKeyxSetting() {
     await invoke("set_query_auto_keyx", { value: appOptions.queryAutoKeyx !== false });
   } catch (err) {
     console.warn("set_query_auto_keyx failed:", err);
+  }
+}
+
+async function applyQueryFocusOnOpenSetting() {
+  if (!isTauri) return;
+  try {
+    await invoke("set_query_focus_on_open", { value: appOptions.queryFocusOnOpen !== false });
+  } catch (err) {
+    console.warn("set_query_focus_on_open failed:", err);
   }
 }
 
@@ -6294,6 +6419,7 @@ function renderOptionsPage() {
           <label class="options-toggle"><input type="checkbox" data-opt="queryNotifyNicks" ${p.queryNotifyNicks ? "checked" : ""} /> ${t("opt.notifyNicknames")}</label>
           <label class="options-toggle"><input type="checkbox" data-opt="queryWhoisOnOpen" ${p.queryWhoisOnOpen ? "checked" : ""} /> ${t("opt.whoisOnOpen")}</label>
           <label class="options-toggle"><input type="checkbox" data-opt="queryAutoKeyx" ${p.queryAutoKeyx !== false ? "checked" : ""} /> ${t("opt.dh1080KeyExchangeOnOpen")}</label>
+          <label class="options-toggle"><input type="checkbox" data-opt="queryFocusOnOpen" ${p.queryFocusOnOpen !== false ? "checked" : ""} /> ${t("opt.focusQueryOnOpen")}</label>
           <label class="options-toggle"><input type="checkbox" data-opt="querySingleWindow" ${p.querySingleWindow ? "checked" : ""} /> ${t("opt.singleMessageWindow")}</label>
           <label class="options-toggle"><input type="checkbox" data-opt="queryCopyMessages" ${p.queryCopyMessages ? "checked" : ""} /> ${t("opt.copyMessages")}</label>
         </div>
@@ -7683,6 +7809,7 @@ async function initTauri() {
       await applySelfSignedSetting();
       await applyPythonSettings();
       await applyQueryAutoKeyxSetting();
+      await applyQueryFocusOnOpenSetting();
       await applyFishPrefs();
       await applyMinimizeToTraySetting();
 
