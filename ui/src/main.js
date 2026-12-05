@@ -5398,8 +5398,6 @@ const DEFAULT_APP_OPTIONS = {
   // IRC
   prefixOwnMessages: true,
   prefixShowModes: true,
-  queryMinimize: true,
-  queryNotifyNicks: true,
   queryWhoisOnOpen: false,
   queryAutoKeyx: true,
   fishPlainPrefix: "+p ",
@@ -5413,8 +5411,6 @@ const DEFAULT_APP_OPTIONS = {
   fishMarkStyle: 2,
   fishNickTrack: false,
   fishSetIpOnConnect: false,
-  querySingleWindow: false,
-  queryCopyMessages: true,
   channelAutoJoinOnInvite: false,
   channelRejoinWhenKicked: false,
   channelRejoinOnConnect: false,
@@ -5545,6 +5541,10 @@ const IRC_SWITCHES_RESET_IN_V3 = [
   "showActiveInvite",
 ];
 
+// Options > IRC switches taken off the Options page: nothing in Ferric reads them. A saved file that
+// still holds them loads without them, and the next save does not write them back.
+const IRC_SWITCHES_REMOVED = ["queryMinimize", "querySingleWindow", "queryNotifyNicks", "queryCopyMessages"];
+
 function readAppOptions() {
   const saved = readJsonSetting(OPTIONS_STORAGE_KEY);
   const opts = { ...DEFAULT_APP_OPTIONS, ...saved };
@@ -5556,6 +5556,7 @@ function readAppOptions() {
   if ((saved?.optionsVersion ?? 1) < 3) {
     for (const key of IRC_SWITCHES_RESET_IN_V3) opts[key] = DEFAULT_APP_OPTIONS[key];
   }
+  for (const key of IRC_SWITCHES_REMOVED) delete opts[key];
   opts.optionsVersion = 3;
   // The old default without milliseconds moves to the new one.
   if (opts.timestampFormat === "[HH:nn:ss]") opts.timestampFormat = DEFAULT_APP_OPTIONS.timestampFormat;
@@ -6351,12 +6352,8 @@ function renderOptionsPage() {
         </div>
         <div class="options-scroll-section">
           <div class="options-scroll-title">${t("opt.queryColon")}</div>
-          <label class="options-toggle"><input type="checkbox" data-opt="queryMinimize" ${p.queryMinimize ? "checked" : ""} /> ${t("opt.minimizeWindow")}</label>
-          <label class="options-toggle"><input type="checkbox" data-opt="queryNotifyNicks" ${p.queryNotifyNicks ? "checked" : ""} /> ${t("opt.notifyNicknames")}</label>
           <label class="options-toggle"><input type="checkbox" data-opt="queryWhoisOnOpen" ${p.queryWhoisOnOpen ? "checked" : ""} /> ${t("opt.whoisOnOpen")}</label>
           <label class="options-toggle"><input type="checkbox" data-opt="queryAutoKeyx" ${p.queryAutoKeyx !== false ? "checked" : ""} /> ${t("opt.dh1080KeyExchangeOnOpen")}</label>
-          <label class="options-toggle"><input type="checkbox" data-opt="querySingleWindow" ${p.querySingleWindow ? "checked" : ""} /> ${t("opt.singleMessageWindow")}</label>
-          <label class="options-toggle"><input type="checkbox" data-opt="queryCopyMessages" ${p.queryCopyMessages ? "checked" : ""} /> ${t("opt.copyMessages")}</label>
         </div>
         <div class="options-scroll-section">
           <div class="options-scroll-title">${t("opt.channelColon")}</div>

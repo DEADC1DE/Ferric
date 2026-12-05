@@ -780,3 +780,31 @@ test("show whois in active window: the address book still reads the WHOIS answer
   });
   await expect(page.locator(".abook-info-val").filter({ hasText: "carol@example.host" })).toBeVisible();
 });
+
+test("Options > IRC no longer shows the four switches nothing reads", async ({ page }) => {
+  await openTauriUi(page);
+  await page.keyboard.press("Alt+KeyO");
+  await page.locator('[data-page="irc"]').click();
+  for (const key of ["queryMinimize", "querySingleWindow", "queryNotifyNicks", "queryCopyMessages"]) {
+    await expect(page.locator(`[data-opt="${key}"]`)).toHaveCount(0);
+  }
+  // The switches that do something are still there.
+  await expect(page.locator('[data-opt="queryWhoisOnOpen"]')).toHaveCount(1);
+  await expect(page.locator('[data-opt="channelKeepOpenOnKickQuit"]')).toHaveCount(1);
+});
+
+test("a saved options file that still holds the four removed switches loads, and saving drops them", async ({ page }) => {
+  await setSavedOptions(page, { queryMinimize: false, querySingleWindow: true, queryNotifyNicks: false, queryCopyMessages: false, prefixShowModes: false });
+  await openTauriUi(page);
+  await expect(page.locator("#topic-title")).toHaveText("#room");
+  // The rest of the saved file still counts.
+  await page.keyboard.press("Alt+KeyO");
+  await page.locator('[data-page="irc"]').click();
+  await expect(page.locator('[data-opt="prefixShowModes"]')).not.toBeChecked();
+  await page.locator("#options-ok").click();
+  const stored = await page.evaluate(() => JSON.parse(localStorage.getItem("ferric-options")));
+  for (const key of ["queryMinimize", "querySingleWindow", "queryNotifyNicks", "queryCopyMessages"]) {
+    expect(stored).not.toHaveProperty(key);
+  }
+  expect(stored.prefixShowModes).toBe(false);
+});
