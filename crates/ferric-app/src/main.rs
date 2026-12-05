@@ -15,7 +15,7 @@ use ferric_core::server_list::ServerRow;
 use ferric_core::server_store::ServerStore;
 use ferric_core::{
     is_python_script, AppState, BlowEntry, BufferState, ConnectConfig,
-    FishPrefs, IrcClient, IrcEvent, NetworkState, ScriptContent, ScriptError, ScriptFileInfo, ScriptStore,
+    FishPrefs, IrcClient, IrcEvent, IrcPrefs, NetworkState, ScriptContent, ScriptError, ScriptFileInfo, ScriptStore,
 };
 use ferric_core::crypto::dh1080::{self, Dh1080Keypair, Dh1080Kind};
 use ferric_core::debuglog::DebugLog;
@@ -1121,6 +1121,46 @@ async fn send_raw(
     }
 }
 
+/// The Options > IRC switches the state and the event loop act on (invite, rejoin, show in active).
+#[tauri::command]
+async fn set_irc_prefs(prefs: IrcPrefs, state: State<'_, Arc<AppSharedState>>) -> Result<(), String> {
+    state.app_state.lock().await.irc_prefs = prefs;
+    Ok(())
+}
+
+/// The JOIN line for a channel, with its key when one is known.
+fn join_line(channel: &str, key: Option<&str>) -> String {
+    match key.filter(|k| !k.is_empty()) {
+        Some(key) => format!("JOIN {channel} {key}"),
+        None => format!("JOIN {channel}"),
+    }
+}
+
+/// The JOIN lines an Options > IRC switch asks for after `event` has been applied to `app_st`:
+/// rejoin open channels on connect, join a channel we were invited to, rejoin a channel we were
+/// kicked from. Empty when no switch applies.
+fn rejoin_lines(app_st: &AppState, network: &str, event: &IrcEvent) -> Vec<String> {
+    let prefs = app_st.irc_prefs;
+    match event {
+        IrcEvent::Connected { .. } if prefs.rejoin_on_connect => app_st
+            .rejoin_channels(network)
+            .iter()
+            .map(|(channel, key)| join_line(channel, key.as_deref()))
+            .collect(),
+        IrcEvent::Invite { channel, .. } if prefs.auto_join_on_invite => vec![join_line(channel, None)],
+        IrcEvent::Kick { channel, nick, .. } if prefs.rejoin_when_kicked => {
+            let net = app_st.networks.get(network);
+            if net.is_some_and(|n| nick.eq_ignore_ascii_case(&n.nick)) {
+                let key = net.and_then(|n| n.buffers.get(&channel.to_lowercase())).and_then(|b| b.channel_key.clone());
+                vec![join_line(channel, key.as_deref())]
+            } else {
+                Vec::new()
+            }
+        }
+        _ => Vec::new(),
+    }
+}
+
 /// The FiSH 10 switches. Every open connection reads the same value.
 #[tauri::command]
 fn set_fish_prefs(prefs: FishPrefs, state: State<'_, Arc<AppSharedState>>) {
@@ -2164,11 +2204,22 @@ async fn process_event(state: &AppSharedState, app: Option<&tauri::AppHandle>, n
             }
         }
     }
+    // Lines to send after the state update: rejoins and an invite join. Computed under the lock.
+    let mut join_lines: Vec<String> = Vec::new();
     let own_nick = {
         let mut app_st = state.app_state.lock().await;
         app_st.handle_event(event);
+        join_lines = rejoin_lines(&app_st, network, event);
         app_st.networks.get(network).map(|net| net.nick.clone()).unwrap_or_default()
     };
+    if !join_lines.is_empty() {
+        let client = state.clients.lock().await.get(network).cloned();
+        if let Some(client) = client {
+            for line in &join_lines {
+                let _ = client.send_irc_line(line).await;
+            }
+        }
+    }
     // logon: the connection is registered. It runs just before connect, which is the closest
     // point the event loop sees to the end of the login.
     if let IrcEvent::Connected { .. } = event {
@@ -3841,6 +3892,7 @@ async fn main() {
             set_allow_self_signed,
             set_query_auto_keyx,
             set_query_focus_on_open,
+            set_irc_prefs,
             set_fish_prefs,
             set_minimize_to_tray,
             set_python_settings,
@@ -4493,6 +4545,43 @@ mod tests {
         reload_log_for_window(&state, "net", "#reload-test", 100, true, true).await;
         assert_eq!(texts(&state).len(), 3, "a window reads its log once");
         let _ = std::fs::remove_file(&file);
+    }
+
+    /// The Options > IRC rejoin and invite switches send the JOIN lines they promise, and only
+    /// for the events they cover.
+    #[tokio::test]
+    async fn rejoin_and_invite_switches_send_the_joins_they_promise() {
+        let state = test_shared_state();
+        process_event(&state, None, "net", &IrcEvent::Connected { network: "net".into(), server: "irc.test".into() }).await;
+        let mut app = state.app_state.lock().await;
+        app.networks.get_mut("net").unwrap().nick = "me".into();
+        let channel = |name: &str, key: Option<&str>, parted: bool| BufferState {
+            name: name.into(),
+            is_channel: true,
+            channel_key: key.map(str::to_string),
+            parted,
+            ..Default::default()
+        };
+        app.networks.get_mut("net").unwrap().buffers.insert("#a".into(), channel("#a", Some("k"), false));
+        app.networks.get_mut("net").unwrap().buffers.insert("#gone".into(), channel("#gone", None, true));
+        let invite = IrcEvent::Invite { network: "net".into(), channel: "#room".into(), by: "alice".into() };
+        let connected = IrcEvent::Connected { network: "net".into(), server: "irc.test".into() };
+        let kick_me = IrcEvent::Kick { network: "net".into(), channel: "#a".into(), nick: "ME".into(), by: "op".into(), reason: None };
+        let kick_bob = IrcEvent::Kick { network: "net".into(), channel: "#a".into(), nick: "bob".into(), by: "op".into(), reason: None };
+
+        // Default choices: nothing is joined by itself.
+        app.irc_prefs = IrcPrefs::default();
+        assert!(rejoin_lines(&app, "net", &invite).is_empty());
+        assert!(rejoin_lines(&app, "net", &connected).is_empty());
+        assert!(rejoin_lines(&app, "net", &kick_me).is_empty());
+
+        app.irc_prefs = IrcPrefs { auto_join_on_invite: true, rejoin_when_kicked: true, rejoin_on_connect: true, ..IrcPrefs::default() };
+        assert_eq!(rejoin_lines(&app, "net", &invite), vec!["JOIN #room".to_string()]);
+        // Our own kick rejoins with the channel key; someone else's kick does nothing.
+        assert_eq!(rejoin_lines(&app, "net", &kick_me), vec!["JOIN #a k".to_string()]);
+        assert!(rejoin_lines(&app, "net", &kick_bob).is_empty());
+        // On connect: open channels, except the ones we parted from.
+        assert_eq!(rejoin_lines(&app, "net", &connected), vec!["JOIN #a k".to_string()]);
     }
 
     /// A kick reaches the scripts through process_event, with the kicked nick as $knick.
