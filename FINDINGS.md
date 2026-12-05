@@ -2,7 +2,7 @@
 
 Keep this current. Newest state wins; delete what turns out wrong. Max 100 lines; delete closed items.
 
-## Options > IRC wired (2026-12-05, merged into main as 0259a46, deployed 21:20, not pushed)
+## Options > IRC wired (2026-12-05, merged into main as 0259a46, deployed 21:20, not pushed; branch and worktree removed)
 - Before: 17 of 20 IRC checkboxes were saved and never read. Now all but the four below are read by the backend (`IrcPrefs`, `set_irc_prefs`) or the UI.
 - Backend: invite join, rejoin when kicked, rejoin on connect (open channels, not parted ones), keep open on kick/disconnect, show notice/CTCP/invite/query/away/whois in the active window. CTCP to us is a status line, never a query.
 - UI: prefix own messages, WHOIS on query open, keep channels open on `/part`, address book reads WHOIS answers from the active window too.
