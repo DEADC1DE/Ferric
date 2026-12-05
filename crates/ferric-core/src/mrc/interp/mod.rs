@@ -14,6 +14,7 @@ mod float_calc;
 mod hash_tables;
 mod irc_effects;
 mod menus;
+mod play;
 mod limits;
 mod runtime;
 mod string_funcs;
@@ -33,6 +34,7 @@ pub use irc_effects::{
     IrcEffect, MAX_LINE_BYTES,
 };
 pub use menus::{MenuAddress, MenuNode, NodeKind, WINDOW_KINDS};
+pub use play::PlayInfo;
 pub use runtime::TimerRun;
 pub use windows::ChatReader;
 pub use limits::Limits;

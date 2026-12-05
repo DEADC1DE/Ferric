@@ -22,7 +22,7 @@ use ferric_core::debuglog::DebugLog;
 use ferric_core::identd;
 use ferric_core::logging::ChatLog;
 use ferric_core::mrc::interp::{
-    script_events, Effect, EchoTarget, MenuAddress, MenuNode, RunResult, Runtime, ScriptContext, ScriptEvent,
+    script_events, Effect, EchoTarget, MenuAddress, MenuNode, PlayInfo, RunResult, Runtime, ScriptContext, ScriptEvent,
     WindowEffect, WINDOW_KINDS,
 };
 use ferric_core::proxy::{ProxyConfig, ProxyKind};
@@ -1139,6 +1139,13 @@ fn set_allow_self_signed(value: bool, state: State<'_, Arc<AppSharedState>>) {
 #[tauri::command]
 fn set_query_auto_keyx(value: bool, state: State<'_, Arc<AppSharedState>>) {
     state.query_auto_keyx.store(value, Ordering::Relaxed);
+}
+
+/// The Options setting for switching to a newly opened incoming query window.
+#[tauri::command]
+async fn set_query_focus_on_open(value: bool, state: State<'_, Arc<AppSharedState>>) -> Result<(), String> {
+    state.app_state.lock().await.set_focus_new_query(value);
+    Ok(())
 }
 
 /// What the UI last asked for. The closure reads this when it runs, so a restore that
@@ -2671,6 +2678,63 @@ fn emit_dialog_ops(app: Option<&tauri::AppHandle>, ops: Vec<DialogOp>) {
     }
 }
 
+/// The built-in alias a typed /play runs through, and the name of the script that holds it.
+const PLAY_SHIM_ALIAS: &str = "ferric.play";
+const PLAY_SHIM_SCRIPT: &str = "ferric-builtin.mrc";
+
+/// The /play queue as Play Central shows it.
+#[derive(serde::Serialize)]
+struct PlayQueueView {
+    paused: bool,
+    items: Vec<PlayInfo>,
+}
+
+/// The requests of the /play queue.
+#[tauri::command]
+async fn play_queue(state: State<'_, Arc<AppSharedState>>) -> Result<PlayQueueView, String> {
+    let runtime = state.script_runtime.lock().await;
+    Ok(PlayQueueView { paused: runtime.play_paused(), items: runtime.play_queue() })
+}
+
+/// A Play Central action: `pause`, `resume`, `clear`, and `stop`, `up`, `down` or `delay` (by
+/// `value` milliseconds) for the request `id`. True when something changed.
+#[tauri::command]
+async fn play_control(
+    action: String,
+    id: Option<u64>,
+    value: Option<i64>,
+    state: State<'_, Arc<AppSharedState>>,
+) -> Result<bool, String> {
+    let mut runtime = state.script_runtime.lock().await;
+    let need_id = || id.ok_or_else(|| format!("play action {action} needs a request"));
+    Ok(match action.as_str() {
+        "pause" => {
+            runtime.play_set_paused(true);
+            true
+        }
+        "resume" => {
+            runtime.play_set_paused(false);
+            true
+        }
+        "clear" => {
+            runtime.play_clear();
+            true
+        }
+        "stop" => runtime.play_stop(need_id()?),
+        "up" => runtime.play_move(need_id()?, true),
+        "down" => runtime.play_move(need_id()?, false),
+        "delay" => runtime.play_delay(need_id()?, value.unwrap_or(0)),
+        other => return Err(format!("unknown play action {other}")),
+    })
+}
+
+/// Hands the clipboard text to the interpreter for the next `/play -b`.
+#[tauri::command]
+async fn play_set_clipboard(text: Option<String>, state: State<'_, Arc<AppSharedState>>) -> Result<(), String> {
+    state.script_runtime.lock().await.play_set_clipboard(text);
+    Ok(())
+}
+
 #[derive(serde::Serialize)]
 struct ScriptAliasResult {
     effects: Vec<String>,
@@ -2714,6 +2778,16 @@ async fn run_script_alias(
         ctx = ctx.with_chan(buffer.clone());
     }
     let mut runtime = state.script_runtime.lock().await;
+    // /play is a command of the interpreter, and only scripts reach those. A typed /play runs
+    // through a one-line alias, unless a script of the user defines its own `play`.
+    let name = if name.eq_ignore_ascii_case("play") && !runtime.has_alias("play") {
+        if !runtime.has_alias(PLAY_SHIM_ALIAS) {
+            runtime.load(PLAY_SHIM_SCRIPT, "alias ferric.play { play $1- }");
+        }
+        PLAY_SHIM_ALIAS.to_string()
+    } else {
+        name
+    };
     if runtime.has_alias(&name) {
         let result = runtime.run_alias_with_context(&name, &args, &ctx);
         drop(runtime);
@@ -3766,6 +3840,7 @@ async fn main() {
             tls_fingerprint,
             set_allow_self_signed,
             set_query_auto_keyx,
+            set_query_focus_on_open,
             set_fish_prefs,
             set_minimize_to_tray,
             set_python_settings,
@@ -3795,6 +3870,9 @@ async fn main() {
             load_script_aliases,
             unload_script_aliases,
             run_script_alias,
+            play_queue,
+            play_control,
+            play_set_clipboard,
             script_dialog_event,
             script_menu_nodes,
             run_script_menu_item,

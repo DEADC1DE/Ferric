@@ -1018,13 +1018,22 @@ summary:focus-visible,
 }
 
 ::highlight(log-find) {
-  background: var(--se-hit-bg);
+  background: rgba(255, 190, 0, 0.48);
   color: inherit;
 }
 
 ::highlight(log-find-current) {
-  background: var(--dialog-select);
-  color: #fff;
+  background: #ff9800;
+  color: #111;
+}
+
+.msg-row.is-find-match {
+  background: rgba(255, 190, 0, 0.1);
+}
+
+.msg-row.is-find-current {
+  background: rgba(31, 120, 209, 0.24);
+  box-shadow: inset 3px 0 0 var(--dialog-select);
 }
 
 .log-find [data-find="re"] {
@@ -5215,3 +5224,162 @@ input[type="checkbox"] {
   transform: none !important;
 }
 
+
+/* Play Central (/play with no parameters, /playctrl) and its Add Play dialog */
+.modal-card.pc-dialog,
+.modal-card.pc-add {
+  padding: 10px 14px 14px;
+  font-family: var(--sans);
+  font-size: 12px;
+}
+
+.modal-card.pc-dialog {
+  width: 620px;
+  max-width: calc(100vw - 32px);
+}
+
+.modal-card.pc-add {
+  width: 380px;
+  max-width: calc(100vw - 32px);
+}
+
+.pc-header {
+  margin-bottom: 8px;
+}
+
+.pc-title {
+  font-weight: 700;
+  font-size: 13px;
+}
+
+.pc-body {
+  display: flex;
+  gap: 10px;
+}
+
+.pc-main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.pc-list {
+  height: 260px;
+  overflow: auto;
+  background: var(--field);
+  border: 1px solid var(--ctl-border);
+}
+
+.pc-row {
+  display: grid;
+  grid-template-columns: 1.1fr 1.6fr 0.6fr 0.7fr 0.8fr;
+  gap: 6px;
+  padding: 3px 6px;
+  white-space: nowrap;
+  cursor: default;
+}
+
+.pc-row > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pc-head {
+  position: sticky;
+  top: 0;
+  font-weight: 600;
+  background: var(--ctl-bg);
+  border-bottom: 1px solid var(--line);
+}
+
+.pc-row.selected {
+  color: #fff;
+  background: var(--dialog-select);
+}
+
+.pc-empty {
+  padding: 10px;
+  color: var(--dim);
+}
+
+.pc-buttons {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 96px;
+}
+
+.pc-buttons .btn {
+  width: 100%;
+}
+
+.pc-buttons .btn:disabled {
+  opacity: 0.5;
+}
+
+.pc-pair {
+  display: flex;
+  gap: 6px;
+}
+
+.pc-add-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pc-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.pc-inline {
+  display: flex;
+  gap: 6px;
+}
+
+.pc-inline .form-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.pc-row2 {
+  display: flex;
+  gap: 10px;
+}
+
+.pc-row2 .pc-field {
+  flex: 1;
+  min-width: 0;
+}
+
+.pc-row2 .pc-delay {
+  flex: 0 0 110px;
+}
+
+.pc-options {
+  display: flex;
+  gap: 16px;
+  padding: 4px 8px 6px;
+  border: 1px solid var(--line);
+}
+
+.pc-options label {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+}
+
+.pc-error {
+  color: var(--danger-fg);
+}
+
+.pc-add-buttons {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+  margin-top: 12px;
+}

@@ -356,6 +356,9 @@ pub struct AppState {
     /// Value of `events_counter` when `digest` was last refreshed.
     #[serde(skip)]
     pub last_digest_counter: u64,
+    /// When true, an incoming message that opens a new query leaves the active window alone.
+    #[serde(skip)]
+    no_focus_new_query: bool,
 }
 
 /// Values longer than this (in characters) are ignored.
@@ -526,6 +529,7 @@ impl AppState {
             digest: 0,
             events_counter: self.events_counter,
             last_digest_counter: self.last_digest_counter,
+            no_focus_new_query: self.no_focus_new_query,
         }
     }
 
@@ -621,6 +625,7 @@ impl AppState {
             digest: 0,
             events_counter: self.events_counter,
             last_digest_counter: self.last_digest_counter,
+            no_focus_new_query: self.no_focus_new_query,
         }
     }
 
@@ -820,6 +825,11 @@ impl AppState {
         net
     }
 
+    /// Controls whether an incoming message that opens a new query switches into it.
+    pub fn set_focus_new_query(&mut self, value: bool) {
+        self.no_focus_new_query = !value;
+    }
+
     /// Repairs stale `active_buffer` values in loaded state: every network whose
     /// active buffer no longer exists falls back to `status`.
     pub fn heal_active_buffers(&mut self) {
@@ -1010,12 +1020,15 @@ impl AppState {
                         return;
                     }
                 }
+                let focus_new_query = !self.no_focus_new_query;
                 let net = self.ensure_network(network);
                 // Our own lines never highlight, and a nick only highlights as a whole word.
                 let is_highlight = !sender.eq_ignore_ascii_case(&net.nick) && mentions_nick(text, &net.nick);
+                let is_incoming_query = !is_channel && buf_key != "status" && !sender.eq_ignore_ascii_case(&net.nick);
                 if !is_channel && buf_key != "status" {
                     net.make_room_for_query(&buf_key);
                 }
+                let is_new_query = is_incoming_query && !net.buffers.contains_key(&buf_key);
 
                 let buffer = net.buffers.entry(buf_key.clone()).or_insert_with(|| BufferState {
                     name: display_name.clone(),
@@ -1038,6 +1051,11 @@ impl AppState {
                     from_log: false,
                 });
 
+                let switch_to_query = is_new_query && focus_new_query;
+                if switch_to_query {
+                    net.active_buffer = buf_key.clone();
+                }
+
                 if net.active_buffer != buf_key {
                     buffer.unread_count += 1;
                     if is_highlight {
@@ -1057,6 +1075,9 @@ impl AppState {
                             }
                         }
                     }
+                }
+                if switch_to_query {
+                    self.active_network = Some(network.clone());
                 }
             }
             IrcEvent::Join { network, channel, nick, host, .. } => {
@@ -2684,5 +2705,61 @@ mod mention_tests {
         assert!(!mentions_nick("need a sec", "ed"));
         assert!(!mentions_nick("[al]x", "al"));
         assert!(!mentions_nick("hello", ""));
+    }
+}
+
+#[cfg(test)]
+mod query_focus_tests {
+    use super::AppState;
+    use crate::connection::IrcEvent;
+
+    fn msg(network: &str, sender: &str, target: &str, text: &str) -> IrcEvent {
+        IrcEvent::Message {
+            network: network.to_string(),
+            sender: sender.to_string(),
+            sender_host: None,
+            sender_address: None,
+            target: target.to_string(),
+            text: text.to_string(),
+            spans: Vec::new(),
+            is_notice: false,
+            is_action: false,
+            is_encrypted: false,
+            timestamp: 1,
+        }
+    }
+
+    #[test]
+    fn incoming_new_query_focuses_by_default_but_only_when_newly_opened() {
+        let mut st = AppState::default();
+        st.ensure_network("n1").nick = "Me".into();
+        st.ensure_network("n2").nick = "Me".into();
+        st.active_network = Some("n1".into());
+        st.networks.get_mut("n1").unwrap().active_buffer = "status".into();
+
+        // First incoming message from Alice on n2 opens and focuses her query.
+        st.handle_event(&msg("n2", "Alice", "Me", "hi"));
+        assert_eq!(st.active_network.as_deref(), Some("n2"));
+        assert_eq!(st.networks["n2"].active_buffer, "alice");
+        assert_eq!(st.networks["n2"].buffers["alice"].unread_count, 0);
+
+        // User switches back to status; a second message in the already-open query keeps focus.
+        st.networks.get_mut("n2").unwrap().active_buffer = "status".into();
+        st.handle_event(&msg("n2", "Alice", "Me", "still there?"));
+        assert_eq!(st.networks["n2"].active_buffer, "status");
+        assert_eq!(st.networks["n2"].buffers["alice"].unread_count, 1);
+    }
+
+    #[test]
+    fn incoming_new_query_stays_in_background_when_option_is_off() {
+        let mut st = AppState::default();
+        st.set_focus_new_query(false);
+        st.ensure_network("n1").nick = "Me".into();
+        st.active_network = Some("n1".into());
+        st.networks.get_mut("n1").unwrap().active_buffer = "status".into();
+
+        st.handle_event(&msg("n1", "Bob", "Me", "hi"));
+        assert_eq!(st.networks["n1"].active_buffer, "status");
+        assert_eq!(st.networks["n1"].buffers["bob"].unread_count, 1);
     }
 }
