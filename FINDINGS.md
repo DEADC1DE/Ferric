@@ -6,9 +6,9 @@ Keep this current. Newest state wins; delete what turns out wrong. Max 100 lines
 - Before: 17 of 20 IRC checkboxes were saved and never read. Now all but the four below are read by the backend (`IrcPrefs`, `set_irc_prefs`) or the UI.
 - Backend: invite join, rejoin when kicked, rejoin on connect (open channels, not parted ones), keep open on kick/disconnect, show notice/CTCP/invite/query/away/whois in the active window. CTCP to us is a status line, never a query.
 - UI: prefix own messages, WHOIS on query open, keep channels open on `/part`, address book reads WHOIS answers from the active window too.
-- Not built, drop the checkbox or decide: `queryMinimize` (focus; overlaps `queryFocusOnOpen` in the other session's uncommitted work), `querySingleWindow`, `queryNotifyNicks`, `queryCopyMessages` (all need a single message window, which Ferric does not have).
+- Removed 2026-12-05 (user decision): the checkboxes `queryMinimize`, `querySingleWindow`, `queryNotifyNicks`, `queryCopyMessages` are gone from Options > IRC, with their defaults and i18n keys. A saved file that still holds them loads and drops them on the next save. `queryMinimize` overlapped `queryFocusOnOpen` in the other session's uncommitted work.
 - Defaults set to today's behaviour (decided 2026-12-05): keep channels open on kick/disconnect on, notice/CTCP/invite not in active, no invite auto-join, no WHOIS on query. Options saved before version 3 take these defaults once (`IRC_SWITCHES_RESET_IN_V3`).
-- Tests: ferric-core 484, ferric-app 62, UI node 84, Playwright 48, lint, i18n, build clean.
+- Tests: ferric-core 484, ferric-app 62, UI node 84, Playwright 50, lint, i18n, build clean.
 
 ## Repos, deploy, tests (2026-12-02)
 - `ferric-gitlab` `main` is `2879fa8` plus the CI installer change (version 0.1.9, tag `v0.1.9`), pushed to origin (GitLab). Not deployed. Local tag `v0.1.7` was overwritten with origin's (approved 2026-12-02). This file lives in the repo root and is committed.
