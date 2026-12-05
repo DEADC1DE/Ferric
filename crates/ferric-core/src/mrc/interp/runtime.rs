@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use super::eval::Exec;
 use super::irc_effects::IrcEffect;
 use super::limits::Limits;
-use super::value::safe_name;
+use super::value::{clean_line, safe_name};
 use crate::mrc::{parse_str, Event, Item, Statement};
 
 /// Text for the user about the interpreter itself (never script data).
@@ -792,7 +792,112 @@ impl Runtime {
 
     /// True when at least one timer is set. The app checks this every 100 ms and skips the work without timers.
     pub fn has_timers(&self) -> bool {
-        self.timers.len() > 0
+        self.timers.len() > 0 || self.timers.plays.is_active()
+    }
+
+    /// The `/play` requests in the queue, the one that plays first.
+    pub fn play_queue(&self) -> Vec<super::play::PlayInfo> {
+        self.timers.plays.info()
+    }
+
+    /// True while the whole queue is paused.
+    pub fn play_paused(&self) -> bool {
+        self.timers.plays.paused()
+    }
+
+    /// Pauses or resumes the queue.
+    pub fn play_set_paused(&mut self, paused: bool) {
+        let now = (self.clock)();
+        self.timers.plays.set_paused(paused, now);
+    }
+
+    /// Ends one request. True when it was in the queue.
+    pub fn play_stop(&mut self, id: u64) -> bool {
+        self.timers.plays.stop(id)
+    }
+
+    /// Ends the request that plays and clears the queue, like `/play stop`.
+    pub fn play_clear(&mut self) {
+        self.timers.plays.clear();
+    }
+
+    /// Moves a request one place up or down the queue.
+    pub fn play_move(&mut self, id: u64, up: bool) -> bool {
+        self.timers.plays.move_job(id, up)
+    }
+
+    /// Changes the delay of a request, in milliseconds.
+    pub fn play_delay(&mut self, id: u64, delta_ms: i64) -> bool {
+        self.timers.plays.adjust_delay(id, delta_ms)
+    }
+
+    /// The clipboard text for the next `/play -b`. The interface reads the clipboard and hands it over.
+    pub fn play_set_clipboard(&mut self, text: Option<String>) {
+        self.timers.plays.set_clipboard(text);
+    }
+
+    /// Plays the line of the queue that is due, if there is one. It is sent, echoed or run as a
+    /// command, as the request says; a blank line only costs its delay.
+    fn fire_play(&mut self, now: Instant, own_nick: &dyn Fn(&str) -> Option<String>) -> Option<TimerRun> {
+        use super::play::{self, PlayKind};
+        let step = self.timers.plays.step(now)?;
+        let line = step.text.replace('\0', " ");
+        if line.trim().is_empty() {
+            return None;
+        }
+        let network = step.network.clone();
+        let run = |effects: Vec<Effect>, notices: Vec<String>| TimerRun {
+            network: network.clone(),
+            name: "play".to_string(),
+            result: RunResult { effects, notices, halt_status: HaltStatus::None },
+        };
+        match &step.kind {
+            PlayKind::Message | PlayKind::Notice => {
+                let mut effects = Vec::new();
+                for chunk in play::chunks(&line, play::CHUNK_BYTES) {
+                    let irc = if step.kind == PlayKind::Notice {
+                        IrcEffect::Notice { target: step.target.clone(), text: chunk.clone() }
+                    } else {
+                        IrcEffect::Msg { target: step.target.clone(), text: chunk.clone() }
+                    };
+                    effects.push(Effect::Irc(irc));
+                    if step.echo {
+                        effects.push(Effect::Echo(chunk));
+                    }
+                }
+                Some(run(effects, Vec::new()))
+            }
+            kind => {
+                let command = match kind {
+                    PlayKind::Alias(alias) => format!("{alias} {} {line}", step.target),
+                    _ => play::replace_pnick(&line, &step.target),
+                };
+                let command = command.trim_start().trim_start_matches('/').to_string();
+                let mut effects = Vec::new();
+                if step.echo {
+                    effects.push(Effect::Echo(clean_line(command.clone())));
+                }
+                let body = match parse_timer_body(&command) {
+                    Ok(body) => Arc::new(body),
+                    Err(message) => return Some(run(effects, vec![format!("play: {message}")])),
+                };
+                let mut ctx = step.context.clone();
+                if let Some(me) = step.network.as_deref().and_then(own_nick) {
+                    ctx.me = Some(me);
+                }
+                if *kind == PlayKind::Status {
+                    ctx.chan = None;
+                    ctx.target = None;
+                }
+                let Runtime { scripts, globals, limits, rng, hashes, regex, timers, windows, .. } = self;
+                let mut exec = Exec::new_with_context(scripts, globals, limits, rng, hashes, regex, timers, windows, now, ctx);
+                exec.owner = "play".to_string();
+                exec.run_top("play", body, Vec::new());
+                let (more, notices, _) = exec.finish();
+                effects.extend(more);
+                Some(run(effects, notices))
+            }
+        }
     }
 
     /// Removes the online timers of a network that disconnected.
@@ -866,6 +971,8 @@ impl Runtime {
                 },
             });
         }
+        // One line of the play queue per call, when its delay has passed.
+        runs.extend(self.fire_play(now, own_nick));
         runs
     }
 
@@ -3011,3 +3118,373 @@ mod trace_u2_u7_u10_u13_tests {
     }
 }
 
+
+#[cfg(test)]
+mod play_tests {
+    use super::*;
+    use std::sync::Mutex;
+    use std::time::Duration;
+
+    fn clocked(start: Instant) -> (Runtime, Arc<Mutex<Instant>>) {
+        let now = Arc::new(Mutex::new(start));
+        let mut r = Runtime::new();
+        let c = Arc::clone(&now);
+        r.clock = Box::new(move || *c.lock().unwrap());
+        (r, now)
+    }
+
+    fn at(now: &Arc<Mutex<Instant>>, t: Instant) {
+        *now.lock().unwrap() = t;
+    }
+
+    fn nobody(_: &str) -> Option<String> {
+        None
+    }
+
+    fn ctx() -> ScriptContext {
+        ScriptContext::new().with_network("net").with_me("me").with_nick("alice").with_chan("#room")
+    }
+
+    /// `(kind, target, text)` of every message and notice in the effects.
+    fn sent(effects: &[Effect]) -> Vec<(String, String, String)> {
+        effects
+            .iter()
+            .filter_map(|e| match e {
+                Effect::Irc(IrcEffect::Msg { target, text }) => Some(("msg".to_string(), target.clone(), text.clone())),
+                Effect::Irc(IrcEffect::Notice { target, text }) => {
+                    Some(("notice".to_string(), target.clone(), text.clone()))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn texts(runs: &[TimerRun]) -> Vec<String> {
+        runs.iter().flat_map(|run| sent(&run.result.effects)).map(|(_, _, t)| t).collect()
+    }
+
+    fn temp_file(name: &str, content: &str) -> (std::path::PathBuf, String) {
+        let dir = std::env::temp_dir().join(format!("ferric-play-{}-{name}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("t.txt");
+        std::fs::write(&file, content).unwrap();
+        (dir, file.to_string_lossy().into_owned())
+    }
+
+    /// Runs `/play <args>` as an alias in the channel window and returns the runtime.
+    fn play(args: &str) -> (Runtime, Arc<Mutex<Instant>>, Instant, Vec<String>) {
+        let start = Instant::now();
+        let (mut r, now) = clocked(start);
+        assert!(r.load("t.mrc", &format!("alias a {{ play {args} }}")).is_empty());
+        let res = r.run_alias_with_context("a", &[], &ctx());
+        (r, now, start, res.notices)
+    }
+
+    /// Plays everything: ticks every 100 ms until the queue is empty. Returns the sent texts.
+    fn drain(r: &mut Runtime, now: &Arc<Mutex<Instant>>, start: Instant) -> Vec<String> {
+        let mut out = Vec::new();
+        for i in 0..2000 {
+            at(now, start + Duration::from_millis(100 * i));
+            out.extend(texts(&r.fire_timers(&nobody)));
+            if !r.has_timers() {
+                break;
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn plays_a_file_one_line_per_delay_and_blank_lines_are_a_delay() {
+        let (dir, file) = temp_file("order", "one\r\n\r\n/not a command\r\nthree\r\n");
+        let (mut r, now, start, notices) = play(&format!("#room \"{file}\" 500"));
+        assert!(notices.is_empty(), "{notices:?}");
+        assert!(r.has_timers());
+        let t = |ms: u64| at(&now, start + Duration::from_millis(ms));
+        t(0);
+        assert_eq!(texts(&r.fire_timers(&nobody)), ["one"]);
+        t(499);
+        assert!(r.fire_timers(&nobody).is_empty());
+        t(500); // the blank line: a delay only
+        assert!(r.fire_timers(&nobody).is_empty());
+        t(1000);
+        assert_eq!(texts(&r.fire_timers(&nobody)), ["/not a command"]);
+        t(1500);
+        assert_eq!(texts(&r.fire_timers(&nobody)), ["three"]);
+        assert!(!r.has_timers());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_default_delay_is_one_second() {
+        let (dir, file) = temp_file("default", "a\nb\n");
+        let (mut r, now, start, _) = play(&format!("bob \"{file}\""));
+        at(&now, start);
+        assert_eq!(texts(&r.fire_timers(&nobody)), ["a"]);
+        at(&now, start + Duration::from_millis(999));
+        assert!(r.fire_timers(&nobody).is_empty());
+        at(&now, start + Duration::from_millis(1000));
+        assert_eq!(texts(&r.fire_timers(&nobody)), ["b"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_lone_file_name_plays_to_the_window_and_a_trailing_number_is_the_delay() {
+        let (dir, file) = temp_file("lone", "a\nb\n");
+        let (mut r, now, start, notices) = play(&format!("\"{file}\" 300"));
+        assert!(notices.is_empty(), "{notices:?}");
+        at(&now, start);
+        let first = r.fire_timers(&nobody);
+        assert_eq!(sent(&first[0].result.effects), [("msg".into(), "#room".into(), "a".into())]);
+        at(&now, start + Duration::from_millis(300));
+        assert_eq!(texts(&r.fire_timers(&nobody)), ["b"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn requests_play_one_after_the_other_and_priority_goes_first() {
+        let (dir1, f1) = temp_file("q1", "a1\na2\n");
+        let (dir2, f2) = temp_file("q2", "b1\n");
+        let (dir3, f3) = temp_file("q3", "p1\n");
+        let start = Instant::now();
+        let (mut r, now) = clocked(start);
+        r.load("t.mrc", &format!(
+            "alias a {{ play #room \"{f1}\" 200 | play #room \"{f2}\" 200 }}\nalias p {{ play -p #room \"{f3}\" 200 }}"
+        ));
+        r.run_alias_with_context("a", &[], &ctx());
+        assert_eq!(r.play_queue().len(), 2);
+        assert_eq!(r.play_queue()[0].status, "playing");
+        assert_eq!(r.play_queue()[1].status, "queued");
+        at(&now, start);
+        assert_eq!(texts(&r.fire_timers(&nobody)), ["a1"]);
+        r.run_alias_with_context("p", &[], &ctx());
+        assert_eq!(r.play_queue()[0].file, f3);
+        let rest = drain(&mut r, &now, start + Duration::from_millis(100));
+        assert_eq!(rest, ["p1", "a2", "b1"]);
+        for d in [dir1, dir2, dir3] {
+            let _ = std::fs::remove_dir_all(&d);
+        }
+    }
+
+    #[test]
+    fn n_sends_notices_and_e_echoes_the_line() {
+        let (dir, file) = temp_file("notice", "hi\n");
+        let (mut r, now, start, _) = play(&format!("-ne bob \"{file}\""));
+        at(&now, start);
+        let runs = r.fire_timers(&nobody);
+        let eff = &runs[0].result.effects;
+        assert_eq!(sent(eff), [("notice".into(), "bob".into(), "hi".into())]);
+        assert!(eff.iter().any(|e| matches!(e, Effect::Echo(t) if t == "hi")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn f_l_r_t_pick_the_lines() {
+        let (dir, file) = temp_file("pick", "3\nfirst\nsecond\nthird\n");
+        // A first line that is only a number is the line count of the file for -f -l -r.
+        let (mut r, now, start, n) = play(&format!("-f2 #room \"{file}\" 100"));
+        assert!(n.is_empty(), "{n:?}");
+        assert_eq!(drain(&mut r, &now, start), ["second", "third"]);
+        let (mut r, now, start, _) = play(&format!("-l3 #room \"{file}\" 100"));
+        assert_eq!(drain(&mut r, &now, start), ["third"]);
+        let (mut r, now, start, _) = play(&format!("-r #room \"{file}\" 100"));
+        let one = drain(&mut r, &now, start);
+        assert_eq!(one.len(), 1);
+        assert!(["first", "second", "third"].contains(&one[0].as_str()), "{one:?}");
+        // -x says the number is text.
+        let (mut r, now, start, _) = play(&format!("-xl1 #room \"{file}\" 100"));
+        assert_eq!(drain(&mut r, &now, start), ["3"]);
+        // Without -f -l -r the number is text too.
+        let (mut r, now, start, _) = play(&format!("#room \"{file}\" 100"));
+        assert_eq!(drain(&mut r, &now, start), ["3", "first", "second", "third"]);
+        let _ = std::fs::remove_dir_all(&dir);
+
+        let (dir, file) = temp_file("topic", "[help1]\nl1\nl2\n[help2]\nm1\n");
+        let (mut r, now, start, n) = play(&format!("-thelp1 #room \"{file}\" 100"));
+        assert!(n.is_empty(), "{n:?}");
+        assert_eq!(drain(&mut r, &now, start), ["l1", "l2"]);
+        let (mut r, now, start, _) = play(&format!("-thelp2 #room \"{file}\" 100"));
+        assert_eq!(drain(&mut r, &now, start), ["m1"]);
+        let (_, _, _, n) = play(&format!("-tnope #room \"{file}\""));
+        assert_eq!(n.len(), 1, "{n:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn c_runs_lines_as_commands_with_pnick_and_s_works_offline() {
+        let (dir, file) = temp_file("cmd", "msg $pnick hello\n");
+        let (mut r, now, start, n) = play(&format!("-c #room \"{file}\""));
+        assert!(n.is_empty(), "{n:?}");
+        at(&now, start);
+        assert_eq!(texts(&r.fire_timers(&nobody)), ["hello"]);
+        let runs = {
+            let (mut r2, now2, start2, _) = play(&format!("-c bob \"{file}\""));
+            at(&now2, start2);
+            r2.fire_timers(&nobody)
+        };
+        assert_eq!(sent(&runs[0].result.effects), [("msg".into(), "bob".into(), "hello".into())]);
+        let _ = std::fs::remove_dir_all(&dir);
+
+        // -s needs no connection: no network in the context.
+        let (dir, file) = temp_file("status", "echo offline line\n");
+        let start = Instant::now();
+        let (mut r, now) = clocked(start);
+        r.load("t.mrc", &format!("alias a {{ play -s \"{file}\" }}"));
+        let res = r.run_alias_with_context("a", &[], &ScriptContext::new());
+        assert!(res.notices.is_empty(), "{:?}", res.notices);
+        at(&now, start);
+        let runs = r.fire_timers(&nobody);
+        assert!(runs[0].result.effects.iter().any(|e| matches!(e, Effect::Echo(t) if t == "offline line")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_plays_lines_to_an_alias_with_the_target_in_front() {
+        let (dir, file) = temp_file("alias", "text here\n");
+        let start = Instant::now();
+        let (mut r, now) = clocked(start);
+        r.load("t.mrc", &format!("alias shout {{ msg $1 $upper($2-) }}\nalias a {{ play -a shout #room \"{file}\" }}"));
+        let res = r.run_alias_with_context("a", &[], &ctx());
+        assert!(res.notices.is_empty(), "{:?}", res.notices);
+        at(&now, start);
+        assert_eq!(texts(&r.fire_timers(&nobody)), ["TEXT HERE"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn b_plays_the_clipboard_text() {
+        let start = Instant::now();
+        let (mut r, now) = clocked(start);
+        r.load("t.mrc", "alias a { play -b #room 100 }");
+        r.play_set_clipboard(Some("clip one\nclip two".into()));
+        let res = r.run_alias_with_context("a", &[], &ctx());
+        assert!(res.notices.is_empty(), "{:?}", res.notices);
+        assert_eq!(r.play_queue()[0].file, "clipboard");
+        assert_eq!(drain(&mut r, &now, start), ["clip one", "clip two"]);
+        // Without text handed over, -b is refused.
+        let res = r.run_alias_with_context("a", &[], &ctx());
+        assert_eq!(res.notices.len(), 1, "{:?}", res.notices);
+    }
+
+    #[test]
+    fn stop_clears_the_queue_and_the_controls_work() {
+        let (dir, file) = temp_file("ctl", "a\nb\nc\n");
+        let start = Instant::now();
+        let (mut r, now) = clocked(start);
+        r.load("t.mrc", &format!("alias a {{ play #room \"{file}\" 500 | play bob \"{file}\" 500 }}\nalias s {{ play stop }}"));
+        r.run_alias_with_context("a", &[], &ctx());
+        let ids: Vec<u64> = r.play_queue().iter().map(|p| p.id).collect();
+        assert_eq!(ids.len(), 2);
+        // Move the second up, then down again.
+        assert!(r.play_move(ids[1], true));
+        assert_eq!(r.play_queue()[0].id, ids[1]);
+        assert!(!r.play_move(ids[1], true));
+        assert!(r.play_move(ids[1], false));
+        // The delay is changed within its limits.
+        assert!(r.play_delay(ids[0], 250));
+        assert_eq!(r.play_queue()[0].delay_ms, 750);
+        assert!(r.play_delay(ids[0], -100_000));
+        assert_eq!(r.play_queue()[0].delay_ms, 100);
+        // Pause holds the lines back, resume plays them.
+        r.play_set_paused(true);
+        assert!(r.play_paused());
+        assert_eq!(r.play_queue()[0].status, "paused");
+        at(&now, start + Duration::from_secs(5));
+        assert!(r.fire_timers(&nobody).is_empty());
+        r.play_set_paused(false);
+        assert_eq!(texts(&r.fire_timers(&nobody)), ["a"]);
+        // One request is stopped, /play stop clears the rest.
+        assert!(r.play_stop(ids[1]));
+        assert!(!r.play_stop(ids[1]));
+        assert_eq!(r.play_queue().len(), 1);
+        let res = r.run_alias_with_context("s", &[], &ctx());
+        assert!(res.notices.is_empty(), "{:?}", res.notices);
+        assert!(r.play_queue().is_empty());
+        assert!(!r.has_timers());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_disconnect_drops_the_plays_of_that_network() {
+        let (dir, file) = temp_file("net", "a\nb\n");
+        let (mut r, _, _, _) = play(&format!("#room \"{file}\" 500"));
+        assert_eq!(r.play_queue().len(), 1);
+        r.remove_network_timers("other");
+        assert_eq!(r.play_queue().len(), 1);
+        r.remove_network_timers("net");
+        assert!(r.play_queue().is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn long_lines_are_split_below_the_irc_limit() {
+        let long = "word ".repeat(200);
+        let (dir, file) = temp_file("long", &format!("{long}\n"));
+        let (mut r, now, start, notices) = play(&format!("#room \"{file}\""));
+        assert!(notices.is_empty(), "{notices:?}");
+        at(&now, start);
+        let sent_texts = texts(&r.fire_timers(&nobody));
+        assert!(sent_texts.len() >= 3, "{}", sent_texts.len());
+        assert!(sent_texts.iter().all(|t| t.len() <= 400 && !t.is_empty()));
+        assert_eq!(sent_texts.join(" "), long.trim_end());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn refuses_what_it_cannot_play_with_one_notice_and_queues_nothing() {
+        let (dir, file) = temp_file("bad", "a\nb\n");
+        for bad in [
+            format!("-z #room \"{file}\""),
+            format!("-l0 #room \"{file}\""),
+            format!("-l9 #room \"{file}\""),
+            format!("-f #room \"{file}\""),
+            format!("-t #room \"{file}\""),
+            format!("=bob \"{file}\""),
+            format!("@win \"{file}\""),
+            "-a".to_string(),
+            "#room \"/no/such/ferric-play-file.txt\"".to_string(),
+            "#room".to_string(),
+            "".to_string(),
+            format!("#room extra \"{file}\" 100"),
+        ] {
+            let (r, _, _, notices) = play(&bad);
+            assert_eq!(notices.len(), 1, "{bad}: {notices:?}");
+            assert!(r.play_queue().is_empty(), "{bad}");
+        }
+        // No connection: refused, unless it plays commands with -s.
+        let start = Instant::now();
+        let (mut r, _) = clocked(start);
+        r.load("t.mrc", &format!("alias a {{ play #room \"{file}\" }}"));
+        let res = r.run_alias_with_context("a", &[], &ScriptContext::new());
+        assert_eq!(res.notices.len(), 1, "{:?}", res.notices);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_queue_is_capped() {
+        let (dir, file) = temp_file("cap", "a\n");
+        let start = Instant::now();
+        let (mut r, _) = clocked(start);
+        r.load("t.mrc", &format!("alias a {{ play #room \"{file}\" 100 }}"));
+        for _ in 0..32 {
+            assert!(r.run_alias_with_context("a", &[], &ctx()).notices.is_empty());
+        }
+        assert_eq!(r.run_alias_with_context("a", &[], &ctx()).notices.len(), 1);
+        assert_eq!(r.play_queue().len(), 32);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_one_line_alias_behind_a_typed_play_passes_all_words_through() {
+        let (dir, file) = temp_file("typed", "first\nsecond\n");
+        let start = Instant::now();
+        let (mut r, now) = clocked(start);
+        assert!(r.load("ferric-builtin.mrc", "alias ferric.play { play $1- }").is_empty());
+        assert!(r.has_alias("ferric.play"));
+        let quoted = format!("\"{file}\"");
+        let args: Vec<String> = ["-f2", "#room", quoted.as_str(), "250"].iter().map(|a| a.to_string()).collect();
+        let res = r.run_alias_with_context("ferric.play", &args, &ctx());
+        assert!(res.notices.is_empty(), "{:?}", res.notices);
+        assert_eq!(drain(&mut r, &now, start), ["second"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

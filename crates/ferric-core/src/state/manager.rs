@@ -84,6 +84,10 @@ pub struct BufferState {
     /// UI leaves it out of the channel list; the buffer and its log stay. Our own join clears it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub left: bool,
+    /// Memory only. Set when we parted or were kicked and did not join again, so a reconnect does
+    /// not rejoin a channel window that stays open after a part.
+    #[serde(skip)]
+    pub parted: bool,
     /// Memory only. Set once the log lines from before this run are in `messages`, so a window reads
     /// its log back once. A window that is closed and opened again reads it again.
     #[serde(skip)]
@@ -203,6 +207,7 @@ impl BufferState {
             name: self.name.clone(),
             is_channel: self.is_channel,
             left: self.left,
+            parted: false,
             log_loaded: false,
             topic: self.topic.clone(),
             users: BTreeMap::new(),
@@ -320,8 +325,46 @@ impl NetworkState {
     }
 }
 
+/// The Options > IRC choices the state and the event loop act on. Sent by the UI.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct IrcPrefs {
+    pub auto_join_on_invite: bool,
+    pub rejoin_when_kicked: bool,
+    pub rejoin_on_connect: bool,
+    /// Off: a channel window closes when we are kicked or the connection is lost.
+    pub keep_open_on_kick_quit: bool,
+    pub show_active_away: bool,
+    pub show_active_ctcp: bool,
+    pub show_active_invite: bool,
+    pub show_active_notice: bool,
+    pub show_active_query: bool,
+    pub show_active_whois: bool,
+}
+
+impl Default for IrcPrefs {
+    /// Before the UI sends its choices: channel windows stay open and nothing is rerouted.
+    fn default() -> Self {
+        Self {
+            auto_join_on_invite: false,
+            rejoin_when_kicked: false,
+            rejoin_on_connect: false,
+            keep_open_on_kick_quit: true,
+            show_active_away: false,
+            show_active_ctcp: false,
+            show_active_invite: false,
+            show_active_notice: false,
+            show_active_query: false,
+            show_active_whois: false,
+        }
+    }
+}
+
 #[derive(Default, Debug, Clone, Serialize, Deserialize)]
 pub struct AppState {
+    /// Options > IRC. Not serialised.
+    #[serde(skip)]
+    pub irc_prefs: IrcPrefs,
     pub networks: BTreeMap<String, NetworkState>,
     pub active_network: Option<String>,
     /// Per-network PREFIX pairs (mode letter, symbol), highest rank first, for the UI mode menu.
@@ -356,6 +399,9 @@ pub struct AppState {
     /// Value of `events_counter` when `digest` was last refreshed.
     #[serde(skip)]
     pub last_digest_counter: u64,
+    /// When true, an incoming message that opens a new query leaves the active window alone.
+    #[serde(skip)]
+    no_focus_new_query: bool,
 }
 
 /// Values longer than this (in characters) are ignored.
@@ -490,6 +536,43 @@ impl AppState {
         Self::default()
     }
 
+    /// The key of the network's active window when it is an open window other than status;
+    /// with `channels_only`, only when it is a channel. Lines an option shows "in the active
+    /// window" go there.
+    fn active_window(&self, network: &str, channels_only: bool) -> Option<String> {
+        let net = self.networks.get(network)?;
+        let key = net.active_buffer.to_lowercase();
+        let buf = net.buffers.get(&key)?;
+        (key != "status" && (!channels_only || buf.is_channel)).then_some(key)
+    }
+
+    /// A system line (sender `*`) in `buffer`, or in status when `buffer` is None. Status is
+    /// created when missing.
+    fn push_system_line(&mut self, network: &str, buffer: Option<String>, text: String) {
+        let key = buffer.unwrap_or_else(|| "status".to_string());
+        let net = self.ensure_network(network);
+        if key == "status" {
+            net.buffers.entry(key.clone()).or_insert_with(|| BufferState {
+                name: "status".to_string(),
+                ..Default::default()
+            });
+        }
+        self.push_local_message(network, &key, text);
+    }
+
+    /// The channels to join again after a connect: open channel windows we did not leave, with
+    /// their key when one is known.
+    pub fn rejoin_channels(&self, network: &str) -> Vec<(String, Option<String>)> {
+        let Some(net) = self.networks.get(network) else {
+            return Vec::new();
+        };
+        net.buffers
+            .values()
+            .filter(|b| b.is_channel && !b.left && !b.parted)
+            .map(|b| (b.name.clone(), b.channel_key.clone()))
+            .collect()
+    }
+
     /// State for the UI sync: like `clone`, but each buffer keeps only its newest
     /// `MAX_UI_MESSAGES` messages, so older ones are never copied or serialised.
     pub fn ui_snapshot(&self) -> AppState {
@@ -514,6 +597,7 @@ impl AppState {
             })
             .collect();
         AppState {
+            irc_prefs: self.irc_prefs,
             networks,
             active_network: self.active_network.clone(),
             network_prefix: self.network_prefix.clone(),
@@ -526,6 +610,7 @@ impl AppState {
             digest: 0,
             events_counter: self.events_counter,
             last_digest_counter: self.last_digest_counter,
+            no_focus_new_query: self.no_focus_new_query,
         }
     }
 
@@ -609,6 +694,7 @@ impl AppState {
             }
         }
         AppState {
+            irc_prefs: self.irc_prefs,
             networks,
             active_network: self.active_network.clone(),
             network_prefix: self.network_prefix.clone(),
@@ -621,6 +707,7 @@ impl AppState {
             digest: 0,
             events_counter: self.events_counter,
             last_digest_counter: self.last_digest_counter,
+            no_focus_new_query: self.no_focus_new_query,
         }
     }
 
@@ -820,6 +907,11 @@ impl AppState {
         net
     }
 
+    /// Controls whether an incoming message that opens a new query switches into it.
+    pub fn set_focus_new_query(&mut self, value: bool) {
+        self.no_focus_new_query = !value;
+    }
+
     /// Repairs stale `active_buffer` values in loaded state: every network whose
     /// active buffer no longer exists falls back to `status`.
     pub fn heal_active_buffers(&mut self) {
@@ -900,6 +992,7 @@ impl AppState {
                     self.next_msg_id += 1;
                     self.next_msg_id
                 };
+                let prefs = self.irc_prefs;
                 let net = self.ensure_network(network);
                 net.connected = false;
                 // The user lists are stale now; NAMES after the next connect rebuilds them.
@@ -907,6 +1000,14 @@ impl AppState {
                 for buf in net.buffers.values_mut() {
                     buf.users.clear();
                     buf.invalidate_lists_hash();
+                }
+                // Options > IRC: without "keep open" the channel windows close, unless they are
+                // kept to be rejoined on the next connect.
+                if !prefs.keep_open_on_kick_quit && !prefs.rejoin_on_connect {
+                    net.buffers.retain(|_, b| !b.is_channel);
+                    if !net.buffers.contains_key(&net.active_buffer) {
+                        net.active_buffer = "status".to_string();
+                    }
                 }
 
                 if let Some(status_buf) = net.buffers.get_mut("status") {
@@ -979,9 +1080,14 @@ impl AppState {
                 let nick_for_key = nick_snapshot.as_deref().unwrap_or("");
 
                 let is_channel = is_channel_name_with(target, chantypes.as_deref());
-                let (buf_key, display_name) = if is_channel {
+                let private_to_us = !is_channel && !sender.is_empty() && !nick_for_key.is_empty() && target.eq_ignore_ascii_case(nick_for_key);
+                // A CTCP request or reply to us is a status line, not a query.
+                let ctcp = if private_to_us { ctcp_line(text, *is_notice) } else { None };
+                let (mut buf_key, display_name) = if is_channel {
                     (target.to_lowercase(), target.clone())
                 } else if target == "*" || target.eq_ignore_ascii_case("status") || target.eq_ignore_ascii_case("auth") || sender.is_empty() {
+                    ("status".to_string(), "status".to_string())
+                } else if ctcp.is_some() {
                     ("status".to_string(), "status".to_string())
                 } else if *is_notice && target.eq_ignore_ascii_case(nick_for_key) {
                     // A private notice (service or server) belongs to status, not to a query.
@@ -1010,12 +1116,35 @@ impl AppState {
                         return;
                     }
                 }
+                let focus_new_query = !self.no_focus_new_query;
+                // Options > IRC "show in active": CTCP and private notices go to the active window
+                // instead of status; a new query goes to the active channel instead of opening.
+                let prefs = self.irc_prefs;
+                let to_active = if ctcp.is_some() {
+                    prefs.show_active_ctcp
+                } else {
+                    *is_notice && private_to_us && prefs.show_active_notice
+                };
+                let mut query_in_active = false;
+                if to_active {
+                    if let Some(active) = self.active_window(network, false) {
+                        buf_key = active;
+                    }
+                } else if private_to_us && !*is_notice && prefs.show_active_query {
+                    let open = self.networks.get(network).is_some_and(|n| n.buffers.contains_key(&buf_key));
+                    if let Some(active) = self.active_window(network, true).filter(|_| !open) {
+                        buf_key = active;
+                        query_in_active = true;
+                    }
+                }
                 let net = self.ensure_network(network);
                 // Our own lines never highlight, and a nick only highlights as a whole word.
                 let is_highlight = !sender.eq_ignore_ascii_case(&net.nick) && mentions_nick(text, &net.nick);
+                let is_incoming_query = !is_channel && buf_key != "status" && !sender.eq_ignore_ascii_case(&net.nick);
                 if !is_channel && buf_key != "status" {
                     net.make_room_for_query(&buf_key);
                 }
+                let is_new_query = is_incoming_query && !net.buffers.contains_key(&buf_key);
 
                 let buffer = net.buffers.entry(buf_key.clone()).or_insert_with(|| BufferState {
                     name: display_name.clone(),
@@ -1027,9 +1156,10 @@ impl AppState {
                 buffer.push_message(ChatMessage {
                     id: next_id,
                     sender: sender.clone(),
-                    text: text.clone(),
+                    text: ctcp.unwrap_or_else(|| text.clone()),
                     spans: Vec::new(),
-                    event: None,
+                    // A private message shown in a channel is marked, so it does not read as said there.
+                    event: query_in_active.then(|| MessageEvent::new("query", &[("nick", &sender[..])])),
                     is_notice: *is_notice,
                     is_action: *is_action,
                     is_encrypted: *is_encrypted,
@@ -1037,6 +1167,11 @@ impl AppState {
                     timestamp: *timestamp,
                     from_log: false,
                 });
+
+                let switch_to_query = is_new_query && focus_new_query;
+                if switch_to_query {
+                    net.active_buffer = buf_key.clone();
+                }
 
                 if net.active_buffer != buf_key {
                     buffer.unread_count += 1;
@@ -1057,6 +1192,9 @@ impl AppState {
                             }
                         }
                     }
+                }
+                if switch_to_query {
+                    self.active_network = Some(network.clone());
                 }
             }
             IrcEvent::Join { network, channel, nick, host, .. } => {
@@ -1096,6 +1234,7 @@ impl AppState {
                 if pure_nick.eq_ignore_ascii_case(&net.nick) {
                     // We are in the channel again, so it goes back into the channel list.
                     buffer.left = false;
+                    buffer.parted = false;
                 }
 
                 // If user is self and currently on status, switch active buffer to channel
@@ -1130,6 +1269,7 @@ impl AppState {
                     if pure_nick.eq_ignore_ascii_case(&net.nick) {
                         // We left: nobody in the channel is known any more.
                         buffer.users.clear();
+                        buffer.parted = true;
                     } else {
                         buffer.users.remove(&pure_nick.to_lowercase());
                     }
@@ -1150,6 +1290,24 @@ impl AppState {
                         timestamp: now_millis(),
                     });
                 }
+            }
+            IrcEvent::Invite { network, channel, by } => {
+                let to = if self.irc_prefs.show_active_invite { self.active_window(network, false) } else { None };
+                self.push_system_line(network, to, format!("{by} invites you to join {channel}"));
+            }
+            IrcEvent::Whois { network, nick, text, away_reply } => {
+                // Away answer: into the open query of that nick. Other WHOIS lines: the active window.
+                let prefs = self.irc_prefs;
+                let to = if *away_reply {
+                    let key = nick.to_lowercase();
+                    let open = self.networks.get(network).is_some_and(|n| n.buffers.contains_key(&key));
+                    (prefs.show_active_away && open).then_some(key)
+                } else if prefs.show_active_whois {
+                    self.active_window(network, false)
+                } else {
+                    None
+                };
+                self.push_system_line(network, to, text.clone());
             }
             IrcEvent::JoinRefused { network, channel } => {
                 // Only a buffer we already have is marked; the server's reply does not open one.
@@ -1182,14 +1340,19 @@ impl AppState {
                     self.next_msg_id += 1;
                     self.next_msg_id
                 };
+                let prefs = self.irc_prefs;
                 let net = self.ensure_network(network);
                 let reason_raw = reason.clone();
                 let reason = reason.as_ref().map(|r| format!(" ({})", r)).unwrap_or_default();
-                if let Some(buffer) = net.buffers.get_mut(&channel.to_lowercase()) {
+                let key = channel.to_lowercase();
+                let kicked_us = nick.eq_ignore_ascii_case(&net.nick);
+                let mut closed = false;
+                if let Some(buffer) = net.buffers.get_mut(&key) {
                     let reason_plain = reason_raw.as_deref().unwrap_or("");
-                    let (text, event) = if nick.eq_ignore_ascii_case(&net.nick) {
+                    let (text, event) = if kicked_us {
                         // We were removed, so nobody in the channel is known any more.
                         buffer.users.clear();
+                        buffer.parted = true;
                         (
                             format!("You were kicked from {} by {}{}", channel, by, reason),
                             MessageEvent::new("kick_self", &[("channel", &channel[..]), ("by", &by[..]), ("reason", reason_plain)]),
@@ -1215,6 +1378,19 @@ impl AppState {
                         from_log: false,
                         timestamp: now_millis(),
                     });
+                    // Options > IRC: without "keep open" (and no rejoin), the window closes.
+                    if kicked_us && !prefs.keep_open_on_kick_quit && !prefs.rejoin_when_kicked {
+                        net.buffers.remove(&key);
+                        if net.active_buffer == key {
+                            net.active_buffer = "status".to_string();
+                        }
+                        closed = true;
+                    }
+                }
+                if closed {
+                    // The reason goes to status, so it is not lost with the window.
+                    let text = format!("You were kicked from {} by {}{}", channel, by, reason);
+                    self.push_system_line(network, None, text);
                 }
             }
             IrcEvent::Quit { network, nick, message, .. } => {
@@ -2650,6 +2826,168 @@ mod tests {
         assert_eq!(state.networks["net"].buffers["status"].messages.len(), 1);
     }
 
+
+    /// "me" in #chan, which is the active window; Alice is in it too.
+    fn in_channel(prefs: IrcPrefs) -> AppState {
+        let mut state = AppState::new();
+        state.irc_prefs = prefs;
+        state.ensure_network("net").nick = "me".into();
+        join(&mut state, "me", None);
+        join(&mut state, "Alice", None);
+        state.networks.get_mut("net").unwrap().active_buffer = "#chan".into();
+        state
+    }
+
+    fn private(state: &mut AppState, sender: &str, text: &str, is_notice: bool) {
+        state.handle_event(&IrcEvent::Message { sender_address: None,
+            network: "net".into(),
+            target: "me".into(),
+            sender: sender.into(),
+            text: text.into(),
+            spans: Vec::new(),
+            is_notice,
+            is_action: false,
+            is_encrypted: false,
+            timestamp: 0,
+            sender_host: None,
+        });
+    }
+
+    fn last_text(state: &AppState, buffer: &str) -> String {
+        state.networks["net"].buffers[buffer].messages.last().map(|m| m.text.clone()).unwrap_or_default()
+    }
+
+    #[test]
+    fn ctcp_to_us_is_a_status_line_and_never_opens_a_query() {
+        let mut state = in_channel(IrcPrefs::default());
+        private(&mut state, "Bob", "\u{1}VERSION\u{1}", false);
+        private(&mut state, "Bob", "\u{1}VERSION Ferric 1.0\u{1}", true);
+        assert!(!state.networks["net"].buffers.contains_key("bob"));
+        let status: Vec<&str> = state.networks["net"].buffers["status"].messages.iter().map(|m| m.text.as_str()).collect();
+        assert_eq!(status, vec!["CTCP VERSION", "CTCP VERSION reply: Ferric 1.0"]);
+    }
+
+    #[test]
+    fn show_in_active_moves_ctcp_notice_and_invite_lines_to_the_active_window() {
+        let mut state = in_channel(IrcPrefs::default());
+        private(&mut state, "NickServ", "hello", true);
+        state.handle_event(&IrcEvent::Invite { network: "net".into(), channel: "#x".into(), by: "Alice".into() });
+        assert_eq!(last_text(&state, "status"), "Alice invites you to join #x");
+        assert_eq!(state.networks["net"].buffers["status"].messages.len(), 2);
+
+        let mut state = in_channel(IrcPrefs { show_active_ctcp: true, show_active_notice: true, show_active_invite: true, ..IrcPrefs::default() });
+        private(&mut state, "NickServ", "hello", true);
+        assert_eq!(last_text(&state, "#chan"), "hello");
+        private(&mut state, "Bob", "\u{1}PING 1\u{1}", false);
+        assert_eq!(last_text(&state, "#chan"), "CTCP PING 1");
+        state.handle_event(&IrcEvent::Invite { network: "net".into(), channel: "#x".into(), by: "Alice".into() });
+        assert_eq!(last_text(&state, "#chan"), "Alice invites you to join #x");
+        assert!(state.networks["net"].buffers.get("status").map_or(true, |b| b.messages.is_empty()));
+        // With status active there is no other window, so the line stays in status.
+        state.networks.get_mut("net").unwrap().active_buffer = "status".into();
+        private(&mut state, "NickServ", "again", true);
+        assert_eq!(last_text(&state, "status"), "again");
+    }
+
+    #[test]
+    fn show_query_in_active_puts_a_new_query_into_the_active_channel() {
+        let mut state = in_channel(IrcPrefs { show_active_query: true, ..IrcPrefs::default() });
+        private(&mut state, "Bob", "psst", false);
+        assert!(!state.networks["net"].buffers.contains_key("bob"));
+        let line = state.networks["net"].buffers["#chan"].messages.last().unwrap();
+        assert_eq!((line.sender.as_str(), line.text.as_str()), ("Bob", "psst"));
+        assert_eq!(line.event.as_ref().map(|e| e.kind.as_str()), Some("query"));
+        // An open query keeps getting its messages.
+        state.networks.get_mut("net").unwrap().buffers.insert("bob".into(), BufferState { name: "Bob".into(), ..Default::default() });
+        private(&mut state, "Bob", "in the query", false);
+        assert_eq!(last_text(&state, "bob"), "in the query");
+        // Off: a new query opens as before.
+        let mut state = in_channel(IrcPrefs::default());
+        private(&mut state, "Bob", "psst", false);
+        assert_eq!(last_text(&state, "bob"), "psst");
+    }
+
+    #[test]
+    fn whois_lines_go_to_status_or_the_active_window_and_away_to_the_open_query() {
+        let whois = |state: &mut AppState, text: &str, away_reply: bool| {
+            state.handle_event(&IrcEvent::Whois { network: "net".into(), nick: "Bob".into(), text: text.into(), away_reply });
+        };
+        let mut state = in_channel(IrcPrefs::default());
+        whois(&mut state, "Bob [b@h] Bob", false);
+        whois(&mut state, "Bob is away: out", true);
+        assert_eq!(state.networks["net"].buffers["status"].messages.len(), 2);
+
+        let mut state = in_channel(IrcPrefs { show_active_whois: true, show_active_away: true, ..IrcPrefs::default() });
+        whois(&mut state, "Bob [b@h] Bob", false);
+        assert_eq!(last_text(&state, "#chan"), "Bob [b@h] Bob");
+        // No query open with Bob: the away answer stays in status.
+        whois(&mut state, "Bob is away: out", true);
+        assert_eq!(last_text(&state, "status"), "Bob is away: out");
+        state.networks.get_mut("net").unwrap().buffers.insert("bob".into(), BufferState { name: "Bob".into(), ..Default::default() });
+        whois(&mut state, "Bob is away: still out", true);
+        assert_eq!(last_text(&state, "bob"), "Bob is away: still out");
+    }
+
+    #[test]
+    fn a_kick_closes_the_window_only_without_keep_open_or_rejoin() {
+        let kick = |state: &mut AppState| {
+            state.handle_event(&IrcEvent::Kick { network: "net".into(), channel: "#chan".into(), nick: "me".into(), by: "Op".into(), reason: Some("bye".into()) });
+        };
+        let mut state = in_channel(IrcPrefs::default());
+        kick(&mut state);
+        assert!(state.networks["net"].buffers.contains_key("#chan"));
+
+        let mut state = in_channel(IrcPrefs { keep_open_on_kick_quit: false, rejoin_when_kicked: true, ..IrcPrefs::default() });
+        kick(&mut state);
+        assert!(state.networks["net"].buffers.contains_key("#chan"));
+
+        let mut state = in_channel(IrcPrefs { keep_open_on_kick_quit: false, ..IrcPrefs::default() });
+        kick(&mut state);
+        let net = &state.networks["net"];
+        assert!(!net.buffers.contains_key("#chan"));
+        assert_eq!(net.active_buffer, "status");
+        assert_eq!(last_text(&state, "status"), "You were kicked from #chan by Op (bye)");
+    }
+
+    #[test]
+    fn a_disconnect_closes_channel_windows_only_without_keep_open_or_rejoin() {
+        let drop = |state: &mut AppState| {
+            state.handle_event(&IrcEvent::Disconnected { network: "net".into(), reason: "gone".into() });
+        };
+        let mut state = in_channel(IrcPrefs::default());
+        drop(&mut state);
+        assert!(state.networks["net"].buffers.contains_key("#chan"));
+
+        let mut state = in_channel(IrcPrefs { keep_open_on_kick_quit: false, rejoin_on_connect: true, ..IrcPrefs::default() });
+        drop(&mut state);
+        assert!(state.networks["net"].buffers.contains_key("#chan"));
+
+        let mut state = in_channel(IrcPrefs { keep_open_on_kick_quit: false, ..IrcPrefs::default() });
+        state.set_focus_new_query(false);
+        private(&mut state, "Bob", "query stays", false);
+        drop(&mut state);
+        let net = &state.networks["net"];
+        assert!(!net.buffers.contains_key("#chan"));
+        assert!(net.buffers.contains_key("bob"));
+        assert_eq!(net.active_buffer, "status");
+    }
+
+    #[test]
+    fn rejoin_channels_skips_parted_and_refused_channels_and_keeps_keys() {
+        let mut state = in_channel(IrcPrefs::default());
+        for chan in ["#parted", "#keyed", "#refused"] {
+            state.handle_event(&IrcEvent::Join { address: None, network: "net".into(), channel: chan.into(), nick: "me".into(), host: None });
+        }
+        state.networks.get_mut("net").unwrap().buffers.get_mut("#keyed").unwrap().channel_key = Some("sesame".into());
+        state.handle_event(&IrcEvent::Part { address: None, network: "net".into(), channel: "#parted".into(), nick: "me".into(), message: None });
+        state.handle_event(&IrcEvent::JoinRefused { network: "net".into(), channel: "#refused".into() });
+        let mut list = state.rejoin_channels("net");
+        list.sort();
+        assert_eq!(list, vec![("#chan".to_string(), None), ("#keyed".to_string(), Some("sesame".to_string()))]);
+        // Joining again makes a parted channel count again.
+        state.handle_event(&IrcEvent::Join { address: None, network: "net".into(), channel: "#parted".into(), nick: "me".into(), host: None });
+        assert_eq!(state.rejoin_channels("net").len(), 3);
+    }
 }
 
 /// Characters an IRC nick can contain, besides letters and digits.
@@ -2659,6 +2997,23 @@ fn is_nick_char(c: char) -> bool {
 
 /// Whether `text` names `nick` as a whole word, ignoring case. Uses the same
 /// Unicode lowercasing as buffer/user keys so keys and mentions agree.
+/// The status line of a CTCP request (`\x01VERSION\x01`) or, for a notice, of a CTCP reply.
+/// None when the text is not CTCP. ACTION never gets here: the client makes it an action.
+fn ctcp_line(text: &str, is_notice: bool) -> Option<String> {
+    let body = text.strip_prefix('\u{1}')?;
+    let body = body.strip_suffix('\u{1}').unwrap_or(body).trim();
+    if body.is_empty() {
+        return None;
+    }
+    if !is_notice {
+        return Some(format!("CTCP {body}"));
+    }
+    Some(match body.split_once(' ') {
+        Some((command, rest)) => format!("CTCP {command} reply: {rest}"),
+        None => format!("CTCP {body} reply"),
+    })
+}
+
 fn mentions_nick(text: &str, nick: &str) -> bool {
     if nick.is_empty() {
         return false;
@@ -2684,5 +3039,61 @@ mod mention_tests {
         assert!(!mentions_nick("need a sec", "ed"));
         assert!(!mentions_nick("[al]x", "al"));
         assert!(!mentions_nick("hello", ""));
+    }
+}
+
+#[cfg(test)]
+mod query_focus_tests {
+    use super::AppState;
+    use crate::connection::IrcEvent;
+
+    fn msg(network: &str, sender: &str, target: &str, text: &str) -> IrcEvent {
+        IrcEvent::Message {
+            network: network.to_string(),
+            sender: sender.to_string(),
+            sender_host: None,
+            sender_address: None,
+            target: target.to_string(),
+            text: text.to_string(),
+            spans: Vec::new(),
+            is_notice: false,
+            is_action: false,
+            is_encrypted: false,
+            timestamp: 1,
+        }
+    }
+
+    #[test]
+    fn incoming_new_query_focuses_by_default_but_only_when_newly_opened() {
+        let mut st = AppState::default();
+        st.ensure_network("n1").nick = "Me".into();
+        st.ensure_network("n2").nick = "Me".into();
+        st.active_network = Some("n1".into());
+        st.networks.get_mut("n1").unwrap().active_buffer = "status".into();
+
+        // First incoming message from Alice on n2 opens and focuses her query.
+        st.handle_event(&msg("n2", "Alice", "Me", "hi"));
+        assert_eq!(st.active_network.as_deref(), Some("n2"));
+        assert_eq!(st.networks["n2"].active_buffer, "alice");
+        assert_eq!(st.networks["n2"].buffers["alice"].unread_count, 0);
+
+        // User switches back to status; a second message in the already-open query keeps focus.
+        st.networks.get_mut("n2").unwrap().active_buffer = "status".into();
+        st.handle_event(&msg("n2", "Alice", "Me", "still there?"));
+        assert_eq!(st.networks["n2"].active_buffer, "status");
+        assert_eq!(st.networks["n2"].buffers["alice"].unread_count, 1);
+    }
+
+    #[test]
+    fn incoming_new_query_stays_in_background_when_option_is_off() {
+        let mut st = AppState::default();
+        st.set_focus_new_query(false);
+        st.ensure_network("n1").nick = "Me".into();
+        st.active_network = Some("n1".into());
+        st.networks.get_mut("n1").unwrap().active_buffer = "status".into();
+
+        st.handle_event(&msg("n1", "Bob", "Me", "hi"));
+        assert_eq!(st.networks["n1"].active_buffer, "status");
+        assert_eq!(st.networks["n1"].buffers["bob"].unread_count, 1);
     }
 }

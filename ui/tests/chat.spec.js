@@ -99,3 +99,28 @@ test("defaults to modern-fluent style and preserves saved classic fluent style",
   expect(await page.evaluate(() => document.documentElement.dataset.style)).toBe("fluent");
 });
 
+test("regex find jumps to off-screen matches and marks the current row", async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 420 });
+  const input = page.locator("#chat-input");
+  for (let i = 0; i < 40; i += 1) {
+    await input.fill(`filler line ${i}`);
+    await input.press("Enter");
+  }
+  await page.keyboard.press("Control+f");
+  const findInput = page.locator("#log-find-input");
+  await expect(findInput).toBeVisible();
+  await page.locator('[data-find="re"]').click();
+  await findInput.fill(".*blue.*red");
+  await expect(page.locator("#log-find-count")).toHaveText("1/1");
+  const currentRow = page.locator(".msg-row.is-find-current");
+  await expect(currentRow).toBeVisible();
+  await expect(currentRow).toContainText("blue");
+  const inView = await currentRow.evaluate((el) => {
+    const log = document.getElementById("messages-log");
+    const r = el.getBoundingClientRect();
+    const l = log.getBoundingClientRect();
+    return r.top >= l.top && r.bottom <= l.bottom;
+  });
+  expect(inView).toBe(true);
+});
+

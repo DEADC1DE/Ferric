@@ -26,5 +26,5 @@ pub use script_files::{
     check_conflict, is_python_script, validate_script_name, LineEnding, ScriptContent, ScriptError,
     ScriptFileInfo, ScriptStore, TextEncoding, EXTENSIONS,
 };
-pub use state::{AppState, BufferState, NetworkState};
+pub use state::{AppState, BufferState, IrcPrefs, NetworkState};
 pub use text::{is_channel_name, is_channel_name_with};

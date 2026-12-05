@@ -994,6 +994,7 @@ impl<'a> Exec<'a> {
                 let (window, line) = (window.to_string(), line.to_string());
                 self.window_line(&window, line, "aline", true)
             }
+            "play" => self.play_command(st),
             "loadbuf" => self.loadbuf_command(st),
             "filter" => self.filter_command(st),
             "write" | "remove" => {
@@ -1158,6 +1159,173 @@ impl<'a> Exec<'a> {
                 self.effects.push(Effect::Window(WindowEffect::Clear(window)));
             }
         }
+    }
+
+    /// `/play [-aescpbnx q# m# f# rl# t#] [alias] [channel/nick/stop] <file> [delay]`: queues a text
+    /// file to be played line by line. The queue plays one request after the other, one
+    /// line per delay (default 1000 ms); a blank line is a pause. Play Central shows the queue.
+    ///
+    /// Ferric choices:
+    /// * `-q#` and `-m#` are legacy remote-definition switches; they are read and ignored.
+    /// * `-b` plays the clipboard text that the interface handed over.
+    /// * `-a <alias>` runs `alias <target> <line>` for each line.
+    /// * `=nick` (DCC chat) and `@windows` are not play targets here.
+    /// * `-c`, `-s` and `-a` run the lines of the file as commands: play only files you trust.
+    fn play_command(&mut self, st: &Statement) -> R<Flow> {
+        use super::play::{self, PlayJob, PlayKind, Selection};
+        let text = self.eval_text(&st.args, false)?;
+        let mut rest = text.trim_start();
+        let (mut want_alias, mut echo, mut status, mut commands) = (false, false, false, false);
+        let (mut priority, mut clipboard, mut notice) = (false, false, false);
+        let mut sel = Selection::default();
+        loop {
+            let (word, after) = split_word(rest);
+            let Some(sw) = word.strip_prefix('-').filter(|s| !s.is_empty()) else {
+                break;
+            };
+            let mut chars = sw.chars();
+            while let Some(c) = chars.next() {
+                match c {
+                    'a' => want_alias = true,
+                    'e' => echo = true,
+                    's' => status = true,
+                    'c' => commands = true,
+                    'p' => priority = true,
+                    'b' => clipboard = true,
+                    'n' => notice = true,
+                    'x' => sel.keep_first = true,
+                    'r' => sel.random = true,
+                    'q' | 'm' => {
+                        play_digits(&mut chars);
+                    }
+                    'f' | 'l' => {
+                        let n: usize = play_digits(&mut chars)
+                            .parse()
+                            .ok()
+                            .filter(|&n| n > 0)
+                            .ok_or_else(|| Stop::Error(format!("/play -{c} needs a line number from 1; run stopped")))?;
+                        if c == 'f' {
+                            sel.from = Some(n);
+                        } else {
+                            sel.only = Some(n);
+                        }
+                    }
+                    't' => {
+                        let topic = chars.as_str().to_string();
+                        if topic.is_empty() {
+                            return fail("/play -t needs a topic; run stopped");
+                        }
+                        sel.topic = Some(topic);
+                        break;
+                    }
+                    other => return fail(format!("/play -{other} is not supported by Ferric; run stopped")),
+                }
+            }
+            rest = after;
+        }
+        let alias = if want_alias {
+            let (word, after) = split_word(rest);
+            if word.is_empty() {
+                return fail("/play -a needs an alias name; run stopped");
+            }
+            rest = after;
+            Some(word.to_string())
+        } else {
+            None
+        };
+
+        let mut words = play::words(rest);
+        if !clipboard && words.len() == 1 && words[0].eq_ignore_ascii_case("stop") {
+            self.timers.plays.clear();
+            return Ok(Flow::Next);
+        }
+        let numeric = |w: &String| !w.is_empty() && w.bytes().all(|b| b.is_ascii_digit());
+        let delay_ms = match words.last() {
+            Some(w) if (words.len() >= 2 || clipboard) && numeric(w) => {
+                let ms = w.parse::<u64>().unwrap_or(play::MAX_DELAY_MS);
+                words.pop();
+                ms
+            }
+            _ => play::DEFAULT_DELAY_MS,
+        }
+        .clamp(play::MIN_DELAY_MS, play::MAX_DELAY_MS);
+
+        let (explicit, file) = if clipboard {
+            match words.len() {
+                0 => (None, "clipboard".to_string()),
+                1 => (Some(words.remove(0)), "clipboard".to_string()),
+                _ => return fail("/play -b takes a target and a delay; run stopped"),
+            }
+        } else {
+            match words.len() {
+                0 => return fail("/play needs a file name; run stopped"),
+                1 => (None, words.remove(0)),
+                2 => {
+                    let file = words.remove(1);
+                    (Some(words.remove(0)), file)
+                }
+                _ => return fail("/play has too many words; put a file name with spaces in \"quotes\"; run stopped"),
+            }
+        };
+        let target = match explicit {
+            Some(t) => t,
+            None if status => String::new(),
+            None => self
+                .reply_target()
+                .ok_or_else(|| Stop::Error("/play needs a channel or query window; run stopped".into()))?,
+        };
+        if target.starts_with('=') || target.starts_with('@') {
+            return fail("/play to a DCC chat or an @window is not supported by Ferric; run stopped");
+        }
+        if !(status && target.is_empty()) && !irc_effects::targets_ok(&target) {
+            return fail("/play needs a valid target; run stopped");
+        }
+        if !status && self.context.network.is_none() {
+            return fail("/play needs a connection; use -s to play commands offline; run stopped");
+        }
+
+        let lines = if clipboard {
+            let text = self
+                .timers
+                .plays
+                .take_clipboard()
+                .ok_or_else(|| Stop::Error("/play -b has no clipboard text here; run stopped".into()))?;
+            text.lines().map(str::to_string).collect()
+        } else {
+            files::read_lines(&file).map_err(|e| Stop::Error(format!("/play: {e}; run stopped")))?
+        };
+        let lines = play::select(lines, &sel, &mut *self.rng)
+            .map_err(|e| Stop::Error(format!("/play: {e}; run stopped")))?;
+        let kind = if status {
+            PlayKind::Status
+        } else if let Some(alias) = alias {
+            PlayKind::Alias(alias)
+        } else if commands {
+            PlayKind::Command
+        } else if notice {
+            PlayKind::Notice
+        } else {
+            PlayKind::Message
+        };
+        let job = PlayJob {
+            id: 0,
+            network: self.context.network.clone(),
+            target,
+            file,
+            topic: sel.topic.clone(),
+            kind,
+            echo,
+            delay: Duration::from_millis(delay_ms),
+            lines,
+            pos: 0,
+            next_due: self.now,
+            context: self.context.clone(),
+        };
+        self.timers
+            .plays
+            .add(job, priority, self.now)
+            .map_err(|e| Stop::Error(format!("/play: {e}; run stopped")))?;
+        Ok(Flow::Next)
     }
 
     /// `/loadbuf [N|N-M] [-rpi] <@window> <file>`: the last N lines, or lines N to M, or all.
@@ -2050,5 +2218,20 @@ impl<'a> Exec<'a> {
             }
         }
         self.context.nick.clone().or_else(|| self.context.target.clone())
+    }
+}
+
+/// The digits at the front of what is left of a switch word, taken off it.
+fn play_digits(chars: &mut std::str::Chars<'_>) -> String {
+    let mut out = String::new();
+    loop {
+        let mut peek = chars.clone();
+        match peek.next() {
+            Some(c) if c.is_ascii_digit() => {
+                out.push(c);
+                chars.next();
+            }
+            _ => return out,
+        }
     }
 }

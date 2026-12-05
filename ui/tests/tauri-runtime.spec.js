@@ -583,6 +583,8 @@ test("/PERF reports the timing of the last channel switch", async ({ page }) => 
   await expect(page.locator("#messages-log")).toContainText("8. [Longest tasks]");
   await expect(page.locator("#messages-log")).toContainText("9. [Slowest render]");
   await expect(page.locator("#messages-log")).toContainText("(sidebar ");
+  await expect(page.locator("#messages-log")).toContainText("(prep ");
+  await expect(page.locator("#messages-log")).toContainText("new rows)");
 });
 
 test("nicks without a mode prefix start at the left edge, prefixed nicks shift right", async ({ page }) => {
@@ -634,4 +636,177 @@ test("connect all reports the networks it started, the ones already running and 
   });
   await page.locator("#btn-load-connectd").click();
   await expect(page.locator("#messages-log")).toContainText(/Connect all: 0 started, 0 already connected, 1 already connecting, 1 disabled\.|Alle verbinden: 0 gestartet, 0 schon verbunden, 1 verbinden gerade, 1 deaktiviert\./);
+});
+
+// Saved options as the current version writes them. `version: null` saves without an optionsVersion,
+// as a build from before the version existed did.
+async function setSavedOptions(page, saved, { version = 3 } = {}) {
+  const opts = version === null ? { ...saved } : { optionsVersion: version, ...saved };
+  await page.addInitScript((value) => localStorage.setItem("ferric-options", JSON.stringify(value)), opts);
+}
+
+test("Options > IRC switches are sent to the backend, with the saved values", async ({ page }) => {
+  await setSavedOptions(page, { channelRejoinOnConnect: true, showActiveWhois: true });
+  await openTauriUi(page);
+  const calls = await page.evaluate(() => window.__testTauri.calls.filter((c) => c.cmd === "set_irc_prefs"));
+  expect(calls.length).toBeGreaterThan(0);
+  expect(calls.at(-1).args.prefs).toEqual({
+    autoJoinOnInvite: false,
+    rejoinWhenKicked: false,
+    rejoinOnConnect: true,
+    keepOpenOnKickQuit: true,
+    showActiveAway: false,
+    showActiveCtcp: false,
+    showActiveInvite: false,
+    showActiveNotice: false,
+    showActiveQuery: false,
+    showActiveWhois: true,
+  });
+});
+
+test("an options file saved before version 3 takes the new IRC defaults once, and a later choice counts", async ({ page }) => {
+  // No optionsVersion: saved by an older build, where these switches did nothing.
+  await setSavedOptions(page, { queryWhoisOnOpen: true, channelKeepOpenOnKickQuit: false, showActiveNotice: true }, { version: null });
+  await openTauriUi(page);
+  const prefs = await page.evaluate(() => window.__testTauri.calls.filter((c) => c.cmd === "set_irc_prefs").at(-1).args.prefs);
+  expect(prefs).toMatchObject({ keepOpenOnKickQuit: true, showActiveNotice: false, autoJoinOnInvite: false });
+  const raws = await page.evaluate(() => window.__testTauri.calls.filter((c) => c.cmd === "send_raw").map((c) => c.args.raw));
+  expect(raws.some((raw) => raw.startsWith("WHOIS"))).toBe(false);
+});
+
+test("a choice saved at version 3 is kept, not reset", async ({ page }) => {
+  await setSavedOptions(page, { channelKeepOpenOnKickQuit: false, showActiveCtcp: true });
+  await openTauriUi(page);
+  const prefs = await page.evaluate(() => window.__testTauri.calls.filter((c) => c.cmd === "set_irc_prefs").at(-1).args.prefs);
+  expect(prefs).toMatchObject({ keepOpenOnKickQuit: false, showActiveCtcp: true });
+});
+
+test("WHOIS on query looks up a nick when its query opens, when the option is on", async ({ page }) => {
+  await setSavedOptions(page, { queryWhoisOnOpen: true });
+  await openTauriUi(page);
+  await page.evaluate(() => {
+    const { state, listeners } = window.__testTauri;
+    state.networks.local.buffers.carol = { name: "Carol", is_channel: false, topic: "Private conversation with Carol", users: {}, messages: [], unread_count: 0, highlight_count: 0 };
+    state.revision++;
+    listeners.get("irc-event")({
+      event: "irc-event",
+      id: 2,
+      payload: { type: "Message", payload: { network: "local", target: "Tester", sender: "Carol", text: "hi there", is_notice: false, is_action: false, timestamp: Date.now() } },
+    });
+  });
+  await expect.poll(() => page.evaluate(() => window.__testTauri.calls.filter((c) => c.cmd === "send_raw").map((c) => c.args.raw))).toContain("WHOIS Carol");
+});
+
+test("WHOIS on query stays silent when the option is off", async ({ page }) => {
+  await setSavedOptions(page, { queryWhoisOnOpen: false });
+  await openTauriUi(page);
+  await page.evaluate(() => {
+    const { state, listeners } = window.__testTauri;
+    state.networks.local.buffers.carol = { name: "Carol", is_channel: false, topic: "Private conversation with Carol", users: {}, messages: [], unread_count: 0, highlight_count: 0 };
+    state.revision++;
+    listeners.get("irc-event")({
+      event: "irc-event",
+      id: 3,
+      payload: { type: "Message", payload: { network: "local", target: "Tester", sender: "Carol", text: "hi there", is_notice: false, is_action: false, timestamp: Date.now() } },
+    });
+  });
+  // A negative check: give the sync that opens the query time to run (the positive test above shows
+  // the same event does send WHOIS when the option is on).
+  await page.waitForTimeout(500);
+  const raws = await page.evaluate(() => window.__testTauri.calls.filter((c) => c.cmd === "send_raw").map((c) => c.args.raw));
+  expect(raws.some((raw) => raw.startsWith("WHOIS"))).toBe(false);
+});
+
+test("Prefix own messages: our own line carries the nick in front, unless the option is off", async ({ page }) => {
+  await openTauriUi(page);
+  const input = page.locator("#chat-input");
+  await input.fill("with prefix");
+  await input.press("Enter");
+  await expect(page.locator("#messages-log")).toContainText("with prefix");
+  await expect(page.locator(".msg-row", { hasText: "with prefix" }).locator(".msg-sender")).toHaveText("(@Tester)");
+});
+
+test("Prefix own messages off: our own line shows no nick in front", async ({ page }) => {
+  await setSavedOptions(page, { prefixOwnMessages: false });
+  await openTauriUi(page);
+  const input = page.locator("#chat-input");
+  await input.fill("no prefix");
+  await input.press("Enter");
+  const row = page.locator(".msg-row", { hasText: "no prefix" });
+  await expect(row).toContainText("no prefix");
+  await expect(row.locator(".msg-sender")).toHaveCount(0);
+});
+
+test("/part closes the channel window, unless Keep channels open on part is set", async ({ page }) => {
+  await openTauriUi(page);
+  await page.locator("#chat-input").fill("/part");
+  await page.locator("#chat-input").press("Enter");
+  await expect.poll(() => page.evaluate(() => window.__testTauri.calls.filter((c) => c.cmd === "close_buffer").map((c) => c.args.buffer))).toEqual(["#room"]);
+});
+
+test("/part keeps the channel window when Keep channels open on part is set", async ({ page }) => {
+  await setSavedOptions(page, { channelKeepOpenOnPart: true });
+  await openTauriUi(page);
+  await page.locator("#chat-input").fill("/part");
+  await page.locator("#chat-input").press("Enter");
+  await expect.poll(() => page.evaluate(() => window.__testTauri.calls.filter((c) => c.cmd === "send_raw").map((c) => c.args.raw))).toContain("PART #room");
+  await page.waitForTimeout(200);
+  expect(await page.evaluate(() => window.__testTauri.calls.filter((c) => c.cmd === "close_buffer"))).toEqual([]);
+  await expect(page.locator("#topic-title")).toHaveText("#room");
+});
+
+test("show whois in active window: the address book still reads the WHOIS answer from there", async ({ page }) => {
+  await setSavedOptions(page, { showActiveWhois: true });
+  await openTauriUi(page);
+  await page.getByRole("button", { name: "Address Book" }).click();
+  await page.locator('.abook-tab-btn[data-tab="whois"]').click();
+  await page.evaluate(() => {
+    const { state, listeners } = window.__testTauri;
+    state.networks.local.buffers["#room"].messages.push({
+      id: state.next_msg_id++,
+      sender: "*",
+      text: "Carol [carol@example.host] Carol C",
+      spans: [],
+      is_notice: true,
+      is_action: false,
+      is_encrypted: false,
+      is_highlight: false,
+      timestamp: Date.now(),
+    });
+    state.revision++;
+    listeners.get("irc-event")({
+      event: "irc-event",
+      id: 4,
+      payload: { type: "Message", payload: { network: "local", target: "#room", sender: "*", text: "Carol [carol@example.host] Carol C", is_notice: true } },
+    });
+  });
+  await expect(page.locator(".abook-info-val").filter({ hasText: "carol@example.host" })).toBeVisible();
+});
+
+test("Options > IRC no longer shows the four switches nothing reads", async ({ page }) => {
+  await openTauriUi(page);
+  await page.keyboard.press("Alt+KeyO");
+  await page.locator('[data-page="irc"]').click();
+  for (const key of ["queryMinimize", "querySingleWindow", "queryNotifyNicks", "queryCopyMessages"]) {
+    await expect(page.locator(`[data-opt="${key}"]`)).toHaveCount(0);
+  }
+  // The switches that do something are still there.
+  await expect(page.locator('[data-opt="queryWhoisOnOpen"]')).toHaveCount(1);
+  await expect(page.locator('[data-opt="channelKeepOpenOnKickQuit"]')).toHaveCount(1);
+});
+
+test("a saved options file that still holds the four removed switches loads, and saving drops them", async ({ page }) => {
+  await setSavedOptions(page, { queryMinimize: false, querySingleWindow: true, queryNotifyNicks: false, queryCopyMessages: false, prefixShowModes: false });
+  await openTauriUi(page);
+  await expect(page.locator("#topic-title")).toHaveText("#room");
+  // The rest of the saved file still counts.
+  await page.keyboard.press("Alt+KeyO");
+  await page.locator('[data-page="irc"]').click();
+  await expect(page.locator('[data-opt="prefixShowModes"]')).not.toBeChecked();
+  await page.locator("#options-ok").click();
+  const stored = await page.evaluate(() => JSON.parse(localStorage.getItem("ferric-options")));
+  for (const key of ["queryMinimize", "querySingleWindow", "queryNotifyNicks", "queryCopyMessages"]) {
+    expect(stored).not.toHaveProperty(key);
+  }
+  expect(stored.prefixShowModes).toBe(false);
 });

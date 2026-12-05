@@ -51,6 +51,8 @@ pub(crate) struct TimerTable {
     /// The timer whose body runs now (its key), and whether the body has switched it off. A timer
     /// is out of the table while it runs, so the switch-off is recorded here instead.
     running: Option<(String, bool)>,
+    /// The `/play` requests; they run on the same driver as the timers.
+    pub(crate) plays: super::play::PlayQueue,
 }
 
 fn key(name: &str) -> String {
@@ -135,6 +137,7 @@ impl TimerTable {
 
     /// Removes the online timers of a network that disconnected.
     pub(crate) fn remove_network(&mut self, network: &str) {
+        self.plays.remove_network(network);
         self.timers
             .retain(|_, t| !(t.online && t.network.as_deref() == Some(network)));
     }

@@ -9,7 +9,7 @@ Rust core · Tauri 2 shell · Windows and Linux
 ![Rust](https://img.shields.io/badge/Rust-2021%20edition-orange?logo=rust)
 ![Tauri](https://img.shields.io/badge/Tauri-2-24C8DB?logo=tauri&logoColor=white)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux-blue)
-![Version](https://img.shields.io/badge/version-0.2.1-8A2BE2)
+![Version](https://img.shields.io/badge/version-0.2.2-8A2BE2)
 ![License](https://img.shields.io/badge/license-MIT-green)
 ![Status](https://img.shields.io/badge/status-early%20development-yellow)
 
@@ -127,6 +127,7 @@ Ferric runs `.mrc` scripts in its own Rust interpreter and `.py` scripts in Pyth
 | **Timers** | `/timer` with names, repetitions, intervals in seconds or milliseconds, and offline timers (`-o`). |
 | **Custom windows** | `/window` (`-c` to close, `-h` hidden), `/aline`, `echo @window`, `/clearall`, `$window`, and `$line`. A shown window appears in the server tree. |
 | **Files** | `/write` (`-c -i -d -a -l -s -w`), `/remove`, `/loadbuf`, `$read` with `$readn`, `$readini`, `$isfile`, and `$envvar`. |
+| **Play text files** | `/play [-aescpbnx q# m# f# rl# t#] [alias] [target|stop] <file> [delay]`. It queues a text file and plays it line by line to a channel or a nick, one request after the other (default delay 1000 ms; a blank line is a pause). `/play` with no parameters, or `/playctrl`, opens **Play Central** with the queue (Pause, Up, Down, Add, Stop, and `+`/`-` for the delay) and the **Add Play** dialog. Switches: `-n` notice, `-c` lines are commands, `-s` commands in the status window (works offline), `-a <alias>` lines go to `alias <target> <line>`, `-e` echo, `-p` priority, `-b` clipboard, `-r` random line, `-l#` only line #, `-f#` from line #, `-t<topic>` lines under `[topic]`, `-x` first line is text; `-q#` and `-m#` are read and ignored. `/play stop` clears the queue. Not supported: `=nick` (DCC chat) and `@windows` as targets. `$pnick` works in command lines. |
 | **Filter** | `/filter` from a window (channel, query, status or `@window`) or a file, to a window, a file, or an alias (`-k`); `-x` excludes matches. |
 | **Data** | Hash tables (`hmake`, `hadd`, `$hget`, …), regular expressions (`$regex`, `$regsub`, …), tokens, text, math, and time identifiers. |
 
@@ -134,6 +135,7 @@ Anything the interpreter does not know stops the script with a clear message in 
 
 > [!NOTE]
 > Like any script host, `/write`, `/remove` and `$read` work on any path your user account can reach. Only load scripts you trust.
+> `/play -c`, `-s` and `-a` run the lines of the file as commands. Play only files you trust.
 
 ---
 

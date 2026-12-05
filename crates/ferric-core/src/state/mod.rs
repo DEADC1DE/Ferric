@@ -1,3 +1,3 @@
 pub mod manager;
 
-pub use manager::{AppState, BufferState, ChannelUser, ChatMessage, MessageEvent, NetworkState};
+pub use manager::{AppState, BufferState, ChannelUser, ChatMessage, IrcPrefs, MessageEvent, NetworkState};

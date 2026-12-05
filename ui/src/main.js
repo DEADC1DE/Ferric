@@ -11,6 +11,8 @@ import { icons } from "./icons.js";
 import { openChannelCentral, closeChannelCentral, refreshChannelCentral, redrawChannelCentral, channelCentralTarget } from "./channelCentral.js";
 import { initScriptDialog, isScriptDialogOpen, getOpenScriptDialogTarget, refreshOpenScriptDialog, closeOpenScriptDialog } from "./scriptDialog.js";
 import { openServerManager, closeServerManager, isServerManagerOpen, renderServerManager } from "./serverManager.js";
+import { openPlayCentral } from "./playCentral.js";
+import { wantsClipboard } from "./playArgs.js";
 import { parseServerArgs, buildServerTarget, applyServerOverrides } from "./serverCommand.js";
 import { completeNick } from "./nickCompletion.js";
 import {
@@ -1606,6 +1608,11 @@ function runQueryFollowUps() {
     const syncedNet = state.networks[job.network];
     if (!syncedNet?.buffers[job.key]) continue;
     if (job.opened) {
+      // Options > IRC "WHOIS on query": the new query's nick is looked up once, when it opens.
+      // The answer goes to status (or the active window, see showActiveWhois).
+      if (appOptions.queryWhoisOnOpen && isTauri && validIrcToken(job.sender)) {
+        void invoke("send_raw", { network: job.network, raw: `WHOIS ${job.sender}` }).catch((err) => console.warn("WHOIS on query failed:", err));
+      }
       // activateBuffer focuses the chat input; text already typed there is kept.
       activateBuffer(job.network, job.sender);
       if (!job.notified) notifyQuery = true;
@@ -1790,6 +1797,19 @@ function syncFromBackend() {
   return syncRunning;
 }
 
+
+// The server notices in `messages` newer than `scanned`, oldest first. Walks back from the newest
+// line and stops at the first one already read, so a long log costs little per sync.
+function newWhoisNotices(messages, scanned) {
+  const out = [];
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const msg = messages[i];
+    if (msg.local || msg.id <= 0) continue;
+    if (msg.id <= scanned) break;
+    if (msg.sender === "*" && msg.text) out.push(msg);
+  }
+  return out.reverse();
+}
 
 // WHOIS lines as the backend writes them (client.rs whois_line). One pattern per shape, so a
 // status line such as "Alice is on channel: #x" is not read as an address.
@@ -2063,27 +2083,25 @@ async function syncOnce() {
     state.networks = networks;
     state.networkPrefix = backendState.network_prefix && typeof backendState.network_prefix === "object" ? backendState.network_prefix : {};
 
-    // WHOIS answers arrive in the status window as server notices (sender "*"). Each message is read once.
+    // WHOIS answers arrive as server notices (sender "*"), in the status window or, with "show whois
+    // in active window", in the active one. Each message is read once.
     const scanNet = state.active_network;
-    const statusMessages = state.networks[scanNet]?.buffers?.status?.messages;
-    if (statusMessages && statusMessages.length > 0) {
-      let scanned = whoisScannedByNet.get(scanNet) || 0;
-      let startIdx = 0;
-      for (let i = statusMessages.length - 1; i >= 0; i--) {
-        const msg = statusMessages[i];
-        if (msg.local || msg.id <= 0) continue;
-        if (msg.id <= scanned) {
-          startIdx = i + 1;
-          break;
-        }
+    const scanState = state.networks[scanNet];
+    if (scanState) {
+      const scanned = whoisScannedByNet.get(scanNet) || 0;
+      const lists = [scanState.buffers?.status?.messages];
+      if (scanState.active_buffer !== "status") lists.push(scanState.buffers?.[scanState.active_buffer]?.messages);
+      const fresh = [];
+      for (const list of lists) {
+        if (list) fresh.push(...newWhoisNotices(list, scanned));
       }
-      for (let i = startIdx; i < statusMessages.length; i++) {
-        const msg = statusMessages[i];
-        if (msg.local || msg.id <= 0 || msg.id <= scanned) continue;
-        scanned = msg.id;
-        if (msg.sender === "*" && msg.text) inspectForWhois(msg.text);
+      fresh.sort((a, b) => a.id - b.id);
+      let newest = scanned;
+      for (const msg of fresh) {
+        newest = msg.id;
+        inspectForWhois(msg.text);
       }
-      if (scanNet) whoisScannedByNet.set(scanNet, scanned);
+      if (newest > scanned) whoisScannedByNet.set(scanNet, newest);
     }
     if (networkIds.length === 0) {
       state.active_network = null;
@@ -2135,12 +2153,19 @@ function isLogFindOpen() {
   return Boolean(bar && !bar.hidden);
 }
 
+function clearLogFindHighlights() {
+  CSS.highlights?.delete("log-find");
+  CSS.highlights?.delete("log-find-current");
+  for (const row of logWin.rows) {
+    row.el.classList.remove("is-find-match", "is-find-current");
+  }
+}
+
 function closeLogFind() {
   const bar = document.getElementById("log-find");
   if (!bar || bar.hidden) return false;
   bar.hidden = true;
-  CSS.highlights?.delete("log-find");
-  CSS.highlights?.delete("log-find-current");
+  clearLogFindHighlights();
   return true;
 }
 
@@ -2204,18 +2229,37 @@ function logFindMatches(query, pattern, msgs) {
   return out;
 }
 
-// Ranges of the hits in the text nodes of one row, in order.
+// Ranges of the hits across the row's full rendered text, mapped back to DOM text nodes.
 function logFindRanges(el, query, pattern) {
-  const ranges = [];
+  const segments = [];
+  let fullText = "";
   const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
   let node;
   while ((node = walker.nextNode())) {
-    for (const [at, end] of logFindHits(node.nodeValue || "", query, pattern)) {
-      const range = document.createRange();
-      range.setStart(node, at);
-      range.setEnd(node, end);
-      ranges.push(range);
+    const val = node.nodeValue || "";
+    if (!val) continue;
+    const start = fullText.length;
+    fullText += val;
+    segments.push({ node, start, end: fullText.length });
+  }
+  if (!segments.length) return [];
+  const ranges = [];
+  for (const [at, end] of logFindHits(fullText, query, pattern)) {
+    if (end <= at) continue;
+    let sSeg = null;
+    let eSeg = null;
+    for (const seg of segments) {
+      if (!sSeg && at < seg.end) sSeg = seg;
+      if (end <= seg.end) {
+        eSeg = seg;
+        break;
+      }
     }
+    if (!sSeg || !eSeg) continue;
+    const range = document.createRange();
+    range.setStart(sSeg.node, at - sSeg.start);
+    range.setEnd(eSeg.node, end - eSeg.start);
+    ranges.push(range);
   }
   return ranges;
 }
@@ -2227,9 +2271,11 @@ function revealLogIndex(log, idx) {
   if (!offsets || !buf || idx + 1 >= offsets.length) return;
   const top = offsets[idx];
   const bottom = offsets[idx + 1];
-  if (top >= log.scrollTop && bottom <= log.scrollTop + log.clientHeight) return;
+  const inView = top >= log.scrollTop && bottom <= log.scrollTop + log.clientHeight;
+  const inDom = idx >= logWin.lo && idx < logWin.hi;
+  if (inView && inDom) return;
   log.scrollTop = Math.max(0, top - log.clientHeight / 3);
-  syncLogWindow(log, buf.messages, logWin.key);
+  syncLogWindow(log, buf.messages, logWin.key, { anchorIdx: idx });
 }
 
 function refreshLogFind(resetIndex, reveal = true) {
@@ -2256,16 +2302,21 @@ function refreshLogFind(resetIndex, reveal = true) {
   if (reveal && cur) revealLogIndex(log, cur.idx);
 
   // Highlights are drawn for the rows in the DOM; the current one is the same occurrence in its row.
-  if (!CSS.highlights || typeof Highlight === "undefined") return;
   const curSig = cur && logWin.sigs[cur.idx] !== undefined ? logWin.sigs[cur.idx] : null;
   const occurrence = cur ? matches.slice(0, logFind.index).filter((m) => m.idx === cur.idx).length : 0;
+  const matchSigs = new Set(matches.map((m) => logWin.sigs[m.idx]).filter((s) => s !== undefined));
   const all = [];
   let current = null;
   for (const row of logWin.rows) {
-    const ranges = query && pattern !== false ? logFindRanges(row.el, query, pattern) : [];
+    const isMatch = matchSigs.has(row.sig);
+    const isCurrent = curSig !== null && row.sig === curSig;
+    row.el.classList.toggle("is-find-match", isMatch && !isCurrent);
+    row.el.classList.toggle("is-find-current", isCurrent);
+    const ranges = query && pattern !== false && isMatch ? logFindRanges(row.el, query, pattern) : [];
     all.push(...ranges);
-    if (curSig !== null && row.sig === curSig && ranges[occurrence]) current = ranges[occurrence];
+    if (isCurrent) current = ranges[occurrence] || ranges[0] || null;
   }
+  if (!CSS.highlights || typeof Highlight === "undefined") return;
   CSS.highlights.set("log-find", new Highlight(...all.filter((r) => r !== current)));
   CSS.highlights.set("log-find-current", new Highlight(...(current ? [current] : [])));
 }
@@ -2436,6 +2487,11 @@ function render() {
       caller: renderCaller,
       sidebarMs: tSide1 - tSide0,
       msgsMs: tMsg1 - tMsg0,
+      prepMs: logPhaseMs.prep,
+      rowsMs: logPhaseMs.rows,
+      measureMs: logPhaseMs.measure,
+      tailMs: logPhaseMs.tail,
+      freshRows: logPhaseMs.fresh,
       nicklistMs: tNick1 - tNick0,
       rows: logEl ? logEl.querySelectorAll(":scope > [data-msg-id]").length : 0,
       messages: activeBuf?.messages?.length ?? 0,
@@ -2757,22 +2813,33 @@ function renderLogRows(msgs, sigs, from, to) {
   return [...tpl.content.children].map((el, k) => ({ el, sig: sigs[idx[k]], fresh: true }));
 }
 
+// Time of the last syncLogWindow, in parts (telemetry, /PERF line 9): prep = reads and window math
+// before the new rows, rows = building and inserting them, measure = reading their heights (forced layout),
+// tail = spacer and scroll writes after that. fresh = rows built in this sync.
+const logPhaseMs = { prep: 0, rows: 0, measure: 0, tail: 0, fresh: 0 };
+
 // Brings the rows in the DOM to the window the view needs and the spacers to the rest. `stick` puts the
 // view at the newest message; otherwise the message at the top of the view stays where it was, even
 // when older messages go in above it or the scrollback drops some. `full` redraws every row.
-function syncLogWindow(log, msgs, bufKey, { stick = false, full = false } = {}) {
+function syncLogWindow(log, msgs, bufKey, { stick = false, full = false, anchorIdx = null } = {}) {
+  const tPrep0 = performance.now();
   const n = msgs.length;
   const switched = logWin.key !== bufKey;
 
   // The anchor is a row that is in the DOM, so the rows on screen do not move when the window changes.
   // Where the view starts above or below the rows in the DOM, the first or last of them is the anchor.
+  // When jumping to a specific row (anchorIdx), anchor on that row instead of the previous viewport.
   const oldOffsets = logWin.offsets;
   const oldTop = log.scrollTop;
   let anchorSig = null;
   let anchorRel = 0;
-  if (!stick && !switched && oldOffsets && logWin.rows.length > 0) {
-    let a = rowAt(oldOffsets, oldTop);
-    a = Math.min(Math.max(a, logWin.rows[0].idx), logWin.rows[logWin.rows.length - 1].idx);
+  if (!stick && !switched && oldOffsets && (anchorIdx !== null || logWin.rows.length > 0)) {
+    let a = anchorIdx !== null ? anchorIdx : rowAt(oldOffsets, oldTop);
+    if (anchorIdx === null) {
+      a = Math.min(Math.max(a, logWin.rows[0].idx), logWin.rows[logWin.rows.length - 1].idx);
+    } else {
+      a = Math.min(Math.max(a, 0), logWin.sigs.length - 1);
+    }
     anchorSig = logWin.sigs[a] ?? null;
     anchorRel = oldTop - oldOffsets[a];
   }
@@ -2840,6 +2907,8 @@ function syncLogWindow(log, msgs, bufKey, { stick = false, full = false } = {}) 
   }
 
   // New rows: the part of the window before the kept rows, and the part after them.
+  logPhaseMs.prep = performance.now() - tPrep0;
+  const tRows0 = performance.now();
   let rows;
   if (keep.length === 0) {
     const fresh = renderLogRows(msgs, sigs, lo, hi);
@@ -2864,8 +2933,10 @@ function syncLogWindow(log, msgs, bufKey, { stick = false, full = false } = {}) 
     }
     rows = [...before, ...keep, ...after];
   }
+  logPhaseMs.rows = performance.now() - tRows0;
 
   // Heights of the new rows are read now, once, and the offsets follow them.
+  const tMeasure0 = performance.now();
   let changed = false;
   for (const row of rows) {
     if (!row.fresh) continue;
@@ -2878,6 +2949,9 @@ function syncLogWindow(log, msgs, bufKey, { stick = false, full = false } = {}) 
     }
   }
   if (changed) offsets = buildOffsets(heights);
+  logPhaseMs.measure = performance.now() - tMeasure0;
+  logPhaseMs.fresh = rows.filter((row) => row.fresh).length;
+  const tTail0 = performance.now();
 
   logWin.top.style.height = `${offsets[lo]}px`;
   logWin.bottom.style.height = `${offsets[n] - offsets[hi]}px`;
@@ -2890,9 +2964,12 @@ function syncLogWindow(log, msgs, bufKey, { stick = false, full = false } = {}) 
 
   if (stick) {
     log.scrollTop = log.scrollHeight;
+  } else if (anchorIdx !== null && newIdx >= 0) {
+    log.scrollTop = Math.max(0, offsets[newIdx] - log.clientHeight / 3);
   } else {
     log.scrollTop = newIdx >= 0 ? offsets[newIdx] + anchorRel : Math.min(oldTop, offsets[n]);
   }
+  logPhaseMs.tail = performance.now() - tTail0;
 }
 
 // Scrolling into the edge of the window brings the next rows in, and drops the far ones.
@@ -2907,7 +2984,10 @@ function onLogScroll() {
   const half = Math.max(LOG_MIN_OVERSCAN_PX, viewport) / 2;
   const needAbove = logWin.lo > 0 && top - half < logWin.offsets[logWin.lo];
   const needBelow = logWin.hi < n && top + viewport + half > logWin.offsets[logWin.hi];
-  if (needAbove || needBelow) syncLogWindow(log, buf.messages, logWin.key);
+  if (needAbove || needBelow) {
+    syncLogWindow(log, buf.messages, logWin.key);
+    if (isLogFindOpen()) refreshLogFind(false, false);
+  }
 }
 
 function observeLogOnce(log) {
@@ -3055,6 +3135,12 @@ function logClockKey() {
 function updateMessages(activeBuf, wasAtBottom = true) {
   const log = document.getElementById("messages-log");
   if (!log) return false;
+  // Parts of this update only: a call that does not sync leaves them at zero.
+  logPhaseMs.prep = 0;
+  logPhaseMs.rows = 0;
+  logPhaseMs.measure = 0;
+  logPhaseMs.tail = 0;
+  logPhaseMs.fresh = 0;
 
   if (!activeBuf || !activeBuf.messages) {
     const hasNetworks = state.networks && Object.keys(state.networks).length > 0;
@@ -3197,7 +3283,7 @@ function eventText(msg) {
 function renderMessageRow(msg, meta) {
   const nickColor = meta ? meta.nickColor : senderColor(msg.sender);
   const modePrefix = meta ? meta.modePrefix : (senderUser(msg.sender)?.prefix || "");
-  const fmtKey = typeof appOptions !== "undefined" ? `${appOptions.timestampEvents ? 1 : 0}:${appOptions.timestampFormat}:${appOptions.prefixShowModes ? 1 : 0}:${appOptions.fishMarkOut ? 1 : 0}:${appOptions.fishMarkStyle || 2}` : "";
+  const fmtKey = typeof appOptions !== "undefined" ? `${appOptions.timestampEvents ? 1 : 0}:${appOptions.timestampFormat}:${appOptions.prefixShowModes ? 1 : 0}:${appOptions.prefixOwnMessages === false ? 0 : 1}:${appOptions.fishMarkOut ? 1 : 0}:${appOptions.fishMarkStyle || 2}` : "";
   const cacheKey = `${getLanguage()}|${msg.id}|${msg.timestamp}|${msg.from_log ? 1 : 0}|${fmtKey}|${msg.sender}|${msg.is_notice ? 1 : 0}${msg.is_action ? 1 : 0}${msg.is_highlight ? 1 : 0}|${msg.spans ? msg.spans.length : 0}|${nickColor}|${modePrefix}|${state.nickColors ? 1 : 0}|${state.networks[state.active_network]?.nick || ""}|${state.networks[state.active_network]?.active_buffer || ""}`;
   const hit = rowHtmlCache.get(cacheKey);
   if (hit !== undefined) return hit;
@@ -3243,7 +3329,11 @@ function buildMessageRow(msg, nickColor, modePrefix) {
     const showModes = typeof appOptions === "undefined" || appOptions.prefixShowModes !== false;
     const prefix = showModes ? modePrefix : "";
     const finalNickColor = isOwn ? "var(--col-own)" : (state.nickColors ? nickColor : "var(--col-normal)");
-    lead = `<span class="msg-sender" data-nick="${escapeHtml(msg.sender)}" style="color: ${escapeHtml(finalNickColor)}">(${escapeHtml(prefix)}${escapeHtml(msg.sender)})</span> `;
+    // Options > IRC "Prefix own messages": off, our own lines carry no nick in front.
+    const hideOwnPrefix = isOwn && appOptions.prefixOwnMessages === false;
+    if (!hideOwnPrefix) {
+      lead = `<span class="msg-sender" data-nick="${escapeHtml(msg.sender)}" style="color: ${escapeHtml(finalNickColor)}">(${escapeHtml(prefix)}${escapeHtml(msg.sender)})</span> `;
+    }
   }
 
   const timeSpan = time ? `<span class="msg-time">${parseIrcToHtml(time)}</span> ` : "";
@@ -3787,7 +3877,7 @@ async function handleUserInput(text) {
         pushStatusNotice(net.id, `8. [Longest tasks] ${tasks.length ? tasks.join("; ") : "none"}`, net.active_buffer);
         const slowRender = fp.slowestRender;
         const slowRenderText = slowRender
-          ? `${slowRender.ms.toFixed(1)}ms after ${slowRender.caller} (sidebar ${slowRender.sidebarMs.toFixed(1)}ms, msgs ${slowRender.msgsMs.toFixed(1)}ms, nicklist ${slowRender.nicklistMs.toFixed(1)}ms, other ${(slowRender.ms - slowRender.sidebarMs - slowRender.msgsMs - slowRender.nicklistMs).toFixed(1)}ms; rows ${slowRender.rows} of ${slowRender.messages} messages; selection ${slowRender.selection ? "yes" : "no"})`
+          ? `${slowRender.ms.toFixed(1)}ms after ${slowRender.caller} (sidebar ${slowRender.sidebarMs.toFixed(1)}ms, msgs ${slowRender.msgsMs.toFixed(1)}ms (prep ${slowRender.prepMs.toFixed(1)}ms, rows ${slowRender.rowsMs.toFixed(1)}ms, measure ${slowRender.measureMs.toFixed(1)}ms, tail ${slowRender.tailMs.toFixed(1)}ms, ${slowRender.freshRows} new rows), nicklist ${slowRender.nicklistMs.toFixed(1)}ms, other ${(slowRender.ms - slowRender.sidebarMs - slowRender.msgsMs - slowRender.nicklistMs).toFixed(1)}ms; rows ${slowRender.rows} of ${slowRender.messages} messages; selection ${slowRender.selection ? "yes" : "no"})`
           : "none yet";
         pushStatusNotice(net.id, `9. [Slowest render] ${slowRenderText}`, net.active_buffer);
         render();
@@ -3801,6 +3891,17 @@ async function handleUserInput(text) {
       case "ABOOK":
       case "ADDRESS": {
         openAddressBookModal("users");
+        break;
+      }
+      case "PLAYCTRL": {
+        openPlayCentralWindow();
+        break;
+      }
+      case "PLAY": {
+        // /play with no parameters opens the play dialog; otherwise it queues a file.
+        const playArgs = args.filter(Boolean);
+        if (!playArgs.length) openPlayCentralWindow();
+        else await runPlayCommand(playArgs);
         break;
       }
       case "CTCP": {
@@ -3928,7 +4029,8 @@ async function handleUserInput(text) {
         const reason = (named ? args.slice(1) : args).join(" ");
         if (chan && isTauri) {
           await invoke("send_raw", { network: net.id, raw: reason ? `PART ${chan} :${reason}` : `PART ${chan}` });
-          await closeBuffer(net.id, chan);
+          // Options > IRC "Keep channels open on part": the window stays, with its log.
+          if (!appOptions.channelKeepOpenOnPart) await closeBuffer(net.id, chan);
           await syncFromBackend();
         }
         break;
@@ -5292,6 +5394,39 @@ function openColorsModal() {
   openColorsDialog();
 }
 
+// Runs `/play <args>` in the active window. For -b the clipboard text is handed to the app first.
+async function runPlayCommand(args) {
+  const net = state.networks[state.active_network];
+  if (!net || !isTauri) return;
+  if (wantsClipboard(args)) {
+    let text = "";
+    try {
+      text = await navigator.clipboard.readText();
+    } catch {
+      text = "";
+    }
+    if (!text) {
+      pushStatusNotice(net.id, t("play.noClipboard"), net.active_buffer);
+      return;
+    }
+    await invoke("play_set_clipboard", { text });
+  }
+  const result = await invoke("run_script_alias", { name: "play", args, network: net.id, buffer: net.active_buffer });
+  if (result) await syncFromBackend();
+}
+
+// Play Central: /play without parameters and /playctrl.
+function openPlayCentralWindow() {
+  openPlayCentral({
+    invoke: (name, payload) => (isTauri ? invoke(name, payload) : Promise.resolve(undefined)),
+    runPlay: (args) => runPlayCommand(args),
+    targets: () => {
+      const net = state.networks[state.active_network];
+      return net ? Object.values(net.buffers).map((b) => b.name).filter((n) => n.toLowerCase() !== "status") : [];
+    },
+  });
+}
+
 function openAddressBookModal(tab, nick) {
   closeSideDialogs();
   if (isColorsModalOpen()) closeColorsModal();
@@ -5377,10 +5512,9 @@ const DEFAULT_APP_OPTIONS = {
   // IRC
   prefixOwnMessages: true,
   prefixShowModes: true,
-  queryMinimize: true,
-  queryNotifyNicks: true,
-  queryWhoisOnOpen: true,
+  queryWhoisOnOpen: false,
   queryAutoKeyx: true,
+  queryFocusOnOpen: true,
   fishPlainPrefix: "+p ",
   fishEncryptOutgoing: true,
   fishDecryptIncoming: true,
@@ -5392,18 +5526,16 @@ const DEFAULT_APP_OPTIONS = {
   fishMarkStyle: 2,
   fishNickTrack: false,
   fishSetIpOnConnect: false,
-  querySingleWindow: false,
-  queryCopyMessages: true,
-  channelAutoJoinOnInvite: true,
+  channelAutoJoinOnInvite: false,
   channelRejoinWhenKicked: false,
   channelRejoinOnConnect: false,
-  channelKeepOpenOnKickQuit: false,
+  channelKeepOpenOnKickQuit: true,
   channelKeepOpenOnPart: false,
   showActiveAway: false,
-  showActiveNotice: true,
-  showActiveCtcp: true,
+  showActiveNotice: false,
+  showActiveCtcp: false,
   showActiveQuery: false,
-  showActiveInvite: true,
+  showActiveInvite: false,
   showActiveWhois: false,
 
   // IRC > Options
@@ -5513,13 +5645,34 @@ function withoutSecrets(opts) {
 
 const textSetting = (value, max, fallback = "") => (typeof value === "string" ? value.slice(0, max) : fallback);
 
+// The Options > IRC switches whose defaults changed to today's behaviour in version 3. A value saved
+// before version 3 is reset to the default once (see readAppOptions).
+const IRC_SWITCHES_RESET_IN_V3 = [
+  "queryWhoisOnOpen",
+  "channelAutoJoinOnInvite",
+  "channelKeepOpenOnKickQuit",
+  "showActiveNotice",
+  "showActiveCtcp",
+  "showActiveInvite",
+];
+
+// Options > IRC switches taken off the Options page: nothing in Ferric reads them. A saved file that
+// still holds them loads without them, and the next save does not write them back.
+const IRC_SWITCHES_REMOVED = ["queryMinimize", "querySingleWindow", "queryNotifyNicks", "queryCopyMessages"];
+
 function readAppOptions() {
   const saved = readJsonSetting(OPTIONS_STORAGE_KEY);
   const opts = { ...DEFAULT_APP_OPTIONS, ...saved };
   // Before version 2 "Connect on startup" was saved but never applied, so an old saved value was no
   // choice: the default applies once. From then on the saved value counts.
   if ((saved?.optionsVersion ?? 1) < 2) opts.connectOnStartup = DEFAULT_APP_OPTIONS.connectOnStartup;
-  opts.optionsVersion = 2;
+  // Before version 3 these Options > IRC switches were saved but read nowhere, so a stored value was
+  // no choice: the new defaults apply once. From then on the saved value counts.
+  if ((saved?.optionsVersion ?? 1) < 3) {
+    for (const key of IRC_SWITCHES_RESET_IN_V3) opts[key] = DEFAULT_APP_OPTIONS[key];
+  }
+  for (const key of IRC_SWITCHES_REMOVED) delete opts[key];
+  opts.optionsVersion = 3;
   // The old default without milliseconds moves to the new one.
   if (opts.timestampFormat === "[HH:nn:ss]") opts.timestampFormat = DEFAULT_APP_OPTIONS.timestampFormat;
   if (!opts.rssUrls || opts.rssUrls.includes("tagesschau.de") || opts.rssUrls.includes("nytimes.com")) {
@@ -5602,6 +5755,8 @@ function saveAppOptions(opts) {
   void applySelfSignedSetting();
   void applyPythonSettings();
   void applyQueryAutoKeyxSetting();
+  void applyQueryFocusOnOpenSetting();
+  void applyIrcPrefs();
   void applyFishPrefs();
   void applyMinimizeToTraySetting();
   clearRowCaches();
@@ -5645,12 +5800,44 @@ async function applyFishPrefs() {
   }
 }
 
+// Options > IRC switches the backend acts on: invite join, rejoins, keep-open, show in active.
+async function applyIrcPrefs() {
+  if (!isTauri) return;
+  try {
+    await invoke("set_irc_prefs", {
+      prefs: {
+        autoJoinOnInvite: appOptions.channelAutoJoinOnInvite !== false,
+        rejoinWhenKicked: !!appOptions.channelRejoinWhenKicked,
+        rejoinOnConnect: !!appOptions.channelRejoinOnConnect,
+        keepOpenOnKickQuit: !!appOptions.channelKeepOpenOnKickQuit,
+        showActiveAway: !!appOptions.showActiveAway,
+        showActiveCtcp: !!appOptions.showActiveCtcp,
+        showActiveInvite: !!appOptions.showActiveInvite,
+        showActiveNotice: !!appOptions.showActiveNotice,
+        showActiveQuery: !!appOptions.showActiveQuery,
+        showActiveWhois: !!appOptions.showActiveWhois,
+      },
+    });
+  } catch (err) {
+    console.warn("set_irc_prefs failed:", err);
+  }
+}
+
 async function applyQueryAutoKeyxSetting() {
   if (!isTauri) return;
   try {
     await invoke("set_query_auto_keyx", { value: appOptions.queryAutoKeyx !== false });
   } catch (err) {
     console.warn("set_query_auto_keyx failed:", err);
+  }
+}
+
+async function applyQueryFocusOnOpenSetting() {
+  if (!isTauri) return;
+  try {
+    await invoke("set_query_focus_on_open", { value: appOptions.queryFocusOnOpen !== false });
+  } catch (err) {
+    console.warn("set_query_focus_on_open failed:", err);
   }
 }
 
@@ -6290,12 +6477,9 @@ function renderOptionsPage() {
         </div>
         <div class="options-scroll-section">
           <div class="options-scroll-title">${t("opt.queryColon")}</div>
-          <label class="options-toggle"><input type="checkbox" data-opt="queryMinimize" ${p.queryMinimize ? "checked" : ""} /> ${t("opt.minimizeWindow")}</label>
-          <label class="options-toggle"><input type="checkbox" data-opt="queryNotifyNicks" ${p.queryNotifyNicks ? "checked" : ""} /> ${t("opt.notifyNicknames")}</label>
           <label class="options-toggle"><input type="checkbox" data-opt="queryWhoisOnOpen" ${p.queryWhoisOnOpen ? "checked" : ""} /> ${t("opt.whoisOnOpen")}</label>
           <label class="options-toggle"><input type="checkbox" data-opt="queryAutoKeyx" ${p.queryAutoKeyx !== false ? "checked" : ""} /> ${t("opt.dh1080KeyExchangeOnOpen")}</label>
-          <label class="options-toggle"><input type="checkbox" data-opt="querySingleWindow" ${p.querySingleWindow ? "checked" : ""} /> ${t("opt.singleMessageWindow")}</label>
-          <label class="options-toggle"><input type="checkbox" data-opt="queryCopyMessages" ${p.queryCopyMessages ? "checked" : ""} /> ${t("opt.copyMessages")}</label>
+          <label class="options-toggle"><input type="checkbox" data-opt="queryFocusOnOpen" ${p.queryFocusOnOpen !== false ? "checked" : ""} /> ${t("opt.focusQueryOnOpen")}</label>
         </div>
         <div class="options-scroll-section">
           <div class="options-scroll-title">${t("opt.channelColon")}</div>
@@ -7683,6 +7867,8 @@ async function initTauri() {
       await applySelfSignedSetting();
       await applyPythonSettings();
       await applyQueryAutoKeyxSetting();
+      await applyQueryFocusOnOpenSetting();
+      await applyIrcPrefs();
       await applyFishPrefs();
       await applyMinimizeToTraySetting();
 
