@@ -636,8 +636,11 @@ test("connect all reports the networks it started, the ones already running and 
   await expect(page.locator("#messages-log")).toContainText(/Connect all: 0 started, 0 already connected, 1 already connecting, 1 disabled\.|Alle verbinden: 0 gestartet, 0 schon verbunden, 1 verbinden gerade, 1 deaktiviert\./);
 });
 
-async function setSavedOptions(page, saved) {
-  await page.addInitScript((opts) => localStorage.setItem("ferric-options", JSON.stringify(opts)), saved);
+// Saved options as the current version writes them. `version: null` saves without an optionsVersion,
+// as a build from before the version existed did.
+async function setSavedOptions(page, saved, { version = 3 } = {}) {
+  const opts = version === null ? { ...saved } : { optionsVersion: version, ...saved };
+  await page.addInitScript((value) => localStorage.setItem("ferric-options", JSON.stringify(value)), opts);
 }
 
 test("Options > IRC switches are sent to the backend, with the saved values", async ({ page }) => {
@@ -646,20 +649,38 @@ test("Options > IRC switches are sent to the backend, with the saved values", as
   const calls = await page.evaluate(() => window.__testTauri.calls.filter((c) => c.cmd === "set_irc_prefs"));
   expect(calls.length).toBeGreaterThan(0);
   expect(calls.at(-1).args.prefs).toEqual({
-    autoJoinOnInvite: true,
+    autoJoinOnInvite: false,
     rejoinWhenKicked: false,
     rejoinOnConnect: true,
-    keepOpenOnKickQuit: false,
+    keepOpenOnKickQuit: true,
     showActiveAway: false,
-    showActiveCtcp: true,
-    showActiveInvite: true,
-    showActiveNotice: true,
+    showActiveCtcp: false,
+    showActiveInvite: false,
+    showActiveNotice: false,
     showActiveQuery: false,
     showActiveWhois: true,
   });
 });
 
-test("WHOIS on query looks up a nick when its query opens, unless the option is off", async ({ page }) => {
+test("an options file saved before version 3 takes the new IRC defaults once, and a later choice counts", async ({ page }) => {
+  // No optionsVersion: saved by an older build, where these switches did nothing.
+  await setSavedOptions(page, { queryWhoisOnOpen: true, channelKeepOpenOnKickQuit: false, showActiveNotice: true }, { version: null });
+  await openTauriUi(page);
+  const prefs = await page.evaluate(() => window.__testTauri.calls.filter((c) => c.cmd === "set_irc_prefs").at(-1).args.prefs);
+  expect(prefs).toMatchObject({ keepOpenOnKickQuit: true, showActiveNotice: false, autoJoinOnInvite: false });
+  const raws = await page.evaluate(() => window.__testTauri.calls.filter((c) => c.cmd === "send_raw").map((c) => c.args.raw));
+  expect(raws.some((raw) => raw.startsWith("WHOIS"))).toBe(false);
+});
+
+test("a choice saved at version 3 is kept, not reset", async ({ page }) => {
+  await setSavedOptions(page, { channelKeepOpenOnKickQuit: false, showActiveCtcp: true });
+  await openTauriUi(page);
+  const prefs = await page.evaluate(() => window.__testTauri.calls.filter((c) => c.cmd === "set_irc_prefs").at(-1).args.prefs);
+  expect(prefs).toMatchObject({ keepOpenOnKickQuit: false, showActiveCtcp: true });
+});
+
+test("WHOIS on query looks up a nick when its query opens, when the option is on", async ({ page }) => {
+  await setSavedOptions(page, { queryWhoisOnOpen: true });
   await openTauriUi(page);
   await page.evaluate(() => {
     const { state, listeners } = window.__testTauri;

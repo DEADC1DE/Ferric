@@ -5400,7 +5400,7 @@ const DEFAULT_APP_OPTIONS = {
   prefixShowModes: true,
   queryMinimize: true,
   queryNotifyNicks: true,
-  queryWhoisOnOpen: true,
+  queryWhoisOnOpen: false,
   queryAutoKeyx: true,
   fishPlainPrefix: "+p ",
   fishEncryptOutgoing: true,
@@ -5415,16 +5415,16 @@ const DEFAULT_APP_OPTIONS = {
   fishSetIpOnConnect: false,
   querySingleWindow: false,
   queryCopyMessages: true,
-  channelAutoJoinOnInvite: true,
+  channelAutoJoinOnInvite: false,
   channelRejoinWhenKicked: false,
   channelRejoinOnConnect: false,
-  channelKeepOpenOnKickQuit: false,
+  channelKeepOpenOnKickQuit: true,
   channelKeepOpenOnPart: false,
   showActiveAway: false,
-  showActiveNotice: true,
-  showActiveCtcp: true,
+  showActiveNotice: false,
+  showActiveCtcp: false,
   showActiveQuery: false,
-  showActiveInvite: true,
+  showActiveInvite: false,
   showActiveWhois: false,
 
   // IRC > Options
@@ -5534,13 +5534,29 @@ function withoutSecrets(opts) {
 
 const textSetting = (value, max, fallback = "") => (typeof value === "string" ? value.slice(0, max) : fallback);
 
+// The Options > IRC switches whose defaults changed to today's behaviour in version 3. A value saved
+// before version 3 is reset to the default once (see readAppOptions).
+const IRC_SWITCHES_RESET_IN_V3 = [
+  "queryWhoisOnOpen",
+  "channelAutoJoinOnInvite",
+  "channelKeepOpenOnKickQuit",
+  "showActiveNotice",
+  "showActiveCtcp",
+  "showActiveInvite",
+];
+
 function readAppOptions() {
   const saved = readJsonSetting(OPTIONS_STORAGE_KEY);
   const opts = { ...DEFAULT_APP_OPTIONS, ...saved };
   // Before version 2 "Connect on startup" was saved but never applied, so an old saved value was no
   // choice: the default applies once. From then on the saved value counts.
   if ((saved?.optionsVersion ?? 1) < 2) opts.connectOnStartup = DEFAULT_APP_OPTIONS.connectOnStartup;
-  opts.optionsVersion = 2;
+  // Before version 3 these Options > IRC switches were saved but read nowhere, so a stored value was
+  // no choice: the new defaults apply once. From then on the saved value counts.
+  if ((saved?.optionsVersion ?? 1) < 3) {
+    for (const key of IRC_SWITCHES_RESET_IN_V3) opts[key] = DEFAULT_APP_OPTIONS[key];
+  }
+  opts.optionsVersion = 3;
   // The old default without milliseconds moves to the new one.
   if (opts.timestampFormat === "[HH:nn:ss]") opts.timestampFormat = DEFAULT_APP_OPTIONS.timestampFormat;
   if (!opts.rssUrls || opts.rssUrls.includes("tagesschau.de") || opts.rssUrls.includes("nytimes.com")) {
