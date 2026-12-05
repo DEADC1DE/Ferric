@@ -1263,6 +1263,8 @@ async fn run_client_loops<R, W>(
     let mut cap_enabled: std::collections::HashSet<String> = Default::default();
     let mut cap_ended = false;
     let mut sasl_active = false;
+    // Between 311 and 318: a 301 inside it belongs to the WHOIS, not to a message we sent.
+    let mut whois_open = false;
 
     let mut end_reason = "closed by remote".to_string();
     let mut first_line = true;
@@ -1399,6 +1401,15 @@ async fn run_client_loops<R, W>(
                     // WHOX reply, end of a WHO list, and MONITOR replies: shown as the server sent them.
                     let _ = event_tx.try_send(status_notice(&network, error_text(&msg)));
                 }
+                "INVITE" if invite_for_us(&msg.params, &own_nick.lock().map(|n| n.clone()).unwrap_or_default()) => {
+                    // An invite for us; invite-notify lines about others stay status lines below.
+                    let by = msg.prefix.as_ref().map(|p| p.nick.clone()).unwrap_or_else(|| "*".into());
+                    let _ = event_tx.try_send(IrcEvent::Invite {
+                        network: network.clone(),
+                        channel: msg.params[1].clone(),
+                        by,
+                    });
+                }
                 "AWAY" | "ACCOUNT" | "CHGHOST" | "SETNAME" | "INVITE" => {
                     // IRCv3 notifications about other users (away-notify, account-notify, chghost,
                     // setname, invite-notify), shown in the status window.
@@ -1482,24 +1493,23 @@ async fn run_client_loops<R, W>(
                     }
                 }
                 "301" | "311" | "312" | "313" | "317" | "319" | "330" => {
-                    // WHOIS answers go to the status window as server notices (sender "*"); the address
-                    // book reads them there.
+                    // WHOIS answers. The state puts them in the status window unless an option
+                    // routes them; the address book reads them there.
+                    if msg.command == "311" {
+                        whois_open = true;
+                    }
                     if let Some(text) = whois_line(&msg) {
-                        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64;
-                        let _ = event_tx.try_send(IrcEvent::Message {
-                            sender_address: None,
+                        let _ = event_tx.try_send(IrcEvent::Whois {
                             network: network.clone(),
-                            target: "status".into(),
-                            sender: "*".into(),
-                            spans: Vec::new(),
+                            nick: msg.params[1].clone(),
                             text,
-                            is_notice: true,
-                            is_action: false,
-                            is_encrypted: false,
-                            timestamp: now,
-                            sender_host: None,
+                            away_reply: msg.command == "301" && !whois_open,
                         });
                     }
+                }
+                "318" => {
+                    // End of WHOIS: not shown, as before.
+                    whois_open = false;
                 }
                 "005" => {
                     if let Some(types) = msg.params.iter().skip(1).find_map(|param| {
@@ -2096,6 +2106,50 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_invite_for_us_and_whois_answers_arrive_as_their_own_events() {
+        use tokio::io::AsyncWriteExt;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let (mut client, mut rx) = local_client(listener.local_addr().unwrap().port());
+        client.connect().await.unwrap();
+        let (mut socket, _) = listener.accept().await.unwrap();
+        let lines = concat!(
+            ":srv 001 tester :Welcome\r\n",
+            ":Alice!a@h INVITE tester :#Room\r\n",
+            ":Alice!a@h INVITE Bob #Other\r\n",
+            ":srv 301 tester Carol :gone fishing\r\n",
+            ":srv 311 tester Carol carol host * :Carol C\r\n",
+            ":srv 301 tester Carol :gone fishing\r\n",
+            ":srv 318 tester Carol :End of /WHOIS list\r\n",
+            ":srv NOTICE tester :done\r\n",
+        );
+        socket.write_all(lines.as_bytes()).await.unwrap();
+        let mut invites = Vec::new();
+        let mut whois = Vec::new();
+        let mut status = Vec::new();
+        loop {
+            match tokio::time::timeout(Duration::from_secs(5), rx.recv()).await {
+                Ok(Some(IrcEvent::Invite { channel, by, .. })) => invites.push((channel, by)),
+                Ok(Some(IrcEvent::Whois { nick, text, away_reply, .. })) => whois.push((nick, text, away_reply)),
+                Ok(Some(IrcEvent::Message { text, target, .. })) if target == "status" => status.push(text),
+                Ok(Some(IrcEvent::Message { text, .. })) if text == "done" => break,
+                Ok(Some(_)) => {}
+                other => panic!("connection ended early: {other:?}"),
+            }
+        }
+        assert_eq!(invites, vec![("#Room".to_string(), "Alice".to_string())]);
+        // An invite for someone else (invite-notify) stays a status line.
+        assert!(status.iter().any(|t| t == "Alice invites Bob to #Other"));
+        assert_eq!(
+            whois,
+            vec![
+                ("Carol".to_string(), "Carol is away: gone fishing".to_string(), true),
+                ("Carol".to_string(), "Carol [carol@host] Carol C".to_string(), false),
+                ("Carol".to_string(), "Carol is away: gone fishing".to_string(), false),
+            ]
+        );
+    }
+
+    #[tokio::test]
     async fn read_line_capped_limits_and_decodes() {
         let long = format!("{}\r\nnext\n", "x".repeat(MAX_READ_LINE * 3));
         let mut data = long.into_bytes();
@@ -2242,6 +2296,11 @@ fn capability_notice(command: &str, who: &str, params: &[String]) -> String {
         "INVITE" => format!("{who} invites {} to {}", arg(0), arg(1)),
         _ => format!("{who}: {command}"),
     }
+}
+
+/// An INVITE whose target is our own nick: `INVITE <nick> <channel>`.
+fn invite_for_us(params: &[String], own_nick: &str) -> bool {
+    params.len() >= 2 && !own_nick.is_empty() && params[0].eq_ignore_ascii_case(own_nick)
 }
 
 /// Milliseconds since the epoch for an IRCv3 server-time value (`YYYY-MM-DDThh:mm:ss[.sss]Z`).

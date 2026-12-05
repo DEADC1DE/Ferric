@@ -1608,6 +1608,11 @@ function runQueryFollowUps() {
     const syncedNet = state.networks[job.network];
     if (!syncedNet?.buffers[job.key]) continue;
     if (job.opened) {
+      // Options > IRC "WHOIS on query": the new query's nick is looked up once, when it opens.
+      // The answer goes to status (or the active window, see showActiveWhois).
+      if (appOptions.queryWhoisOnOpen && isTauri && validIrcToken(job.sender)) {
+        void invoke("send_raw", { network: job.network, raw: `WHOIS ${job.sender}` }).catch((err) => console.warn("WHOIS on query failed:", err));
+      }
       // activateBuffer focuses the chat input; text already typed there is kept.
       activateBuffer(job.network, job.sender);
       if (!job.notified) notifyQuery = true;
@@ -1792,6 +1797,19 @@ function syncFromBackend() {
   return syncRunning;
 }
 
+
+// The server notices in `messages` newer than `scanned`, oldest first. Walks back from the newest
+// line and stops at the first one already read, so a long log costs little per sync.
+function newWhoisNotices(messages, scanned) {
+  const out = [];
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const msg = messages[i];
+    if (msg.local || msg.id <= 0) continue;
+    if (msg.id <= scanned) break;
+    if (msg.sender === "*" && msg.text) out.push(msg);
+  }
+  return out.reverse();
+}
 
 // WHOIS lines as the backend writes them (client.rs whois_line). One pattern per shape, so a
 // status line such as "Alice is on channel: #x" is not read as an address.
@@ -2065,27 +2083,25 @@ async function syncOnce() {
     state.networks = networks;
     state.networkPrefix = backendState.network_prefix && typeof backendState.network_prefix === "object" ? backendState.network_prefix : {};
 
-    // WHOIS answers arrive in the status window as server notices (sender "*"). Each message is read once.
+    // WHOIS answers arrive as server notices (sender "*"), in the status window or, with "show whois
+    // in active window", in the active one. Each message is read once.
     const scanNet = state.active_network;
-    const statusMessages = state.networks[scanNet]?.buffers?.status?.messages;
-    if (statusMessages && statusMessages.length > 0) {
-      let scanned = whoisScannedByNet.get(scanNet) || 0;
-      let startIdx = 0;
-      for (let i = statusMessages.length - 1; i >= 0; i--) {
-        const msg = statusMessages[i];
-        if (msg.local || msg.id <= 0) continue;
-        if (msg.id <= scanned) {
-          startIdx = i + 1;
-          break;
-        }
+    const scanState = state.networks[scanNet];
+    if (scanState) {
+      const scanned = whoisScannedByNet.get(scanNet) || 0;
+      const lists = [scanState.buffers?.status?.messages];
+      if (scanState.active_buffer !== "status") lists.push(scanState.buffers?.[scanState.active_buffer]?.messages);
+      const fresh = [];
+      for (const list of lists) {
+        if (list) fresh.push(...newWhoisNotices(list, scanned));
       }
-      for (let i = startIdx; i < statusMessages.length; i++) {
-        const msg = statusMessages[i];
-        if (msg.local || msg.id <= 0 || msg.id <= scanned) continue;
-        scanned = msg.id;
-        if (msg.sender === "*" && msg.text) inspectForWhois(msg.text);
+      fresh.sort((a, b) => a.id - b.id);
+      let newest = scanned;
+      for (const msg of fresh) {
+        newest = msg.id;
+        inspectForWhois(msg.text);
       }
-      if (scanNet) whoisScannedByNet.set(scanNet, scanned);
+      if (newest > scanned) whoisScannedByNet.set(scanNet, newest);
     }
     if (networkIds.length === 0) {
       state.active_network = null;
@@ -3267,7 +3283,7 @@ function eventText(msg) {
 function renderMessageRow(msg, meta) {
   const nickColor = meta ? meta.nickColor : senderColor(msg.sender);
   const modePrefix = meta ? meta.modePrefix : (senderUser(msg.sender)?.prefix || "");
-  const fmtKey = typeof appOptions !== "undefined" ? `${appOptions.timestampEvents ? 1 : 0}:${appOptions.timestampFormat}:${appOptions.prefixShowModes ? 1 : 0}:${appOptions.fishMarkOut ? 1 : 0}:${appOptions.fishMarkStyle || 2}` : "";
+  const fmtKey = typeof appOptions !== "undefined" ? `${appOptions.timestampEvents ? 1 : 0}:${appOptions.timestampFormat}:${appOptions.prefixShowModes ? 1 : 0}:${appOptions.prefixOwnMessages === false ? 0 : 1}:${appOptions.fishMarkOut ? 1 : 0}:${appOptions.fishMarkStyle || 2}` : "";
   const cacheKey = `${getLanguage()}|${msg.id}|${msg.timestamp}|${msg.from_log ? 1 : 0}|${fmtKey}|${msg.sender}|${msg.is_notice ? 1 : 0}${msg.is_action ? 1 : 0}${msg.is_highlight ? 1 : 0}|${msg.spans ? msg.spans.length : 0}|${nickColor}|${modePrefix}|${state.nickColors ? 1 : 0}|${state.networks[state.active_network]?.nick || ""}|${state.networks[state.active_network]?.active_buffer || ""}`;
   const hit = rowHtmlCache.get(cacheKey);
   if (hit !== undefined) return hit;
@@ -3313,7 +3329,11 @@ function buildMessageRow(msg, nickColor, modePrefix) {
     const showModes = typeof appOptions === "undefined" || appOptions.prefixShowModes !== false;
     const prefix = showModes ? modePrefix : "";
     const finalNickColor = isOwn ? "var(--col-own)" : (state.nickColors ? nickColor : "var(--col-normal)");
-    lead = `<span class="msg-sender" data-nick="${escapeHtml(msg.sender)}" style="color: ${escapeHtml(finalNickColor)}">(${escapeHtml(prefix)}${escapeHtml(msg.sender)})</span> `;
+    // Options > IRC "Prefix own messages": off, our own lines carry no nick in front.
+    const hideOwnPrefix = isOwn && appOptions.prefixOwnMessages === false;
+    if (!hideOwnPrefix) {
+      lead = `<span class="msg-sender" data-nick="${escapeHtml(msg.sender)}" style="color: ${escapeHtml(finalNickColor)}">(${escapeHtml(prefix)}${escapeHtml(msg.sender)})</span> `;
+    }
   }
 
   const timeSpan = time ? `<span class="msg-time">${parseIrcToHtml(time)}</span> ` : "";
@@ -4009,7 +4029,8 @@ async function handleUserInput(text) {
         const reason = (named ? args.slice(1) : args).join(" ");
         if (chan && isTauri) {
           await invoke("send_raw", { network: net.id, raw: reason ? `PART ${chan} :${reason}` : `PART ${chan}` });
-          await closeBuffer(net.id, chan);
+          // Options > IRC "Keep channels open on part": the window stays, with its log.
+          if (!appOptions.channelKeepOpenOnPart) await closeBuffer(net.id, chan);
           await syncFromBackend();
         }
         break;
@@ -5491,9 +5512,7 @@ const DEFAULT_APP_OPTIONS = {
   // IRC
   prefixOwnMessages: true,
   prefixShowModes: true,
-  queryMinimize: true,
-  queryNotifyNicks: true,
-  queryWhoisOnOpen: true,
+  queryWhoisOnOpen: false,
   queryAutoKeyx: true,
   queryFocusOnOpen: true,
   fishPlainPrefix: "+p ",
@@ -5507,18 +5526,16 @@ const DEFAULT_APP_OPTIONS = {
   fishMarkStyle: 2,
   fishNickTrack: false,
   fishSetIpOnConnect: false,
-  querySingleWindow: false,
-  queryCopyMessages: true,
-  channelAutoJoinOnInvite: true,
+  channelAutoJoinOnInvite: false,
   channelRejoinWhenKicked: false,
   channelRejoinOnConnect: false,
-  channelKeepOpenOnKickQuit: false,
+  channelKeepOpenOnKickQuit: true,
   channelKeepOpenOnPart: false,
   showActiveAway: false,
-  showActiveNotice: true,
-  showActiveCtcp: true,
+  showActiveNotice: false,
+  showActiveCtcp: false,
   showActiveQuery: false,
-  showActiveInvite: true,
+  showActiveInvite: false,
   showActiveWhois: false,
 
   // IRC > Options
@@ -5628,13 +5645,34 @@ function withoutSecrets(opts) {
 
 const textSetting = (value, max, fallback = "") => (typeof value === "string" ? value.slice(0, max) : fallback);
 
+// The Options > IRC switches whose defaults changed to today's behaviour in version 3. A value saved
+// before version 3 is reset to the default once (see readAppOptions).
+const IRC_SWITCHES_RESET_IN_V3 = [
+  "queryWhoisOnOpen",
+  "channelAutoJoinOnInvite",
+  "channelKeepOpenOnKickQuit",
+  "showActiveNotice",
+  "showActiveCtcp",
+  "showActiveInvite",
+];
+
+// Options > IRC switches taken off the Options page: nothing in Ferric reads them. A saved file that
+// still holds them loads without them, and the next save does not write them back.
+const IRC_SWITCHES_REMOVED = ["queryMinimize", "querySingleWindow", "queryNotifyNicks", "queryCopyMessages"];
+
 function readAppOptions() {
   const saved = readJsonSetting(OPTIONS_STORAGE_KEY);
   const opts = { ...DEFAULT_APP_OPTIONS, ...saved };
   // Before version 2 "Connect on startup" was saved but never applied, so an old saved value was no
   // choice: the default applies once. From then on the saved value counts.
   if ((saved?.optionsVersion ?? 1) < 2) opts.connectOnStartup = DEFAULT_APP_OPTIONS.connectOnStartup;
-  opts.optionsVersion = 2;
+  // Before version 3 these Options > IRC switches were saved but read nowhere, so a stored value was
+  // no choice: the new defaults apply once. From then on the saved value counts.
+  if ((saved?.optionsVersion ?? 1) < 3) {
+    for (const key of IRC_SWITCHES_RESET_IN_V3) opts[key] = DEFAULT_APP_OPTIONS[key];
+  }
+  for (const key of IRC_SWITCHES_REMOVED) delete opts[key];
+  opts.optionsVersion = 3;
   // The old default without milliseconds moves to the new one.
   if (opts.timestampFormat === "[HH:nn:ss]") opts.timestampFormat = DEFAULT_APP_OPTIONS.timestampFormat;
   if (!opts.rssUrls || opts.rssUrls.includes("tagesschau.de") || opts.rssUrls.includes("nytimes.com")) {
@@ -5718,6 +5756,7 @@ function saveAppOptions(opts) {
   void applyPythonSettings();
   void applyQueryAutoKeyxSetting();
   void applyQueryFocusOnOpenSetting();
+  void applyIrcPrefs();
   void applyFishPrefs();
   void applyMinimizeToTraySetting();
   clearRowCaches();
@@ -5758,6 +5797,29 @@ async function applyFishPrefs() {
     });
   } catch (err) {
     console.warn("set_fish_prefs failed:", err);
+  }
+}
+
+// Options > IRC switches the backend acts on: invite join, rejoins, keep-open, show in active.
+async function applyIrcPrefs() {
+  if (!isTauri) return;
+  try {
+    await invoke("set_irc_prefs", {
+      prefs: {
+        autoJoinOnInvite: appOptions.channelAutoJoinOnInvite !== false,
+        rejoinWhenKicked: !!appOptions.channelRejoinWhenKicked,
+        rejoinOnConnect: !!appOptions.channelRejoinOnConnect,
+        keepOpenOnKickQuit: !!appOptions.channelKeepOpenOnKickQuit,
+        showActiveAway: !!appOptions.showActiveAway,
+        showActiveCtcp: !!appOptions.showActiveCtcp,
+        showActiveInvite: !!appOptions.showActiveInvite,
+        showActiveNotice: !!appOptions.showActiveNotice,
+        showActiveQuery: !!appOptions.showActiveQuery,
+        showActiveWhois: !!appOptions.showActiveWhois,
+      },
+    });
+  } catch (err) {
+    console.warn("set_irc_prefs failed:", err);
   }
 }
 
@@ -6415,13 +6477,9 @@ function renderOptionsPage() {
         </div>
         <div class="options-scroll-section">
           <div class="options-scroll-title">${t("opt.queryColon")}</div>
-          <label class="options-toggle"><input type="checkbox" data-opt="queryMinimize" ${p.queryMinimize ? "checked" : ""} /> ${t("opt.minimizeWindow")}</label>
-          <label class="options-toggle"><input type="checkbox" data-opt="queryNotifyNicks" ${p.queryNotifyNicks ? "checked" : ""} /> ${t("opt.notifyNicknames")}</label>
           <label class="options-toggle"><input type="checkbox" data-opt="queryWhoisOnOpen" ${p.queryWhoisOnOpen ? "checked" : ""} /> ${t("opt.whoisOnOpen")}</label>
           <label class="options-toggle"><input type="checkbox" data-opt="queryAutoKeyx" ${p.queryAutoKeyx !== false ? "checked" : ""} /> ${t("opt.dh1080KeyExchangeOnOpen")}</label>
           <label class="options-toggle"><input type="checkbox" data-opt="queryFocusOnOpen" ${p.queryFocusOnOpen !== false ? "checked" : ""} /> ${t("opt.focusQueryOnOpen")}</label>
-          <label class="options-toggle"><input type="checkbox" data-opt="querySingleWindow" ${p.querySingleWindow ? "checked" : ""} /> ${t("opt.singleMessageWindow")}</label>
-          <label class="options-toggle"><input type="checkbox" data-opt="queryCopyMessages" ${p.queryCopyMessages ? "checked" : ""} /> ${t("opt.copyMessages")}</label>
         </div>
         <div class="options-scroll-section">
           <div class="options-scroll-title">${t("opt.channelColon")}</div>
@@ -7810,6 +7868,7 @@ async function initTauri() {
       await applyPythonSettings();
       await applyQueryAutoKeyxSetting();
       await applyQueryFocusOnOpenSetting();
+      await applyIrcPrefs();
       await applyFishPrefs();
       await applyMinimizeToTraySetting();
 

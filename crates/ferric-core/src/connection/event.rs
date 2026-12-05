@@ -54,6 +54,21 @@ pub enum IrcEvent {
         #[serde(default)]
         address: Option<String>,
     },
+    /// We were invited to `channel` by `by`.
+    Invite {
+        network: String,
+        channel: String,
+        by: String,
+    },
+    /// One WHOIS answer line about `nick`. `away_reply` marks a 301 that came outside a WHOIS,
+    /// the answer to a message sent to someone who is away.
+    Whois {
+        network: String,
+        nick: String,
+        text: String,
+        #[serde(default)]
+        away_reply: bool,
+    },
     /// The server refused a join with 473 (invite only, +i): we are not in the channel.
     JoinRefused {
         network: String,

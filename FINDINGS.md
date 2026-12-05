@@ -2,6 +2,15 @@
 
 Keep this current. Newest state wins; delete what turns out wrong. Max 100 lines; delete closed items.
 
+## Options > IRC wired (2026-12-05, merged into main, not pushed, not deployed)
+- Before: 17 of 20 IRC checkboxes were saved and never read. Now all but the four below are read by the backend (`IrcPrefs`, `set_irc_prefs`) or the UI.
+- Backend: invite join, rejoin when kicked, rejoin on connect (open channels, not parted ones), keep open on kick/disconnect, show notice/CTCP/invite/query/away/whois in the active window. CTCP to us is a status line, never a query.
+- UI: prefix own messages, WHOIS on query open, keep channels open on `/part`, address book reads WHOIS answers from the active window too.
+- Removed 2026-12-05 (user decision): the checkboxes `queryMinimize`, `querySingleWindow`, `queryNotifyNicks`, `queryCopyMessages` are gone from Options > IRC, with their defaults and i18n keys. A saved file that still holds them loads and drops them on the next save. `queryMinimize` overlapped `queryFocusOnOpen` in the other session's uncommitted work.
+- Defaults set to today's behaviour (decided 2026-12-05): keep channels open on kick/disconnect on, notice/CTCP/invite not in active, no invite auto-join, no WHOIS on query. Options saved before version 3 take these defaults once (`IRC_SWITCHES_RESET_IN_V3`).
+- Merge into main resolved 2026-12-05: `set_query_focus_on_open` (focus new query) and `set_irc_prefs` both stay; `opt.focusQueryOnOpen` stays, the other removed keys are gone. Test `a_disconnect_closes_channel_windows...` now sets focus-new-query off so the query does not take the active window.
+- Tests after merge: ferric-core 501, ferric-app 62, UI node 91, Playwright 51, lint, i18n, build clean.
+
 ## Repos, deploy, tests (2026-12-02)
 - `ferric-gitlab` `main` is `2879fa8` plus the CI installer change (version 0.1.9, tag `v0.1.9`), pushed to origin (GitLab). Not deployed. Local tag `v0.1.7` was overwritten with origin's (approved 2026-12-02). This file lives in the repo root and is committed.
 - FiSH key manager (`eba25a8`): `cbc:` in the key field selects CBC, `ecb:` or a bare key selects ECB. A prefix beats the dropdown on save. One Playwright test passed. Not deployed.
