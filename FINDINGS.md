@@ -3,7 +3,7 @@
 Keep this current. Newest state wins; delete what turns out wrong. Max 100 lines; delete closed items.
 
 ## Release v0.2.2 (2026-12-05)
-- Version bumped in 7 files (`9b8bbc6`), tag `v0.2.2`; `main` and the tag pushed to GitLab (origin/main was 413f41d, fast-forward). Tag pipeline result not checked: no API access without a token. Deployed app is the pre-bump merge build (0.2.1, SHA 9A273F05).
+- Version bumped in 7 files (`9b8bbc6`), tag `v0.2.2`; `main` and the tag pushed to GitLab (origin/main was 413f41d, fast-forward). Tag pipeline result not checked: no API access without a token. Deployed 21:31: `C:AppsFerricerric-app.exe` is 0.2.2, SHA 76A6A844…, hash matches the release build.
 
 ## Options > IRC wired (2026-12-05, merged into main as 0259a46, deployed 21:20, pushed in v0.2.2; branch and worktree removed)
 - Before: 17 of 20 IRC checkboxes were saved and never read. Now all but the four below are read by the backend (`IrcPrefs`, `set_irc_prefs`) or the UI.
