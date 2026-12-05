@@ -635,3 +635,127 @@ test("connect all reports the networks it started, the ones already running and 
   await page.locator("#btn-load-connectd").click();
   await expect(page.locator("#messages-log")).toContainText(/Connect all: 0 started, 0 already connected, 1 already connecting, 1 disabled\.|Alle verbinden: 0 gestartet, 0 schon verbunden, 1 verbinden gerade, 1 deaktiviert\./);
 });
+
+async function setSavedOptions(page, saved) {
+  await page.addInitScript((opts) => localStorage.setItem("ferric-options", JSON.stringify(opts)), saved);
+}
+
+test("Options > IRC switches are sent to the backend, with the saved values", async ({ page }) => {
+  await setSavedOptions(page, { channelRejoinOnConnect: true, showActiveWhois: true });
+  await openTauriUi(page);
+  const calls = await page.evaluate(() => window.__testTauri.calls.filter((c) => c.cmd === "set_irc_prefs"));
+  expect(calls.length).toBeGreaterThan(0);
+  expect(calls.at(-1).args.prefs).toEqual({
+    autoJoinOnInvite: true,
+    rejoinWhenKicked: false,
+    rejoinOnConnect: true,
+    keepOpenOnKickQuit: false,
+    showActiveAway: false,
+    showActiveCtcp: true,
+    showActiveInvite: true,
+    showActiveNotice: true,
+    showActiveQuery: false,
+    showActiveWhois: true,
+  });
+});
+
+test("WHOIS on query looks up a nick when its query opens, unless the option is off", async ({ page }) => {
+  await openTauriUi(page);
+  await page.evaluate(() => {
+    const { state, listeners } = window.__testTauri;
+    state.networks.local.buffers.carol = { name: "Carol", is_channel: false, topic: "Private conversation with Carol", users: {}, messages: [], unread_count: 0, highlight_count: 0 };
+    state.revision++;
+    listeners.get("irc-event")({
+      event: "irc-event",
+      id: 2,
+      payload: { type: "Message", payload: { network: "local", target: "Tester", sender: "Carol", text: "hi there", is_notice: false, is_action: false, timestamp: Date.now() } },
+    });
+  });
+  await expect.poll(() => page.evaluate(() => window.__testTauri.calls.filter((c) => c.cmd === "send_raw").map((c) => c.args.raw))).toContain("WHOIS Carol");
+});
+
+test("WHOIS on query stays silent when the option is off", async ({ page }) => {
+  await setSavedOptions(page, { queryWhoisOnOpen: false });
+  await openTauriUi(page);
+  await page.evaluate(() => {
+    const { state, listeners } = window.__testTauri;
+    state.networks.local.buffers.carol = { name: "Carol", is_channel: false, topic: "Private conversation with Carol", users: {}, messages: [], unread_count: 0, highlight_count: 0 };
+    state.revision++;
+    listeners.get("irc-event")({
+      event: "irc-event",
+      id: 3,
+      payload: { type: "Message", payload: { network: "local", target: "Tester", sender: "Carol", text: "hi there", is_notice: false, is_action: false, timestamp: Date.now() } },
+    });
+  });
+  // A negative check: give the sync that opens the query time to run (the positive test above shows
+  // the same event does send WHOIS when the option is on).
+  await page.waitForTimeout(500);
+  const raws = await page.evaluate(() => window.__testTauri.calls.filter((c) => c.cmd === "send_raw").map((c) => c.args.raw));
+  expect(raws.some((raw) => raw.startsWith("WHOIS"))).toBe(false);
+});
+
+test("Prefix own messages: our own line carries the nick in front, unless the option is off", async ({ page }) => {
+  await openTauriUi(page);
+  const input = page.locator("#chat-input");
+  await input.fill("with prefix");
+  await input.press("Enter");
+  await expect(page.locator("#messages-log")).toContainText("with prefix");
+  await expect(page.locator(".msg-row", { hasText: "with prefix" }).locator(".msg-sender")).toHaveText("(@Tester)");
+});
+
+test("Prefix own messages off: our own line shows no nick in front", async ({ page }) => {
+  await setSavedOptions(page, { prefixOwnMessages: false });
+  await openTauriUi(page);
+  const input = page.locator("#chat-input");
+  await input.fill("no prefix");
+  await input.press("Enter");
+  const row = page.locator(".msg-row", { hasText: "no prefix" });
+  await expect(row).toContainText("no prefix");
+  await expect(row.locator(".msg-sender")).toHaveCount(0);
+});
+
+test("/part closes the channel window, unless Keep channels open on part is set", async ({ page }) => {
+  await openTauriUi(page);
+  await page.locator("#chat-input").fill("/part");
+  await page.locator("#chat-input").press("Enter");
+  await expect.poll(() => page.evaluate(() => window.__testTauri.calls.filter((c) => c.cmd === "close_buffer").map((c) => c.args.buffer))).toEqual(["#room"]);
+});
+
+test("/part keeps the channel window when Keep channels open on part is set", async ({ page }) => {
+  await setSavedOptions(page, { channelKeepOpenOnPart: true });
+  await openTauriUi(page);
+  await page.locator("#chat-input").fill("/part");
+  await page.locator("#chat-input").press("Enter");
+  await expect.poll(() => page.evaluate(() => window.__testTauri.calls.filter((c) => c.cmd === "send_raw").map((c) => c.args.raw))).toContain("PART #room");
+  await page.waitForTimeout(200);
+  expect(await page.evaluate(() => window.__testTauri.calls.filter((c) => c.cmd === "close_buffer"))).toEqual([]);
+  await expect(page.locator("#topic-title")).toHaveText("#room");
+});
+
+test("show whois in active window: the address book still reads the WHOIS answer from there", async ({ page }) => {
+  await setSavedOptions(page, { showActiveWhois: true });
+  await openTauriUi(page);
+  await page.getByRole("button", { name: "Address Book" }).click();
+  await page.locator('.abook-tab-btn[data-tab="whois"]').click();
+  await page.evaluate(() => {
+    const { state, listeners } = window.__testTauri;
+    state.networks.local.buffers["#room"].messages.push({
+      id: state.next_msg_id++,
+      sender: "*",
+      text: "Carol [carol@example.host] Carol C",
+      spans: [],
+      is_notice: true,
+      is_action: false,
+      is_encrypted: false,
+      is_highlight: false,
+      timestamp: Date.now(),
+    });
+    state.revision++;
+    listeners.get("irc-event")({
+      event: "irc-event",
+      id: 4,
+      payload: { type: "Message", payload: { network: "local", target: "#room", sender: "*", text: "Carol [carol@example.host] Carol C", is_notice: true } },
+    });
+  });
+  await expect(page.locator(".abook-info-val").filter({ hasText: "carol@example.host" })).toBeVisible();
+});
