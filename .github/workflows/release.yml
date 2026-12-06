@@ -135,3 +135,18 @@ jobs:
         run: |
           $tag = "${{ steps.tag.outputs.name }}"
           gh release upload $tag "Ferric-$tag-windows-x64.zip" "Ferric-$tag-windows-x64.exe" "Ferric-$tag-windows-x64.msi" "Ferric-$tag-windows-x64-setup.exe" --clobber
+
+  # The release starts as a pre-release so a half-built one is never "Latest". Once both builds
+  # have attached their files, it becomes the latest release.
+  publish:
+    needs: [linux, windows]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Determine tag
+        id: tag
+        run: echo "name=${{ github.event.inputs.tag || github.ref_name }}" >> "$GITHUB_OUTPUT"
+
+      - name: Mark the release as latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release edit "${{ steps.tag.outputs.name }}" --repo "${{ github.repository }}" --prerelease=false --latest
