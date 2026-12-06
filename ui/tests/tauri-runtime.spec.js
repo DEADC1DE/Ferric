@@ -86,6 +86,14 @@ async function openTauriUi(page, { locked = false, history = 0, second = false, 
         window.__testTauri.calls.push({ cmd, args });
         if (cmd === "get_state") return structuredClone(state);
         if (cmd === "get_buffer_history") return structuredClone(store.history);
+        if (cmd === "get_backend_perf") {
+          return {
+            get_state_calls: 5, get_state_snapshot_calls: 3, get_state_snapshot_avg_ms: 0.4, get_state_avg_ms: 0.3, get_state_last_ms: 0.1,
+            get_state_max_ms: 2.5, get_state_last_lock_wait_ms: 0, get_state_last_payload_bytes: 2048, get_state_max_lock_wait_ms: 1.5,
+            history_calls: 2, history_last_ms: 3.2, history_max_ms: 7.5, history_max_read_ms: 4.1, history_max_lock_ms: 0.6, history_max_build_ms: 2.2,
+            python_rpc_calls: 0, python_rpc_avg_ms: 0, python_rpc_last_ms: 0, python_rpc_max_ms: 0,
+          };
+        }
         if (cmd === "server_store_status") return { has_master: true, locked: store.locked };
         if (cmd === "list_language_files") return [];
         if (cmd === "read_language_file") {
@@ -585,6 +593,8 @@ test("/PERF reports the timing of the last channel switch", async ({ page }) => 
   await expect(page.locator("#messages-log")).toContainText("(sidebar ");
   await expect(page.locator("#messages-log")).toContainText("(prep ");
   await expect(page.locator("#messages-log")).toContainText("new rows)");
+  await expect(page.locator("#messages-log")).toContainText("10. [Backend history] calls: 2");
+  await expect(page.locator("#messages-log")).toContainText("slowest: 7.5ms (read 4.1ms, lock 0.6ms, build 2.2ms)");
 });
 
 test("nicks without a mode prefix start at the left edge, prefixed nicks shift right", async ({ page }) => {
