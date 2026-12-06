@@ -1652,6 +1652,8 @@ const frontendPerf = {
   longTaskCount: 0,
   maxLongTaskMs: 0,
   worstLongTasks: [],
+  // Slowest frames over 50 ms with the scripts that ran in them (Long Animation Frames; empty when the WebView lacks it).
+  worstFrames: [],
   slowestSwitch: null,
   // Slowest single render, with the activity marker that was newest when it started.
   slowestRender: null,
@@ -1718,6 +1720,41 @@ function observeLongTasks() {
   }
 }
 observeLongTasks();
+
+// What a long task contains: which script ran how long, and how much of the frame went to layout.
+// Long Animation Frames name the function or event that started each script.
+function noteLongFrame(entry) {
+  if (entry.duration < 50) return;
+  const scripts = [...(entry.scripts || [])]
+    .sort((a, b) => b.duration - a.duration)
+    .slice(0, 3)
+    .map((sc) => {
+      const where = sc.sourceFunctionName || (sc.sourceURL ? sc.sourceURL.split("/").pop() : "");
+      const forced = sc.forcedStyleAndLayoutDuration > 1 ? `, forced layout ${sc.forcedStyleAndLayoutDuration.toFixed(0)}ms` : "";
+      return `${sc.invoker || sc.invokerType || "script"}${where ? ` [${where}]` : ""} ${sc.duration.toFixed(0)}ms${forced}`;
+    });
+  const end = entry.startTime + entry.duration;
+  const renderMs = entry.renderStart ? end - entry.renderStart : 0;
+  const layoutMs = entry.styleAndLayoutStart ? end - entry.styleAndLayoutStart : 0;
+  const list = frontendPerf.worstFrames;
+  list.push({
+    dur: entry.duration,
+    cause: causeAt(entry.startTime),
+    text: `${entry.duration.toFixed(0)}ms after ${causeAt(entry.startTime)} (render ${renderMs.toFixed(0)}ms, of it style/layout ${layoutMs.toFixed(0)}ms): ${scripts.length ? scripts.join("; ") : "no script"}`,
+  });
+  list.sort((a, b) => b.dur - a.dur);
+  if (list.length > 3) list.length = 3;
+}
+
+function observeLongFrames() {
+  if (typeof PerformanceObserver === "undefined") return;
+  try {
+    new PerformanceObserver((list) => list.getEntries().forEach(noteLongFrame)).observe({ type: "long-animation-frame", buffered: true });
+  } catch {
+    // Not supported by this WebView: /PERF line 11 stays empty.
+  }
+}
+observeLongFrames();
 
 // A switch is done when its history has arrived and the log is drawn to the top.
 function markSwitchHistoryDone(pending) {
@@ -3885,6 +3922,8 @@ async function handleUserInput(text) {
           // get_state lock = the slowest wait of get_state for that lock.
           pushStatusNotice(net.id, `10. [Backend history] calls: ${backendPerf.history_calls}, last: ${backendPerf.history_last_ms.toFixed(1)}ms, slowest: ${backendPerf.history_max_ms.toFixed(1)}ms (read ${backendPerf.history_max_read_ms.toFixed(1)}ms, lock ${backendPerf.history_max_lock_ms.toFixed(1)}ms, build ${backendPerf.history_max_build_ms.toFixed(1)}ms); get_state slowest lock wait: ${backendPerf.get_state_max_lock_wait_ms.toFixed(1)}ms`, net.active_buffer);
         }
+        const frames = fp.worstFrames.map((fr) => fr.text);
+        pushStatusNotice(net.id, `11. [Long frames] ${frames.length ? frames.join(" | ") : "none yet"}`, net.active_buffer);
         render();
         break;
       }

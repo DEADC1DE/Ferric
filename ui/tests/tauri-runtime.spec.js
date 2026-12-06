@@ -580,6 +580,8 @@ test("the toolbar plug asks for a server when the network has no settings to con
 
 test("/PERF reports the timing of the last channel switch", async ({ page }) => {
   await openTauriUi(page, { second: true });
+  // A 120 ms script, so the long-frame list has something to show where the WebView supports it.
+  await page.evaluate(() => { const end = performance.now() + 120; while (performance.now() < end); });
   await page.locator('.channel-item[data-buf="#other"]').click();
   await expect(page.locator("#topic-title")).toHaveText("#other");
   const input = page.locator("#chat-input");
@@ -595,6 +597,7 @@ test("/PERF reports the timing of the last channel switch", async ({ page }) => 
   await expect(page.locator("#messages-log")).toContainText("new rows)");
   await expect(page.locator("#messages-log")).toContainText("10. [Backend history] calls: 2");
   await expect(page.locator("#messages-log")).toContainText("slowest: 7.5ms (read 4.1ms, lock 0.6ms, build 2.2ms)");
+  await expect(page.locator("#messages-log")).toContainText("11. [Long frames]");
 });
 
 test("nicks without a mode prefix start at the left edge, prefixed nicks shift right", async ({ page }) => {
