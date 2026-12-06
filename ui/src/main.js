@@ -3880,6 +3880,11 @@ async function handleUserInput(text) {
           ? `${slowRender.ms.toFixed(1)}ms after ${slowRender.caller} (sidebar ${slowRender.sidebarMs.toFixed(1)}ms, msgs ${slowRender.msgsMs.toFixed(1)}ms (prep ${slowRender.prepMs.toFixed(1)}ms, rows ${slowRender.rowsMs.toFixed(1)}ms, measure ${slowRender.measureMs.toFixed(1)}ms, tail ${slowRender.tailMs.toFixed(1)}ms, ${slowRender.freshRows} new rows), nicklist ${slowRender.nicklistMs.toFixed(1)}ms, other ${(slowRender.ms - slowRender.sidebarMs - slowRender.msgsMs - slowRender.nicklistMs).toFixed(1)}ms; rows ${slowRender.rows} of ${slowRender.messages} messages; selection ${slowRender.selection ? "yes" : "no"})`
           : "none yet";
         pushStatusNotice(net.id, `9. [Slowest render] ${slowRenderText}`, net.active_buffer);
+        if (backendPerf && backendPerf.history_calls !== undefined) {
+          // get_buffer_history, slowest call by phase: read = log file, lock = waiting for the state lock, build = the reply.
+          // get_state lock = the slowest wait of get_state for that lock.
+          pushStatusNotice(net.id, `10. [Backend history] calls: ${backendPerf.history_calls}, last: ${backendPerf.history_last_ms.toFixed(1)}ms, slowest: ${backendPerf.history_max_ms.toFixed(1)}ms (read ${backendPerf.history_max_read_ms.toFixed(1)}ms, lock ${backendPerf.history_max_lock_ms.toFixed(1)}ms, build ${backendPerf.history_max_build_ms.toFixed(1)}ms); get_state slowest lock wait: ${backendPerf.get_state_max_lock_wait_ms.toFixed(1)}ms`, net.active_buffer);
+        }
         render();
         break;
       }
