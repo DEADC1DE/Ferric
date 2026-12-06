@@ -7,6 +7,9 @@ Keep this current. Newest state wins; delete what turns out wrong. Max 100 lines
 
 - GitHub (`C:deverric-github`, DEADC1DE/Ferric): not a mirror, a separate repo with its own `.github/workflows` (release builds installers there, older copy in this repo). Synced 2026-12-05 by copying `git archive HEAD` minus `FINDINGS.md` and `.github/`; commit `ed3a177` and tag `v0.2.2` pushed. Release workflow run 47566719376 was running at push time.
 
+## History timing (2026-12-06)
+- `/PERF` line 10 and `perf.log` now split `get_buffer_history` into file read, state-lock wait and reply build (slowest call of each) and show the slowest `get_state` lock wait. Why: telemetry showed a 200 ms switch that was 188 ms backend wait. Deployed 2026-12-06, not pushed, not released (still version 0.2.2). Read the line after a few first-visit switches; the biggest phase is the cause.
+
 ## Options > IRC wired (2026-12-05, merged into main as 0259a46, deployed 21:20, pushed in v0.2.2; branch and worktree removed)
 - Before: 17 of 20 IRC checkboxes were saved and never read. Now all but the four below are read by the backend (`IrcPrefs`, `set_irc_prefs`) or the UI.
 - Backend: invite join, rejoin when kicked, rejoin on connect (open channels, not parted ones), keep open on kick/disconnect, show notice/CTCP/invite/query/away/whois in the active window. CTCP to us is a status line, never a query.
