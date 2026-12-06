@@ -1654,6 +1654,9 @@ const frontendPerf = {
   worstLongTasks: [],
   // Slowest frames over 50 ms with the scripts that ran in them (Long Animation Frames; empty when the WebView lacks it).
   worstFrames: [],
+  // The log box changed size (ResizeObserver) and the window was rebuilt: how often, and the slowest one.
+  logResizes: 0,
+  slowestLogResize: null,
   slowestSwitch: null,
   // Slowest single render, with the activity marker that was newest when it started.
   slowestRender: null,
@@ -3031,9 +3034,24 @@ function observeLogOnce(log) {
   if (logWin.observedLog === log) return;
   logWin.observedLog = log;
   log.addEventListener("scroll", onLogScroll, { passive: true });
-  new ResizeObserver(() => {
+  let lastW = 0;
+  let lastH = 0;
+  new ResizeObserver((entries) => {
+    const box = entries[entries.length - 1].contentRect;
+    const dw = Math.round(box.width - lastW);
+    const dh = Math.round(box.height - lastH);
+    lastW = box.width;
+    lastH = box.height;
     const buf = logActiveBuffer();
-    if (buf && logBufferKey(buf) === logWin.key) syncLogWindow(log, buf.messages, logWin.key);
+    if (!buf || logBufferKey(buf) !== logWin.key) return;
+    const t0 = performance.now();
+    syncLogWindow(log, buf.messages, logWin.key);
+    const ms = performance.now() - t0;
+    frontendPerf.logResizes++;
+    const worst = frontendPerf.slowestLogResize;
+    if (!worst || ms > worst.ms) {
+      frontendPerf.slowestLogResize = { ms, dw, dh, ...logPhaseMs, during: frontendPerf.pendingSwitch ? frontendPerf.pendingSwitch.label : "" };
+    }
   }).observe(log);
   document.addEventListener("selectionchange", () => {
     if (!logWin.trimPending || selectionInLog(log)) return;
@@ -3924,6 +3942,9 @@ async function handleUserInput(text) {
         }
         const frames = fp.worstFrames.map((fr) => fr.text);
         pushStatusNotice(net.id, `11. [Long frames] ${frames.length ? frames.join(" | ") : "none yet"}`, net.active_buffer);
+        const lr = fp.slowestLogResize;
+        // Width and height change of the log box (px) behind the slowest resize rebuild; the phases are those of syncLogWindow.
+        pushStatusNotice(net.id, `12. [Log resize] ${fp.logResizes} rebuilds, slowest ${lr ? `${lr.ms.toFixed(1)}ms (width ${lr.dw >= 0 ? "+" : ""}${lr.dw}px, height ${lr.dh >= 0 ? "+" : ""}${lr.dh}px; prep ${lr.prep.toFixed(1)}, rows ${lr.rows.toFixed(1)}, measure ${lr.measure.toFixed(1)}, tail ${lr.tail.toFixed(1)}, ${lr.fresh} new rows${lr.during ? `; during switch ${lr.during}` : ""})` : "none yet"}`, net.active_buffer);
         render();
         break;
       }
