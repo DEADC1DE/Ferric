@@ -598,6 +598,7 @@ test("/PERF reports the timing of the last channel switch", async ({ page }) => 
   await expect(page.locator("#messages-log")).toContainText("10. [Backend history] calls: 2");
   await expect(page.locator("#messages-log")).toContainText("slowest: 7.5ms (read 4.1ms, lock 0.6ms, build 2.2ms)");
   await expect(page.locator("#messages-log")).toContainText("11. [Long frames]");
+  await expect(page.locator("#messages-log")).toContainText("12. [Log resize]");
 });
 
 test("nicks without a mode prefix start at the left edge, prefixed nicks shift right", async ({ page }) => {
