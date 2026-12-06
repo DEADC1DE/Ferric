@@ -10,6 +10,7 @@ Keep this current. Newest state wins; delete what turns out wrong. Max 100 lines
 ## History timing (2026-12-06)
 - `/PERF` line 10 and `perf.log` now split `get_buffer_history` into file read, state-lock wait and reply build (slowest call of each) and show the slowest `get_state` lock wait. Why: telemetry showed a 200 ms switch that was 188 ms backend wait. Deployed 2026-12-06, not pushed, not released (still version 0.2.2). Read the line after a few first-visit switches; the biggest phase is the cause.
 - Result 2026-12-06 (26 history calls): slowest 0.1 ms (read 0.0, lock 0.0, build 0.1); get_state slowest lock wait 0.2 ms. Backend ruled out: slow `hist-in` is the UI thread busy (long tasks 55-75 ms after sync/render) when the reply arrives. Next: find what those tasks contain.
+- `/PERF` line 11 `[Long frames]` (Long Animation Frames, works in Edge 158) lists the 3 slowest frames over 50 ms with the script, its duration, forced layout and render share. Deployed 2026-12-06, not pushed. The marker "after sync" in line 8 only means the newest UI marker before the task, not that sync code ran; line 11 names the real invoker.
 
 ## Options > IRC wired (2026-12-05, merged into main as 0259a46, deployed 21:20, pushed in v0.2.2; branch and worktree removed)
 - Before: 17 of 20 IRC checkboxes were saved and never read. Now all but the four below are read by the backend (`IrcPrefs`, `set_irc_prefs`) or the UI.
