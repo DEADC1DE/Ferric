@@ -1537,11 +1537,19 @@ mod tests {
 
     #[test]
     fn unknown_command_gives_a_notice_naming_it() {
-        let mut r = rt("alias u { frobnicate now }\nalias v { echo a | $foo | echo b }\nalias w { %x=5 }\n");
+        let mut r = rt("alias u { frobnicate now }
+alias v { echo a | $foo | echo b }
+alias w { %x=5 }
+alias n { frob$x now }
+");
+        // An unknown command is a server command: it goes out as a raw line.
         let res = run(&mut r, "u", &[]);
+        assert!(res.notices.is_empty(), "{:?}", res.notices);
+        assert!(matches!(&res.effects[0], Effect::Irc(IrcEffect::Raw(line)) if line == "frobnicate now"));
+        // A name that is not a word is still refused, and the notice names it.
+        let res = run(&mut r, "n", &[]);
         assert!(res.effects.is_empty());
         assert_eq!(res.notices.len(), 1);
-        assert!(res.notices[0].contains("'frobnicate'"));
         // Statements that start with an identifier or variable are refused too.
         let res = run(&mut r, "v", &[]);
         assert_eq!(echoes(&res), ["a"]);
@@ -1588,6 +1596,21 @@ mod tests {
             assert!(result.effects.is_empty());
             assert!(!result.notices.is_empty());
         }
+    }
+
+    #[test]
+    fn an_unknown_command_goes_to_the_server_as_a_raw_line() {
+        let mut r = rt("alias go { gline 1.2.3.4 300 : spam }
+alias op { oper bob secret }
+");
+        // UnrealIRCd and Anope commands are server commands: sent as typed.
+        let res = run(&mut r, "go", &[]);
+        assert!(res.notices.is_empty(), "{:?}", res.notices);
+        assert!(matches!(&res.effects[0], Effect::Irc(IrcEffect::Raw(line)) if line == "gline 1.2.3.4 300 : spam"));
+        // OPER goes out too, also when it is sent as an unknown command.
+        let res = run(&mut r, "op", &[]);
+        assert!(res.notices.is_empty(), "{:?}", res.notices);
+        assert!(matches!(&res.effects[0], Effect::Irc(IrcEffect::Raw(line)) if line == "oper bob secret"));
     }
 
     #[test]
@@ -1909,7 +1932,7 @@ mod tests {
 
     #[test]
     fn notices_do_not_carry_script_values() {
-        let mut r = rt("alias secret { set %k hunter2 | frob %k }");
+        let mut r = rt("alias secret { set %k hunter2 | raw }");
         let res = r.run_alias("secret", &[]);
         assert_eq!(res.notices.len(), 1);
         assert!(!res.notices[0].contains("hunter2"));
@@ -2454,8 +2477,6 @@ mod irc_command_tests {
     #[test]
     fn refused_fields_stop_the_run_with_no_effect() {
         for script in [
-            "alias a { raw PASS secret }",
-            "alias a { raw OPER name pw }",
             "alias a { msg a,,b hi }",
             "alias a { msg alice }",
             "alias a { query #chan }",

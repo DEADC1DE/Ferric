@@ -1056,10 +1056,21 @@ impl<'a> Exec<'a> {
             "run" | "dll" => fail(format!(
                 "command '{name}' is not supported by Ferric; run stopped"
             )),
-            _ => fail(format!(
+            // Unknown /commands go to the server as raw lines, so UnrealIRCd and Anope commands
+            // (/gline, /rehash, ...) work as server commands. The same refusals apply as for /raw.
+            // A call to the running alias is a script error, not a server command.
+            _ if running_now || !name.bytes().all(|b| b.is_ascii_alphanumeric()) => fail(format!(
                 "unknown or unsupported command '{}'; run stopped",
                 safe_name(name)
             )),
+            _ => {
+                let rest = self.irc_text(st)?;
+                let line = if rest.is_empty() { name.to_string() } else { format!("{name} {rest}") };
+                if let Some(why) = irc_effects::raw_refusal(&line) {
+                    return fail(format!("{why}; run stopped"));
+                }
+                self.push_irc(IrcEffect::Raw(line))
+            }
         }
     }
 

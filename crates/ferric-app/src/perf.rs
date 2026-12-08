@@ -21,6 +21,15 @@ pub struct PerfTelemetry {
     pub get_state_max_duration_us: AtomicU64,
     pub get_state_last_payload_bytes: AtomicUsize,
     pub get_state_last_lock_wait_us: AtomicU64,
+    pub get_state_max_lock_wait_us: AtomicU64,
+
+    // get_buffer_history, by phase: file read of the log reload, state-lock waits, building the reply.
+    pub history_calls: AtomicU64,
+    pub history_last_us: AtomicU64,
+    pub history_max_us: AtomicU64,
+    pub history_max_read_us: AtomicU64,
+    pub history_max_lock_us: AtomicU64,
+    pub history_max_build_us: AtomicU64,
 
     pub python_rpc_calls: AtomicU64,
     pub python_rpc_total_duration_us: AtomicU64,
@@ -38,6 +47,14 @@ pub struct BackendPerfReport {
     pub get_state_max_ms: f64,
     pub get_state_last_lock_wait_ms: f64,
     pub get_state_last_payload_bytes: usize,
+    pub get_state_max_lock_wait_ms: f64,
+
+    pub history_calls: u64,
+    pub history_last_ms: f64,
+    pub history_max_ms: f64,
+    pub history_max_read_ms: f64,
+    pub history_max_lock_ms: f64,
+    pub history_max_build_ms: f64,
 
     pub python_rpc_calls: u64,
     pub python_rpc_avg_ms: f64,
@@ -53,16 +70,28 @@ impl PerfTelemetry {
         self.get_state_total_duration_us.fetch_add(duration_us, Ordering::Relaxed);
         self.get_state_last_duration_us.store(duration_us, Ordering::Relaxed);
         self.get_state_last_lock_wait_us.store(lock_wait_us, Ordering::Relaxed);
+        self.get_state_max_lock_wait_us.fetch_max(lock_wait_us, Ordering::Relaxed);
         self.get_state_last_payload_bytes.store(payload_bytes, Ordering::Relaxed);
         self.get_state_max_duration_us.fetch_max(duration_us, Ordering::Relaxed);
     }
 
     pub fn record_get_state_noop(&self, lock_wait_us: u64, duration_us: u64) {
+        self.get_state_max_lock_wait_us.fetch_max(lock_wait_us, Ordering::Relaxed);
         self.get_state_calls.fetch_add(1, Ordering::Relaxed);
         self.get_state_total_duration_us.fetch_add(duration_us, Ordering::Relaxed);
         self.get_state_last_duration_us.store(duration_us, Ordering::Relaxed);
         self.get_state_last_lock_wait_us.store(lock_wait_us, Ordering::Relaxed);
         self.get_state_max_duration_us.fetch_max(duration_us, Ordering::Relaxed);
+    }
+
+    /// One get_buffer_history call: log file read, state-lock waits (both locks), reply build, whole call.
+    pub fn record_history(&self, read_us: u64, lock_us: u64, build_us: u64, total_us: u64) {
+        self.history_calls.fetch_add(1, Ordering::Relaxed);
+        self.history_last_us.store(total_us, Ordering::Relaxed);
+        self.history_max_us.fetch_max(total_us, Ordering::Relaxed);
+        self.history_max_read_us.fetch_max(read_us, Ordering::Relaxed);
+        self.history_max_lock_us.fetch_max(lock_us, Ordering::Relaxed);
+        self.history_max_build_us.fetch_max(build_us, Ordering::Relaxed);
     }
 
     pub fn record_python_rpc(&self, duration_us: u64) {
@@ -96,6 +125,14 @@ impl PerfTelemetry {
             get_state_max_ms: gs_max as f64 / 1000.0,
             get_state_last_lock_wait_ms: gs_lock as f64 / 1000.0,
             get_state_last_payload_bytes: gs_bytes,
+            get_state_max_lock_wait_ms: self.get_state_max_lock_wait_us.load(Ordering::Relaxed) as f64 / 1000.0,
+
+            history_calls: self.history_calls.load(Ordering::Relaxed),
+            history_last_ms: self.history_last_us.load(Ordering::Relaxed) as f64 / 1000.0,
+            history_max_ms: self.history_max_us.load(Ordering::Relaxed) as f64 / 1000.0,
+            history_max_read_ms: self.history_max_read_us.load(Ordering::Relaxed) as f64 / 1000.0,
+            history_max_lock_ms: self.history_max_lock_us.load(Ordering::Relaxed) as f64 / 1000.0,
+            history_max_build_ms: self.history_max_build_us.load(Ordering::Relaxed) as f64 / 1000.0,
 
             python_rpc_calls: py_calls,
             python_rpc_avg_ms: if py_calls > 0 { (py_total as f64 / py_calls as f64) / 1000.0 } else { 0.0 },
@@ -141,7 +178,7 @@ pub fn spawn_perf_logger(perf: Arc<PerfTelemetry>, log_dir: PathBuf) {
 
             let ts = ferric_core::logging::timestamp_utc(SystemTime::now());
             let line = format!(
-                "[{}] get_state: calls_min={} (snaps={}), snap_avg={:.2}ms, last={:.2}ms, max={:.2}ms, lock_wait={:.2}ms, last_payload={}B | py_rpc: calls_min={}, avg={:.2}ms, last={:.2}ms, max={:.2}ms\n",
+                "[{}] get_state: calls_min={} (snaps={}), snap_avg={:.2}ms, last={:.2}ms, max={:.2}ms, lock_wait={:.2}ms (max {:.2}ms), last_payload={}B | history: calls={}, max={:.2}ms (read {:.2}, lock {:.2}, build {:.2}) | py_rpc: calls_min={}, avg={:.2}ms, last={:.2}ms, max={:.2}ms\n",
                 ts,
                 gs_delta,
                 gs_snap_delta,
@@ -149,7 +186,13 @@ pub fn spawn_perf_logger(perf: Arc<PerfTelemetry>, log_dir: PathBuf) {
                 rep.get_state_last_ms,
                 rep.get_state_max_ms,
                 rep.get_state_last_lock_wait_ms,
+                rep.get_state_max_lock_wait_ms,
                 rep.get_state_last_payload_bytes,
+                rep.history_calls,
+                rep.history_max_ms,
+                rep.history_max_read_ms,
+                rep.history_max_lock_ms,
+                rep.history_max_build_ms,
                 py_delta,
                 rep.python_rpc_avg_ms,
                 rep.python_rpc_last_ms,

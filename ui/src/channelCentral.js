@@ -40,6 +40,13 @@ const LIST_TABS = {
   },
 };
 
+const FORMAT_CODES = {
+  KeyB: "\x02",
+  KeyU: "\x1f",
+  KeyI: "\x1d",
+  KeyE: "\x1e",
+  KeyO: "\x0f",
+};
 const BACKDROP_ID = "channel-central-backdrop";
 let isOpen = false;
 let view = null;
@@ -136,11 +143,15 @@ function renderTopic() {
   const current = view.topic ? parseIrcToHtml(view.topic) : `<em>${escapeHtml(t("cc.noTopic"))}</em>`;
   const setBy = view.setBy ? escapeHtml(t("cc.setBy", { by: view.setBy })) : "";
   const draft = drafts.topic !== undefined ? drafts.topic : (view.topic || "");
+  const preview = draft ? parseIrcToHtml(draft) : `<em>${escapeHtml(t("cc.noTopic"))}</em>`;
   const history = [...(view.history || [])].reverse();
   const rows = history.length
-    ? history.map((change) => `
+    ? history.map((change, i) => `
         <li>
-          <div class="cc-when">${escapeHtml(formatWhen(change.at))} <span class="cc-by">${escapeHtml(change.by || t("cc.unknown"))}</span></div>
+          <div class="cc-when">
+            <span>${escapeHtml(formatWhen(change.at))}${change.by ? ` · <span class="cc-by">${escapeHtml(change.by)}</span>` : ""}</span>
+            ${change.topic ? `<button type="button" class="cc-reuse" data-reuse-topic="${i}" title="${escapeHtml(t("cc.newTopic"))}">↺</button>` : ""}
+          </div>
           <div class="cc-text">${parseIrcToHtml(change.topic)}</div>
         </li>`).join("")
     : `<li class="cc-empty">${t("cc.noTopicChangesRecordedYet")}</li>`;
@@ -148,16 +159,26 @@ function renderTopic() {
     <section class="cc-section">
       <div class="cc-label">${t("cc.currentTopic")}</div>
       <div class="cc-current">${current}</div>
-      <div class="cc-meta">${setBy}</div>
-      <label class="cc-label" for="cc-topic-input">${t("cc.newTopic")}</label>
-      <div class="cc-set-row">
-        <input id="cc-topic-input" class="form-input" value="${escapeHtml(draft)}" spellcheck="false" />
-        <button type="button" class="btn btn-secondary" id="cc-topic-set">${t("cc.set")}</button>
+      ${setBy ? `<div class="cc-meta">${setBy}</div>` : ""}
+      <div class="cc-label-row">
+        <label class="cc-label" for="cc-topic-input">${t("cc.newTopic")}</label>
+        <div class="cc-fmt-bar">
+          <button type="button" class="cc-fmt-btn" data-fmt="\x02" title="Ctrl+B"><b>B</b></button>
+          <button type="button" class="cc-fmt-btn" data-fmt="\x1d" title="Ctrl+I"><i>I</i></button>
+          <button type="button" class="cc-fmt-btn" data-fmt="\x1f" title="Ctrl+U"><u>U</u></button>
+          <button type="button" class="cc-fmt-btn" id="cc-fmt-color" title="Ctrl+K">K</button>
+          <button type="button" class="cc-fmt-btn" data-fmt="\x0f" title="Ctrl+O">✕</button>
+        </div>
       </div>
+      <div class="cc-set-row cc-set-topic">
+        <textarea id="cc-topic-input" class="form-input cc-topic-input" rows="2" spellcheck="false">${escapeHtml(draft)}</textarea>
+        <button type="button" class="btn btn-primary" id="cc-topic-set">${t("cc.set")}</button>
+      </div>
+      <div id="cc-topic-preview" class="cc-preview">${preview}</div>
       <div class="cc-note">${t("cc.theServerDecidesWhetherYouMayChangeItOperato")}</div>
     </section>
     <section class="cc-section">
-      <div class="cc-label">${t("cc.topicHistory")}</div>
+      <div class="cc-label">${t("cc.topicHistory")} (${history.length})</div>
       <ol class="cc-history">${rows}</ol>
     </section>`;
 }
@@ -187,8 +208,8 @@ function renderModes() {
         <input id="cc-mode-limit" class="form-input" type="number" min="1" value="${escapeHtml(limitText)}" />
       </div>
       <div class="cc-set-row">
-        <button type="button" class="btn btn-secondary" id="cc-modes-apply">${t("cc.apply")}</button>
-        <span class="cc-meta">Current: ${escapeHtml(current)}</span>
+        <button type="button" class="btn btn-primary" id="cc-modes-apply">${t("cc.apply")}</button>
+        <span class="cc-meta">Current: <code>${escapeHtml(current)}</code></span>
       </div>
       <div class="cc-note">${t("cc.onlyOperatorsCanChangeModesChangesAreSentAsO")}</div>
     </section>`;
@@ -216,7 +237,7 @@ function renderList(tab) {
       <label class="cc-label" for="cc-list-input">${t("cc.addEntry")}</label>
       <div class="cc-set-row">
         <input id="cc-list-input" class="form-input" value="${escapeHtml(draft)}" placeholder="${escapeHtml(spec.placeholder)}" spellcheck="false" />
-        <button type="button" class="btn btn-secondary" id="cc-list-add">${t("cc.add")}</button>
+        <button type="button" class="btn btn-primary" id="cc-list-add">${t("cc.add")}</button>
       </div>
       <div class="cc-note">${escapeHtml(t(spec.note))}</div>
     </section>`;
@@ -227,9 +248,12 @@ function render() {
   if (!container || !isOpen || !view) return;
   renderedSignature = signatureOf(view);
 
-  const tabs = ["topic", "modes", "bans", "excepts", "invites"].map((id) => [id, t(`cc.tab.${id}`)]);
-  const tabBar = tabs.map(([id, label]) =>
-    `<button type="button" class="cc-tab${id === activeTab ? " is-active" : ""}" data-tab="${id}">${escapeHtml(label)}</button>`
+  const tabs = ["topic", "modes", "bans", "excepts", "invites"].map((id) => {
+    const count = LIST_TABS[id] ? (view[id]?.length || 0) : 0;
+    return [id, t(`cc.tab.${id}`), count];
+  });
+  const tabBar = tabs.map(([id, label, count]) =>
+    `<button type="button" class="cc-tab${id === activeTab ? " is-active" : ""}" data-tab="${id}">${escapeHtml(label)}${count ? `<span class="cc-tab-count">${count}</span>` : ""}</button>`
   ).join("");
   const body = activeTab === "modes" ? renderModes() : LIST_TABS[activeTab] ? renderList(activeTab) : renderTopic();
 
@@ -259,6 +283,37 @@ function attachListeners() {
   container.addEventListener("click", onClick);
   container.addEventListener("input", onInput);
   container.addEventListener("change", onInput);
+  container.addEventListener("keydown", onKeyDown);
+}
+
+function insertTopicCode(input, code) {
+  const start = input.selectionStart ?? input.value.length;
+  const end = input.selectionEnd ?? input.value.length;
+  input.setRangeText(code, start, end, "end");
+  input.focus();
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+}
+
+function onKeyDown(e) {
+  if (!inDialog(e.target) || e.target.id !== "cc-topic-input") return;
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey) {
+    if (e.code === "KeyK") {
+      e.preventDefault();
+      if (view.openColorPicker) view.openColorPicker(e.target);
+      else insertTopicCode(e.target, "\x03");
+      return;
+    }
+    const code = FORMAT_CODES[e.code];
+    if (code) {
+      e.preventDefault();
+      insertTopicCode(e.target, code);
+      return;
+    }
+  }
+  if (e.key === "Enter" && !e.shiftKey) {
+    e.preventDefault();
+    document.getElementById("cc-topic-set")?.click();
+  }
 }
 
 function inDialog(target) {
@@ -269,7 +324,11 @@ function inDialog(target) {
 function onInput(e) {
   if (!inDialog(e.target)) return;
   const field = e.target;
-  if (field.id === "cc-topic-input") drafts.topic = field.value;
+  if (field.id === "cc-topic-input") {
+    drafts.topic = field.value;
+    const prev = document.getElementById("cc-topic-preview");
+    if (prev) prev.innerHTML = field.value ? parseIrcToHtml(field.value) : `<em>${escapeHtml(t("cc.noTopic"))}</em>`;
+  }
   else if (field.id === "cc-list-input" && LIST_TABS[activeTab]) drafts.list = { ...(drafts.list || {}), [activeTab]: field.value };
   else if (field.dataset.flag || field.id === "cc-key-on" || field.id === "cc-mode-key" || field.id === "cc-limit-on" || field.id === "cc-mode-limit") {
     captureModesDraft();
@@ -301,6 +360,28 @@ function onClick(e) {
   if (el.dataset.tab) {
     activeTab = el.dataset.tab;
     render();
+    return;
+  }
+  if (el.id === "cc-fmt-color") {
+    const input = document.getElementById("cc-topic-input");
+    if (!input) return;
+    if (view.openColorPicker) view.openColorPicker(input);
+    else insertTopicCode(input, "\x03");
+    return;
+  }
+  if (el.dataset.fmt !== undefined) {
+    const input = document.getElementById("cc-topic-input");
+    if (input) insertTopicCode(input, el.dataset.fmt);
+    return;
+  }
+  if (el.dataset.reuseTopic !== undefined) {
+    const history = [...(view.history || [])].reverse();
+    const item = history[Number(el.dataset.reuseTopic)];
+    const input = document.getElementById("cc-topic-input");
+    if (!item || !input) return;
+    input.value = item.topic || "";
+    input.focus();
+    input.dispatchEvent(new Event("input", { bubbles: true }));
     return;
   }
   if (el.id === "cc-topic-set") {

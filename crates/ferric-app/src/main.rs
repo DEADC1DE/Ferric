@@ -2120,7 +2120,8 @@ async fn get_buffer_history(
     reload_lines: Option<usize>,
     state: State<'_, Arc<AppSharedState>>,
 ) -> Result<Vec<ferric_core::state::manager::ChatMessage>, String> {
-    reload_log_for_window(
+    let t0 = Instant::now();
+    let (read_us, reload_lock_us) = reload_log_for_window(
         state.inner().as_ref(),
         &network,
         &buffer,
@@ -2129,13 +2130,20 @@ async fn get_buffer_history(
         reload_query.unwrap_or(false),
     )
     .await;
+    let t_lock = Instant::now();
     let st = state.app_state.lock().await;
-    Ok(st.buffer_history(&network, &buffer, limit.unwrap_or(2000)))
+    let lock_us = reload_lock_us + t_lock.elapsed().as_micros() as u64;
+    let t_build = Instant::now();
+    let history = st.buffer_history(&network, &buffer, limit.unwrap_or(2000));
+    drop(st);
+    let build_us = t_build.elapsed().as_micros() as u64;
+    state.perf.record_history(read_us, lock_us, build_us, t0.elapsed().as_micros() as u64);
+    Ok(history)
 }
 
 /// Puts the newest `lines` lines of a window's log from before this run in front of its messages, once
 /// per window. Only for the kinds the Options allow: channels or queries. The file is read without the
-/// state lock held.
+/// state lock held. Returns the microseconds spent on the file read and on waiting for the state lock.
 async fn reload_log_for_window(
     state: &AppSharedState,
     network: &str,
@@ -2143,18 +2151,21 @@ async fn reload_log_for_window(
     lines: usize,
     channel_on: bool,
     query_on: bool,
-) {
+) -> (u64, u64) {
     let lines = lines.min(ferric_core::state::manager::MAX_BUFFER_MESSAGES);
     if lines == 0 {
-        return;
+        return (0, 0);
     }
+    let t_lock = Instant::now();
     let target = state.app_state.lock().await.log_reload_target(network, buffer);
+    let mut lock_us = t_lock.elapsed().as_micros() as u64;
     let Some((is_channel, before_secs)) = target else {
-        return;
+        return (0, lock_us);
     };
     if !(if is_channel { channel_on } else { query_on }) {
-        return;
+        return (0, lock_us);
     }
+    let t_read = Instant::now();
     let log_dir = state.logging.lock().map(|settings| settings.dir.clone()).ok();
     let (net, key) = (network.to_string(), buffer.to_lowercase());
     let read = tokio::task::spawn_blocking(move || match log_dir {
@@ -2164,8 +2175,12 @@ async fn reload_log_for_window(
         None => Vec::new(),
     });
     let logged = read.await.unwrap_or_default();
+    let read_us = t_read.elapsed().as_micros() as u64;
     let messages: Vec<_> = logged.iter().map(message_from_log_line).collect();
+    let t_lock = Instant::now();
     state.app_state.lock().await.insert_log_reload(network, buffer, messages);
+    lock_us += t_lock.elapsed().as_micros() as u64;
+    (read_us, lock_us)
 }
 
 /// `/clear`: empties one buffer's scrollback in the backend too, so opening it again does not
