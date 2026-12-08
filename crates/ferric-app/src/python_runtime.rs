@@ -1179,8 +1179,9 @@ mod tests {
             ]
         });
         let res = convert_json_to_run_result(&json);
-        assert_eq!(res.effects.len(), 1); // Only the valid notice
-        assert_eq!(res.notices.len(), 4);
+        // Login verbs go out too; only the line with CR/LF is refused.
+        assert_eq!(res.effects.len(), 4);
+        assert_eq!(res.notices.len(), 1);
     }
 
     #[tokio::test]
@@ -1615,13 +1616,13 @@ def init():
 import ferric
 @ferric.on_load
 def init():
-    ferric.raw("PASS secret")
+    ferric.raw("PRIVMSG #a :x QUIT")
 "##;
         let Ok((notices, run_res)) = rt.load("bad_onload.py", code).await else {
             return;
         };
         assert_eq!(notices.len(), 1, "expected raw rejection notice, got {notices:?}");
-        assert!(notices[0].contains("PASS"));
+        assert!(notices[0].contains("CR, LF"));
         assert!(run_res.effects.is_empty());
         assert!(run_res.notices.is_empty());
 
