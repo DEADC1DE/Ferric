@@ -1199,11 +1199,9 @@ summary:focus-visible,
 .msg-row.kind-join { color: var(--col-join, var(--ev-join)); }
 .msg-row.kind-quit { color: var(--col-quit, var(--ev-quit)); }
 
-/* A highlighted line keeps its background and its bar; the text colour stays as it is. */
+/* A highlighted line keeps its background; the text colour stays as it is. */
 .msg-row.highlight {
   background: var(--hl-bg);
-  border-left: 2px solid var(--col-highlight, var(--hl-bar));
-  padding-left: 4px;
 }
 
 .msg-action .msg-content {
