@@ -799,8 +799,29 @@ function mountAppShell() {
     input.focus({ preventScroll: true });
   });
   messagesLog?.addEventListener("dblclick", (e) => {
-    if (e.target === e.currentTarget) openChannelCentralForActive();
+    if (e.target.closest("a, button, input, select, textarea")) return;
+    window.getSelection()?.removeAllRanges();
+    openChannelCentralForActive();
   });
+  window.addEventListener("focus", () => {
+    const active = document.activeElement;
+    if (!active || active === document.body || active === document.documentElement) {
+      focusChatInput();
+    }
+  });
+}
+
+function focusChatInput() {
+  const input = document.getElementById("chat-input");
+  if (!input || input.disabled) return;
+  if (document.querySelector(".modal-overlay, .cc-backdrop, .options-submodal-overlay, .script-dlg-backdrop")) return;
+  const menu = document.getElementById("context-menu");
+  if (menu && menu.style.display !== "none") return;
+  const active = document.activeElement;
+  if (active && active !== document.body && active !== document.documentElement && active !== input) {
+    if (active.matches("input, textarea, select, [contenteditable]")) return;
+  }
+  input.focus({ preventScroll: true });
 }
 
 // What Channel Central shows for one channel, read from the current state. Null when the channel
@@ -828,6 +849,7 @@ function channelCentralViewFor(networkId, channelName) {
     canOp: /[@&~]/.test(buf.users?.[ownNick]?.prefix || ""),
     send,
     onSetTopic: (text) => send(`TOPIC ${buf.name} :${text}`),
+    openColorPicker: (input) => openChatColorPopup(input),
     // 324 gives the flags, key and limit; MODE with b, e and I gives the three lists (367/348/346).
     requestLists: () => {
       send(`MODE ${buf.name}`);
@@ -1724,6 +1746,52 @@ function observeLongTasks() {
 }
 observeLongTasks();
 
+// Window state over time, and a fixed bit of work timed against its value at start: a long frame while the
+// window was in the background, or while the probe runs slower than at start, points at the system, not the page.
+const windowStateLog = [];
+function windowStateNow() {
+  return document.visibilityState === "hidden" ? "hidden" : document.hasFocus() ? "focus" : "background";
+}
+function recordWindowState() {
+  windowStateLog.push({ at: performance.now(), state: windowStateNow() });
+  if (windowStateLog.length > 30) windowStateLog.shift();
+}
+function windowStateAt(time) {
+  let state = windowStateLog.length ? windowStateLog[0].state : "unknown";
+  for (const e of windowStateLog) {
+    if (e.at <= time) state = e.state;
+  }
+  return state;
+}
+let cpuProbeSink = 0;
+let cpuProbeBase = 0;
+let cpuProbeWarm = false;
+function cpuProbeMs() {
+  const t0 = performance.now();
+  let x = 0;
+  for (let i = 0; i < 1000000; i++) x += Math.sqrt(i);
+  cpuProbeSink = x;
+  return performance.now() - t0;
+}
+function cpuProbeRatio() {
+  // The first runs are slow while the engine compiles the loop: the base is taken a few seconds after start,
+  // and a probe before that has no ratio. The timer is coarse: a run it reads as 0 says nothing.
+  const ms = cpuProbeMs();
+  if (ms <= 0) return null;
+  if (!cpuProbeBase || ms < cpuProbeBase) cpuProbeBase = ms;
+  return cpuProbeWarm ? ms / cpuProbeBase : null;
+}
+if (typeof window !== "undefined" && typeof document !== "undefined") {
+  recordWindowState();
+  window.addEventListener("focus", recordWindowState);
+  window.addEventListener("blur", recordWindowState);
+  document.addEventListener("visibilitychange", recordWindowState);
+  setTimeout(() => {
+    for (let i = 0; i < 5; i++) cpuProbeRatio();
+    cpuProbeWarm = true;
+  }, 5000);
+}
+
 // What a long task contains: which script ran how long, and how much of the frame went to layout.
 // Long Animation Frames name the function or event that started each script.
 function noteLongFrame(entry) {
@@ -1743,7 +1811,7 @@ function noteLongFrame(entry) {
   list.push({
     dur: entry.duration,
     cause: causeAt(entry.startTime),
-    text: `${entry.duration.toFixed(0)}ms after ${causeAt(entry.startTime)} (render ${renderMs.toFixed(0)}ms, of it style/layout ${layoutMs.toFixed(0)}ms): ${scripts.length ? scripts.join("; ") : "no script"}`,
+    text: `${entry.duration.toFixed(0)}ms after ${causeAt(entry.startTime)} (render ${renderMs.toFixed(0)}ms, of it style/layout ${layoutMs.toFixed(0)}ms; window ${windowStateAt(entry.startTime)}, cpu probe x${(cpuProbeRatio() ?? NaN).toFixed(1).replace("NaN", "?")}): ${scripts.length ? scripts.join("; ") : "no script"}`,
   });
   list.sort((a, b) => b.dur - a.dur);
   if (list.length > 3) list.length = 3;
@@ -1961,6 +2029,10 @@ async function clearBufferLines(networkId, key) {
   const buf = state.networks[networkId]?.buffers[key];
   if (!buf) return;
   buf.messages = [];
+  // The counts of a cleared window go too; the baseline keeps them at 0 until the backend has reset its own.
+  buf.unread_count = 0;
+  buf.highlight_count = 0;
+  readBaseline[`${networkId}/${key}`] = { u: buf._rawUnread || 0, h: buf._rawHighlight || 0 };
   invalidateLog();
   render();
   if (!isTauri) return;
@@ -2438,6 +2510,9 @@ function render() {
   snapshotScroll();
   const net = state.networks[state.active_network];
   const activeBuf = net ? net.buffers[net.active_buffer] : null;
+  const curBufKey = net && activeBuf ? `${net.id}/${net.active_buffer}` : "";
+  const bufChanged = rendered.lastBufKey !== undefined && rendered.lastBufKey !== curBufKey;
+  rendered.lastBufKey = curBufKey;
   const app = document.getElementById("app");
   if (app) app.classList.toggle("hide-nicklist", !state.showNicklist);
   if (app) app.classList.toggle("hide-switchbar", !state.showSwitchbar);
@@ -2512,6 +2587,7 @@ function render() {
 
   // A redraw keeps the view where it is: the current match is not revealed again.
   if (isLogFindOpen()) refreshLogFind(false, false);
+  if (bufChanged) focusChatInput();
 
   const renderEnd = performance.now();
   frontendPerf.lastRenderTotalMs = renderEnd - renderStart;
@@ -2532,6 +2608,7 @@ function render() {
       measureMs: logPhaseMs.measure,
       tailMs: logPhaseMs.tail,
       freshRows: logPhaseMs.fresh,
+      exoticRows: logPhaseMs.exotic,
       nicklistMs: tNick1 - tNick0,
       rows: logEl ? logEl.querySelectorAll(":scope > [data-msg-id]").length : 0,
       messages: activeBuf?.messages?.length ?? 0,
@@ -2796,8 +2873,7 @@ function activateBuffer(networkId, bufferName) {
     markSwitch(pending, "sync");
   }
   tryFinishSwitch();
-  const input = document.getElementById("chat-input");
-  if (input && !input.disabled) input.focus({ preventScroll: true });
+  focusChatInput();
 }
 
 // The log holds only the rows near the view (logWindow.js). The rows above and below are two spacer
@@ -2856,7 +2932,7 @@ function renderLogRows(msgs, sigs, from, to) {
 // Time of the last syncLogWindow, in parts (telemetry, /PERF line 9): prep = reads and window math
 // before the new rows, rows = building and inserting them, measure = reading their heights (forced layout),
 // tail = spacer and scroll writes after that. fresh = rows built in this sync.
-const logPhaseMs = { prep: 0, rows: 0, measure: 0, tail: 0, fresh: 0 };
+const logPhaseMs = { prep: 0, rows: 0, measure: 0, tail: 0, fresh: 0, exotic: 0 };
 
 // Brings the rows in the DOM to the window the view needs and the spacers to the rest. `stick` puts the
 // view at the newest message; otherwise the message at the top of the view stays where it was, even
@@ -2991,6 +3067,8 @@ function syncLogWindow(log, msgs, bufKey, { stick = false, full = false, anchorI
   if (changed) offsets = buildOffsets(heights);
   logPhaseMs.measure = performance.now() - tMeasure0;
   logPhaseMs.fresh = rows.filter((row) => row.fresh).length;
+  // Fresh rows with glyphs beyond Latin (emoji, CJK, ...): the first use of such a set costs a font fallback lookup.
+  logPhaseMs.exotic = rows.filter((row) => row.fresh && /[^\u0000-\u024F\u2000-\u206F]/.test(row.el.textContent)).length;
   const tTail0 = performance.now();
 
   logWin.top.style.height = `${offsets[lo]}px`;
@@ -3196,6 +3274,7 @@ function updateMessages(activeBuf, wasAtBottom = true) {
   logPhaseMs.measure = 0;
   logPhaseMs.tail = 0;
   logPhaseMs.fresh = 0;
+  logPhaseMs.exotic = 0;
 
   if (!activeBuf || !activeBuf.messages) {
     const hasNetworks = state.networks && Object.keys(state.networks).length > 0;
@@ -3932,7 +4011,7 @@ async function handleUserInput(text) {
         pushStatusNotice(net.id, `8. [Longest tasks] ${tasks.length ? tasks.join("; ") : "none"}`, net.active_buffer);
         const slowRender = fp.slowestRender;
         const slowRenderText = slowRender
-          ? `${slowRender.ms.toFixed(1)}ms after ${slowRender.caller} (sidebar ${slowRender.sidebarMs.toFixed(1)}ms, msgs ${slowRender.msgsMs.toFixed(1)}ms (prep ${slowRender.prepMs.toFixed(1)}ms, rows ${slowRender.rowsMs.toFixed(1)}ms, measure ${slowRender.measureMs.toFixed(1)}ms, tail ${slowRender.tailMs.toFixed(1)}ms, ${slowRender.freshRows} new rows), nicklist ${slowRender.nicklistMs.toFixed(1)}ms, other ${(slowRender.ms - slowRender.sidebarMs - slowRender.msgsMs - slowRender.nicklistMs).toFixed(1)}ms; rows ${slowRender.rows} of ${slowRender.messages} messages; selection ${slowRender.selection ? "yes" : "no"})`
+          ? `${slowRender.ms.toFixed(1)}ms after ${slowRender.caller} (sidebar ${slowRender.sidebarMs.toFixed(1)}ms, msgs ${slowRender.msgsMs.toFixed(1)}ms (prep ${slowRender.prepMs.toFixed(1)}ms, rows ${slowRender.rowsMs.toFixed(1)}ms, measure ${slowRender.measureMs.toFixed(1)}ms, tail ${slowRender.tailMs.toFixed(1)}ms, ${slowRender.freshRows} new rows, ${slowRender.exoticRows} with non-Latin glyphs), nicklist ${slowRender.nicklistMs.toFixed(1)}ms, other ${(slowRender.ms - slowRender.sidebarMs - slowRender.msgsMs - slowRender.nicklistMs).toFixed(1)}ms; rows ${slowRender.rows} of ${slowRender.messages} messages; selection ${slowRender.selection ? "yes" : "no"})`
           : "none yet";
         pushStatusNotice(net.id, `9. [Slowest render] ${slowRenderText}`, net.active_buffer);
         if (backendPerf && backendPerf.history_calls !== undefined) {

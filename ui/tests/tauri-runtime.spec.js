@@ -412,6 +412,23 @@ test("switching away and back lands on the newest line", async ({ page }) => {
   await expect.poll(gap, { timeout: 3000 }).toBeLessThan(3);
 });
 
+test("clearing a window from the sidebar menu zeroes its unread and highlight counts", async ({ page }) => {
+  await openTauriUi(page, { second: true });
+  await page.evaluate(() => {
+    const { state, listeners } = window.__testTauri;
+    const otherBuf = state.networks.local.buffers["#other"];
+    otherBuf.unread_count = 4;
+    otherBuf.highlight_count = 1;
+    state.revision++;
+    listeners.get("irc-event")({ event: "irc-event", id: 3, payload: { type: "Message", payload: { network: "local", target: "#other", sender: "Alice", text: "ping", is_notice: false } } });
+  });
+  const item = page.locator('#nav-section .channel-item[data-buf="#other"]');
+  await expect(item.locator(".badge")).toHaveText("4");
+  await item.click({ button: "right" });
+  await page.locator('[data-action="clear"]').click();
+  await expect(item.locator(".badge")).toHaveCount(0);
+});
+
 test("sidebar and switchbar update unread badges in-place while preserving DOM node identity", async ({ page }) => {
   await page.addInitScript(() => {
     localStorage.setItem("ferric-switchbar", "on");
@@ -594,10 +611,11 @@ test("/PERF reports the timing of the last channel switch", async ({ page }) => 
   await expect(page.locator("#messages-log")).toContainText("9. [Slowest render]");
   await expect(page.locator("#messages-log")).toContainText("(sidebar ");
   await expect(page.locator("#messages-log")).toContainText("(prep ");
-  await expect(page.locator("#messages-log")).toContainText("new rows)");
+  await expect(page.locator("#messages-log")).toContainText("with non-Latin glyphs)");
   await expect(page.locator("#messages-log")).toContainText("10. [Backend history] calls: 2");
   await expect(page.locator("#messages-log")).toContainText("slowest: 7.5ms (read 4.1ms, lock 0.6ms, build 2.2ms)");
   await expect(page.locator("#messages-log")).toContainText("11. [Long frames]");
+  await expect(page.locator("#messages-log")).toContainText(/cpu probe x(\d|\?)/);
   await expect(page.locator("#messages-log")).toContainText("12. [Log resize]");
 });
 

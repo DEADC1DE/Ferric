@@ -13,9 +13,6 @@ pub const MAX_LINE_BYTES: usize = 510;
 /// Longest nick, channel or target accepted. Servers cap these lower; this only bounds the input.
 const MAX_NAME_BYTES: usize = 64;
 
-/// Verbs `/raw` refuses: a script must not log in, authenticate or become an operator.
-const RAW_DENIED: &[&str] = &["PASS", "AUTHENTICATE", "OPER"];
-
 /// Which open windows a broadcast reaches.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BroadcastScope {
@@ -149,15 +146,6 @@ pub fn raw_refusal(line: &str) -> Option<String> {
     if line.len() > MAX_LINE_BYTES {
         return Some(format!("/raw line is longer than {MAX_LINE_BYTES} bytes"));
     }
-    // A leading prefix (`:server VERB ...`) is skipped; the verb is the next word.
-    let body = match line.strip_prefix(':') {
-        Some(rest) => rest.split_once(' ').map_or("", |(_, after)| after),
-        None => line,
-    };
-    let verb = body.split(' ').next().unwrap_or("").to_ascii_uppercase();
-    if RAW_DENIED.contains(&verb.as_str()) {
-        return Some(format!("/raw may not send {verb}"));
-    }
     None
 }
 
@@ -190,12 +178,11 @@ mod tests {
     }
 
     #[test]
-    fn raw_refuses_login_verbs_and_bad_lines() {
+    fn raw_sends_any_verb_but_refuses_bad_lines() {
         assert!(raw_refusal("PRIVMSG #a :hi").is_none());
-        assert!(raw_refusal("pass secret").is_some());
-        assert!(raw_refusal("AUTHENTICATE PLAIN").is_some());
-        assert!(raw_refusal("OPER name pw").is_some());
-        assert!(raw_refusal(":server OPER name pw").is_some());
+        assert!(raw_refusal("pass secret").is_none());
+        assert!(raw_refusal("AUTHENTICATE PLAIN").is_none());
+        assert!(raw_refusal("OPER name pw").is_none());
         assert!(raw_refusal("").is_some());
         assert!(raw_refusal("MODE a\r\nQUIT").is_some());
         assert!(raw_refusal(&format!("PRIVMSG a :{}", "x".repeat(600))).is_some());

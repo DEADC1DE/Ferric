@@ -775,7 +775,8 @@ impl AppState {
     }
 
     /// `/clear`: drops one buffer's scrollback, so `buffer_history` and the UI sync no longer hold
-    /// those lines. Returns false when the buffer does not exist.
+    /// those lines, and with them the unread and highlight counts of the window. Returns false when
+    /// the buffer does not exist.
     pub fn clear_buffer_messages(&mut self, network: &str, buffer: &str) -> bool {
         let key = buffer.to_lowercase();
         if !self.networks.get(network).is_some_and(|net| net.buffers.contains_key(&key)) {
@@ -786,6 +787,8 @@ impl AppState {
             return false;
         };
         buf.messages.clear();
+        buf.unread_count = 0;
+        buf.highlight_count = 0;
         true
     }
 
@@ -2530,6 +2533,22 @@ mod tests {
         assert_eq!(messages.len(), 1);
         assert_eq!(messages[0].text, "after");
         assert!(!state.clear_buffer_messages("net", "missing"));
+    }
+
+    #[test]
+    fn clear_buffer_zeroes_the_unread_and_highlight_counts() {
+        let mut state = AppState::new();
+        join(&mut state, "Alice", None);
+        msg(&mut state, "#chan", "Alice", "one");
+        msg(&mut state, "#chan", "Alice", "me: two");
+        state.networks.get_mut("net").unwrap().active_buffer = "status".into();
+        msg(&mut state, "#chan", "Alice", "three");
+        assert!(state.networks["net"].buffers["#chan"].unread_count > 0);
+        assert!(state.clear_buffer_messages("net", "#Chan"));
+        let buf = &state.networks["net"].buffers["#chan"];
+        assert_eq!((buf.unread_count, buf.highlight_count), (0, 0));
+        let snap = state.ui_snapshot_delta(false);
+        assert_eq!(snap.networks["net"].buffers["#chan"].unread_count, 0);
     }
 
     #[test]
