@@ -3,8 +3,8 @@
 Keep this current. Newest state wins; delete what turns out wrong. Max 100 lines; delete closed items.
 
 ## Repos, release, deploy (2026-12-09)
-- Current release: `v0.2.4` on both GitLab (`C:\dev\ferric-gitlab`) and GitHub (`C:\dev\ferric-github`, `DEADC1DE/Ferric`); older `v0.2.0`–`v0.2.3` tags/releases removed.
-- Deployed EXE: `C:\Apps\Ferric\ferric-app.exe` (0.2.4 build).
+- Current release: `v0.2.5` on both GitLab (`C:\dev\ferric-gitlab`) and GitHub (`C:\dev\ferric-github`, `DEADC1DE/Ferric`); older `v0.2.0`–`v0.2.4` tags/releases removed.
+- Deployed EXE: `C:\Apps\Ferric\ferric-app.exe` (`SHA256=46AD9CC0…`, includes Server Manager Copy/no-hscroll & chat dblclick fix; version string 0.2.4 until next local deploy).
 - Deploy procedure: `npm run build` in `ui`, `cargo build --release -p ferric-app`, stop `C:\Apps\Ferric\ferric-app.exe`, copy `target\release\ferric-app.exe`, compare SHA256, `git checkout -- crates/ferric-app/gen/schemas` if changed. Deploy only on user approval (ends the IRC session); user starts the EXE directly from desktop/explorer.
 - Release installers: `@tauri-apps/cli` in `ui/package.json` must stay pinned to the `tauri` crate version in `Cargo.lock` (`2.12.6`). Untested: NSIS/MSI upgrade over existing install.
 
