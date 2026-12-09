@@ -4,6 +4,8 @@ All notable changes to Ferric are documented in this file.
 
 ## [Unreleased]
 
+## [0.2.5] - 2026-12-09
+
 ### Added
 - **Copy** button in Server Manager to duplicate an existing server entry (pre-fills host, port, TLS, password, nick, ident, real name, and network into a new entry).
 

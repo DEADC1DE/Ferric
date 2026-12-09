@@ -1015,7 +1015,7 @@ dependencies = [
 
 [[package]]
 name = "ferric-app"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "ferric-core",
  "reqwest 0.12.28",
@@ -1031,7 +1031,7 @@ dependencies = [
 
 [[package]]
 name = "ferric-core"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "aes-gcm",
  "argon2",
