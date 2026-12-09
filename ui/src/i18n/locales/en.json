@@ -917,6 +917,7 @@
     "sm.up": "Up",
     "sm.down": "Down",
     "sm.edit": "Edit",
+    "sm.copy": "Copy",
     "sm.delete": "Delete",
     "sm.reload": "Reload",
     "sm.add": "Add server",

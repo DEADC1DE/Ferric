@@ -1199,6 +1199,15 @@ summary:focus-visible,
   overflow-wrap: anywhere;
   color: var(--col-normal, var(--text));
   contain: layout style;
+  user-select: none;
+}
+
+.msg-time,
+.msg-sender,
+.msg-tag,
+.msg-tag-who,
+.msg-content {
+  user-select: text;
 }
 
 /* Stand-ins for the rows out of the DOM: their heights make the scrollbar cover the whole scrollback. */

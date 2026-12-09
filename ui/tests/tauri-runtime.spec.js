@@ -53,7 +53,19 @@ async function openTauriUi(page, { locked = false, history = 0, second = false, 
       next_msg_id: 1,
       revision: 1,
     };
-    const store = { history: [], master: "pw", locked, fish: [{ section: "net:#old", target: "#old", key: "k1", date: "01.01.2026" }] };
+    const store = {
+      history: [],
+      master: "pw",
+      locked,
+      fish: [{ section: "net:#old", target: "#old", key: "k1", date: "01.01.2026" }],
+      servers: [
+        { host: "znc.example.net", port: 59000, use_tls: true, password: "secret", nick: "Tester", altnick: "Tester_", username: "user/net1", realname: "Real User" },
+      ],
+      order: [
+        { host: "znc.example.net", port: 59000, ident: "user/net1", name: "ZNC-Net1", enabled: true },
+      ],
+      mtime: 1,
+    };
     store.history = Array.from({ length: history }, (_, i) => ({
       id: 1000 + i,
       sender: "Alice",
@@ -95,6 +107,17 @@ async function openTauriUi(page, { locked = false, history = 0, second = false, 
           };
         }
         if (cmd === "server_store_status") return { has_master: true, locked: store.locked };
+        if (cmd === "get_server_list") return { file: "ferric.db", rows: structuredClone(store.servers), mtime: store.mtime };
+        if (cmd === "save_server_list") {
+          store.servers = structuredClone(args.rows);
+          store.mtime += 1;
+          return { file: "ferric.db", rows: structuredClone(store.servers), mtime: store.mtime };
+        }
+        if (cmd === "get_server_order") return structuredClone(store.order);
+        if (cmd === "save_server_order") {
+          store.order = structuredClone(args.entries);
+          return null;
+        }
         if (cmd === "list_language_files") return [];
         if (cmd === "read_language_file") {
           return JSON.stringify({ code: "fr", name: "Français", messages: { "opt.language": "Langue", "msg.join": "{nick} a rejoint {channel}" } });
@@ -841,4 +864,30 @@ test("a saved options file that still holds the four removed switches loads, and
     expect(stored).not.toHaveProperty(key);
   }
   expect(stored.prefixShowModes).toBe(false);
+});
+
+test("Server Manager copy button opens a prefilled New server form and saves a duplicate", async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 760 });
+  await openTauriUi(page);
+  await page.locator("summary", { hasText: "Tools" }).click();
+  await page.locator('[data-menu-action="open-server-manager"]').click();
+  await expect(page.locator("#server-modal-backdrop")).toBeVisible();
+  const noHorizScroll = await page.locator(".server-table-wrap").evaluate((el) => el.scrollWidth <= el.clientWidth);
+  expect(noHorizScroll).toBe(true);
+  await page.locator('.server-actions [data-action="copy"]').first().click();
+
+  await expect(page.locator("#srv-host")).toHaveValue("znc.example.net");
+  await expect(page.locator("#srv-port")).toHaveValue("59000");
+  await expect(page.locator("#srv-tls")).toBeChecked();
+  await expect(page.locator("#srv-password")).toHaveValue("secret");
+  await expect(page.locator("#srv-ident")).toHaveValue("user/net1");
+  await expect(page.locator("#srv-network")).toHaveValue("ZNC-Net1");
+
+  await page.locator("#srv-ident").fill("user/net2");
+  await page.locator("#srv-network").fill("ZNC-Net2");
+  await page.locator('#server-form button[type="submit"]').click();
+
+  await expect(page.locator(".server-table tbody tr")).toHaveCount(2);
+  await expect(page.locator(".server-table tbody")).toContainText("ZNC-Net1");
+  await expect(page.locator(".server-table tbody")).toContainText("ZNC-Net2");
 });

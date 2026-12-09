@@ -124,13 +124,17 @@ test("regex find jumps to off-screen matches and marks the current row", async (
   expect(inView).toBe(true);
 });
 
-test("double-clicking a message row opens Channel Central and switching channels keeps chat input focused", async ({ page }) => {
+test("double-clicking empty chat space opens Channel Central while double-clicking a word does not, and switching channels keeps chat input focused", async ({ page }) => {
   await page.locator('.channel-item[data-buf="#lounge"]').click();
   await expect(page.locator("#chat-input")).toBeFocused();
   await page.locator('.channel-item[data-buf="#Demo"]').click();
   await expect(page.locator("#chat-input")).toBeFocused();
 
   await page.locator("#messages-log .msg-content").first().dblclick();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+
+  const rowBox = await page.locator("#messages-log .msg-row").first().boundingBox();
+  await page.mouse.dblclick(rowBox.x + rowBox.width - 12, rowBox.y + rowBox.height / 2);
   await expect(page.getByRole("dialog")).toContainText("#Demo");
 });
 
