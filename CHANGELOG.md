@@ -4,6 +4,16 @@ All notable changes to Ferric are documented in this file.
 
 ## [Unreleased]
 
+### Added
+- **Copy** button in Server Manager to duplicate an existing server entry (pre-fills host, port, TLS, password, nick, ident, real name, and network into a new entry).
+
+### Changed
+- Redesigned Server Manager layout to eliminate horizontal scrolling (`min(940px, 95vw)` width, fixed table columns with ellipsis tooltips, inline `TLS` badge, `↑`/`↓` order controls, and a balanced 4-row form).
+
+### Fixed
+- Double-clicking a word in chat selects and copies it without opening Channel Central; double-clicking empty chat space still opens Channel Central.
+- Server Manager now refreshes the network name column immediately after saving a new or edited server's order.
+
 ## [0.2.4] - 2026-12-09
 
 ### Fixed

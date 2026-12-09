@@ -2,13 +2,14 @@
 
 .server-modal-card {
   display: flex;
-  width: min(780px, 94vw);
+  width: min(940px, 95vw);
   max-height: 88vh;
   flex-direction: column;
   overflow: hidden;
   color: var(--text);
   background: var(--dialog);
   border: 1px solid var(--line-dark);
+  border-radius: var(--fluent-radius, 8px);
   box-shadow: 0 16px 48px rgba(0, 0, 0, 0.6), inset 1px 1px var(--edge-light);
 }
 
@@ -76,14 +77,17 @@
 }
 
 .server-table-wrap {
-  max-height: 360px;
-  overflow: auto;
+  max-height: 300px;
+  overflow-y: auto;
+  overflow-x: hidden;
   border: 1px solid var(--line-dark);
+  border-radius: 6px;
   background: var(--dialog);
 }
 
 .server-table {
   width: 100%;
+  table-layout: fixed;
   border-collapse: collapse;
   font-size: 12px;
 }
@@ -92,19 +96,48 @@
   position: sticky;
   top: 0;
   z-index: 1;
-  padding: 8px 10px;
+  padding: 7px 8px;
   color: var(--muted);
   font-size: 11px;
   font-weight: 600;
   text-align: left;
   background: var(--dialog-title);
   border-bottom: 1px solid var(--line-dark);
+  white-space: nowrap;
 }
 
 .server-table td {
-  padding: 9px 10px;
+  padding: 6px 8px;
   vertical-align: middle;
   border-bottom: 1px solid var(--line);
+}
+
+.col-order { width: 58px; }
+.col-start { width: 44px; text-align: center !important; }
+.col-server { width: 26%; }
+.col-network { width: 17%; }
+.col-nick { width: 11%; }
+.col-ident { width: 11%; }
+.col-actions { width: 215px; }
+
+.server-cell-cut {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.server-tls-pill {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 0 5px;
+  border-radius: 4px;
+  border: 1px solid var(--line);
+  background: var(--chrome);
+  color: var(--muted);
+  font-family: var(--sans);
+  font-size: 10px;
+  font-weight: 600;
+  vertical-align: middle;
 }
 
 .server-table tbody tr:last-child td {
@@ -130,8 +163,13 @@
   white-space: nowrap;
 }
 
+.server-actions .btn-icon-sm {
+  padding: 2px 7px;
+  font-size: 11px;
+}
+
 .server-actions .btn-icon-sm + .btn-icon-sm {
-  margin-left: 6px;
+  margin-left: 4px;
 }
 
 .server-empty {
@@ -143,11 +181,12 @@
 .server-form {
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  padding: 14px 16px 16px;
+  gap: 10px;
+  padding: 12px 14px 14px;
   background: var(--dialog-title);
   border: 1px solid var(--line-dark);
   border-left: 3px solid var(--accent);
+  border-radius: 6px;
 }
 
 .server-form-title {
@@ -169,11 +208,23 @@
   font-size: 12px;
 }
 
+.server-port-tls {
+  display: flex;
+  align-items: flex-end;
+  gap: 12px;
+}
+
+.server-port-field {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
 .server-check {
   flex-direction: row !important;
   align-items: center;
   gap: 6px !important;
-  align-self: end;
+  padding-bottom: 6px;
+  white-space: nowrap;
 }
 
 .server-password {
