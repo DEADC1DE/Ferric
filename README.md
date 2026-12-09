@@ -9,7 +9,7 @@ Rust core · Tauri 2 shell · Windows and Linux
 ![Rust](https://img.shields.io/badge/Rust-2021%20edition-orange?logo=rust)
 ![Tauri](https://img.shields.io/badge/Tauri-2-24C8DB?logo=tauri&logoColor=white)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux-blue)
-![Version](https://img.shields.io/badge/version-0.2.3-8A2BE2)
+![Version](https://img.shields.io/badge/version-0.2.4-8A2BE2)
 ![License](https://img.shields.io/badge/license-MIT-green)
 ![Status](https://img.shields.io/badge/status-early%20development-yellow)
 
