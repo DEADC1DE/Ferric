@@ -891,3 +891,47 @@ test("Server Manager copy button opens a prefilled New server form and saves a d
   await expect(page.locator(".server-table tbody")).toContainText("ZNC-Net1");
   await expect(page.locator(".server-table tbody")).toContainText("ZNC-Net2");
 });
+
+test("scrolled-up chat keeps visible rows locked without subpixel shift on incoming messages", async ({ page }) => {
+  await openTauriUi(page, { history: 150 });
+  await page.addStyleTag({ content: ".messages-log { font-size: 13px; }" });
+  const before = await page.evaluate(async () => {
+    const log = document.getElementById("messages-log");
+    log.scrollTop = Math.max(0, log.scrollTop - 160);
+    await new Promise((resolve) => requestAnimationFrame(() => resolve()));
+    const logTop = log.getBoundingClientRect().top;
+    const first = [...log.querySelectorAll(".msg-row")].find((r) => r.getBoundingClientRect().bottom > logTop);
+    return { id: first?.dataset.msgId, top: first?.getBoundingClientRect().top ?? 0, scrollTop: log.scrollTop };
+  });
+
+  for (let i = 1; i <= 3; i++) {
+    await page.evaluate((k) => {
+      const s = window.__testTauri.state;
+      s.revision++;
+      s.networks.local.buffers["#room"].messages.push({
+        id: 2000 + k,
+        sender: "Alice",
+        text: `incoming line ${k}`,
+        spans: [],
+        is_notice: false,
+        is_action: false,
+        is_encrypted: false,
+        is_highlight: false,
+        timestamp: 1700001000000 + k * 1000,
+        from_log: false,
+      });
+      const cb = window.__testTauri.listeners.get("irc-event");
+      if (cb) cb({ payload: { type: "StateChanged" } });
+    }, i);
+    await page.waitForTimeout(80);
+  }
+
+  const after = await page.evaluate((id) => {
+    const log = document.getElementById("messages-log");
+    const row = log.querySelector(`.msg-row[data-msg-id="${id}"]`);
+    return { top: row?.getBoundingClientRect().top ?? -1, scrollTop: log.scrollTop };
+  }, before.id);
+
+  expect(after.scrollTop).toBe(before.scrollTop);
+  expect(Math.abs(after.top - before.top)).toBeLessThan(0.01);
+});
