@@ -785,10 +785,15 @@ function mountAppShell() {
   // The empty part of the chat (the log itself, not a message row) does the same.
   // A click in the chat puts the cursor in the message box, unless the click ends a text selection.
   const messagesLog = document.getElementById("messages-log");
+  let copiedOnMouseUp = false;
+  messagesLog?.addEventListener("mousedown", (e) => {
+    if (e.button === 0 && e.detail <= 1) copiedOnMouseUp = false;
+  });
   messagesLog?.addEventListener("mouseup", (e) => {
     if (e.button !== 0) return;
     const text = extractChatSelectionText(messagesLog, e.ctrlKey || e.metaKey);
     if (text) {
+      copiedOnMouseUp = true;
       void navigator.clipboard?.writeText(text).catch(() => {});
       window.getSelection()?.removeAllRanges();
     }
@@ -799,8 +804,10 @@ function mountAppShell() {
     input.focus({ preventScroll: true });
   });
   messagesLog?.addEventListener("dblclick", (e) => {
-    if (e.target.closest("a, button, input, select, textarea")) return;
-    window.getSelection()?.removeAllRanges();
+    const justCopied = copiedOnMouseUp;
+    copiedOnMouseUp = false;
+    if (justCopied || window.getSelection()?.toString()) return;
+    if (e.target.closest("a, button, input, select, textarea, .msg-time, .msg-sender, .msg-tag, .msg-tag-who, .msg-content")) return;
     openChannelCentralForActive();
   });
   window.addEventListener("focus", () => {
