@@ -3071,8 +3071,10 @@ function syncLogWindow(log, msgs, bufKey, { stick = false, full = false, anchorI
   logPhaseMs.exotic = rows.filter((row) => row.fresh && /[^\u0000-\u024F\u2000-\u206F]/.test(row.el.textContent)).length;
   const tTail0 = performance.now();
 
-  logWin.top.style.height = `${offsets[lo]}px`;
-  logWin.bottom.style.height = `${offsets[n] - offsets[hi]}px`;
+  const topPx = `${offsets[lo]}px`;
+  if (logWin.top.style.height !== topPx) logWin.top.style.height = topPx;
+  const bottomPx = `${offsets[n] - offsets[hi]}px`;
+  if (logWin.bottom.style.height !== bottomPx) logWin.bottom.style.height = bottomPx;
   logWin.key = bufKey;
   logWin.sigs = sigs;
   logWin.offsets = offsets;
@@ -3085,7 +3087,8 @@ function syncLogWindow(log, msgs, bufKey, { stick = false, full = false, anchorI
   } else if (anchorIdx !== null && newIdx >= 0) {
     log.scrollTop = Math.max(0, offsets[newIdx] - log.clientHeight / 3);
   } else {
-    log.scrollTop = newIdx >= 0 ? offsets[newIdx] + anchorRel : Math.min(oldTop, offsets[n]);
+    const nextTop = newIdx >= 0 ? offsets[newIdx] + anchorRel : Math.min(oldTop, offsets[n]);
+    if (Math.abs(nextTop - log.scrollTop) >= 0.5) log.scrollTop = nextTop;
   }
   logPhaseMs.tail = performance.now() - tTail0;
 }

@@ -1,0 +1,54 @@
+# Changelog
+
+All notable changes to Ferric are documented in this file.
+
+## [Unreleased]
+
+## [0.2.4] - 2026-12-09
+
+### Fixed
+- Eliminated text smoothing flicker when scrolled up in chat as new messages arrive (`background-attachment: local`, opaque scrolling backing, and skipping unchanged spacer/`scrollTop` updates).
+- Removed the left border bar on highlighted chat messages (`368dd70`).
+
+## [0.2.3] - 2026-12-08
+
+### Added
+- Channel Central redesign: wider layout, underline tabs with list counts, multiline topic editor with live IRC color preview, formatting toolbar (`B`, `I`, `U`, `K`, reset), history reuse button, and `Ctrl+K`/`B`/`U`/`I`/`E`/`O` + `Enter` shortcuts.
+- `/raw` now permits any IRC command verb (keeping CR/LF/NUL and length validation), and unknown script `/commands` are forwarded to the server as raw IRC lines.
+- Extended `/PERF` telemetry with `get_buffer_history` phase timings, Long Animation Frame script attribution, and log resize rebuild timings.
+
+### Fixed
+- Centered channel topic text in the topic bar.
+- Double-clicking anywhere in non-interactive parts of the chat log opens Channel Central.
+- Kept focus in the chat input box across channel switches, backend buffer changes, and window focus.
+
+## [0.2.2] - 2026-12-05
+
+### Added
+- `/play` command and **Play Central** queue window (`/playctrl`) for timed playback of text files and clipboard lines.
+- **Options → IRC** switches wired to backend and UI, including **Switch to new query window on incoming message** (`queryFocusOnOpen`, enabled by default).
+- README updates and FiSH menu screenshot (`413f41d`).
+
+### Fixed
+- Regex log search (`Ctrl+F`) now jumps reliably to off-screen matches, matches across formatting spans, and highlights the current row clearly.
+
+## [0.2.1] - 2026-12-04
+
+### Added
+- FiSH 10 menubar, channel, query, and nick context menus, including per-query CBC key exchange (`DH1080`) and a virtualized message log window (`logWindow.js`).
+
+### Fixed
+- Incoming encrypted channel topics (`TOPIC` and `332` `RPL_TOPIC`) are now decrypted automatically when a channel key is set.
+- Hardened local IP lookup for FiSH against proxy/SSRF pitfalls and capped cached log row heights at 4000 signatures.
+
+## [0.2.0] - 2026-12-03
+
+### Changed
+- Omitted empty `BufferState` and `ChatMessage` fields in state snapshots for faster IPC syncs.
+
+## [0.1.9] - 2026-12-02
+
+### Added
+- Windows MSI and NSIS (`setup.exe`) installers in release pipelines, plus **File → Check for updates…**.
+- System file picker dialog for **Import blow.ini…** and automatic `blow.ini` mode detection from key prefixes.
+- Auto-reconnect, automatic log reload on opening buffers (with whole-second timestamps), and in-app chat log search.
