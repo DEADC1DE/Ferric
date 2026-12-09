@@ -4,6 +4,9 @@ All notable changes to Ferric are documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+- Eliminated scrolled-up chat text flicker and subpixel distortion when new messages update the scrollbar: removed overlapping `::after`/`background-attachment: local` composited layers and `* { scrollbar-width: thin }` override (letting `::-webkit-scrollbar` and `contain: content` isolate painting cleanly), and anchored `syncLogWindow` to the visible row's exact viewport position with half-overscan top-window hysteresis and integer-pixel spacer heights.
+
 ## [0.2.5] - 2026-12-09
 
 ### Added

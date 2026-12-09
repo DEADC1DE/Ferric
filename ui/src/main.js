@@ -2995,29 +2995,53 @@ function syncLogWindow(log, msgs, bufKey, { stick = false, full = false, anchorI
   const viewport = log.clientHeight;
   const overscan = Math.max(LOG_MIN_OVERSCAN_PX, viewport);
   const newIdx = anchorSig !== null ? (sigIndex.get(anchorSig) ?? -1) : -1;
-  const wantTop = () => (stick ? offsets[n] : newIdx >= 0 ? offsets[newIdx] + anchorRel : Math.min(oldTop, offsets[n]));
-  let { lo, hi } = windowRange(offsets, wantTop(), viewport, overscan);
+  const startPos = Math.min(Math.max(0, stick ? offsets[n] : newIdx >= 0 ? offsets[newIdx] + anchorRel : Math.min(oldTop, offsets[n])), offsets[n]);
+  let { lo, hi } = windowRange(offsets, startPos, viewport, overscan);
 
   // Rows that are still in the DOM and still in the list.
   const present = logWin.rows.map((row) => ({ row, idx: full || switched ? undefined : sigIndex.get(row.sig) }));
-  if (!full && !switched && selectionInLog(log)) {
+  let minKept = Infinity;
+  let maxKept = -1;
+  let keptCount = 0;
+  for (const p of present) {
+    if (p.idx === undefined) continue;
+    minKept = Math.min(minKept, p.idx);
+    maxKept = Math.max(maxKept, p.idx);
+    keptCount++;
+  }
+  const hasSelection = !full && !switched && selectionInLog(log);
+  if (hasSelection && maxKept >= 0) {
     // A selection keeps its rows: the window only grows until the selection ends.
-    let minKept = Infinity;
-    let maxKept = -1;
-    for (const p of present) {
-      if (p.idx === undefined) continue;
-      minKept = Math.min(minKept, p.idx);
-      maxKept = Math.max(maxKept, p.idx);
-    }
-    if (maxKept >= 0) {
-      const wantLo = lo;
-      const wantHi = hi;
-      lo = Math.min(lo, minKept);
-      hi = Math.max(hi, maxKept + 1);
-      logWin.trimPending = lo !== wantLo || hi !== wantHi;
-    }
+    const wantLo = lo;
+    const wantHi = hi;
+    lo = Math.min(lo, minKept);
+    hi = Math.max(hi, maxKept + 1);
+    logWin.trimPending = lo !== wantLo || hi !== wantHi;
   } else {
     logWin.trimPending = false;
+    // Keep the top boundary stable while scrolled up and new lines arrive at the bottom,
+    // matching onLogScroll's half-overscan hysteresis so unmeasured rows above do not churn.
+    if (!stick && !full && !switched && anchorIdx === null && maxKept >= 0 && keptCount === maxKept - minKept + 1) {
+      const half = overscan / 2;
+      if (offsets[minKept] <= Math.max(0, startPos - half) && offsets[minKept] >= Math.max(0, startPos - overscan * 1.5)) {
+        lo = minKept;
+      }
+    }
+  }
+
+  let anchorEl = null;
+  let anchorViewportTop = 0;
+  if (!stick && !full && !switched && anchorIdx === null && logWin.rows.length > 0) {
+    const logTop = log.getBoundingClientRect().top;
+    for (const p of present) {
+      if (p.idx === undefined || p.idx < lo || p.idx >= hi) continue;
+      const r = p.row.el.getBoundingClientRect();
+      if (r.height > 0 && r.bottom > logTop) {
+        anchorEl = p.row.el;
+        anchorViewportTop = r.top;
+        break;
+      }
+    }
   }
 
   const keep = [];
@@ -3078,9 +3102,9 @@ function syncLogWindow(log, msgs, bufKey, { stick = false, full = false, anchorI
   logPhaseMs.exotic = rows.filter((row) => row.fresh && /[^\u0000-\u024F\u2000-\u206F]/.test(row.el.textContent)).length;
   const tTail0 = performance.now();
 
-  const topPx = `${offsets[lo]}px`;
+  const topPx = `${Math.round(offsets[lo])}px`;
   if (logWin.top.style.height !== topPx) logWin.top.style.height = topPx;
-  const bottomPx = `${offsets[n] - offsets[hi]}px`;
+  const bottomPx = `${Math.round(Math.max(0, offsets[n] - offsets[hi]))}px`;
   if (logWin.bottom.style.height !== bottomPx) logWin.bottom.style.height = bottomPx;
   logWin.key = bufKey;
   logWin.sigs = sigs;
@@ -3093,6 +3117,9 @@ function syncLogWindow(log, msgs, bufKey, { stick = false, full = false, anchorI
     log.scrollTop = log.scrollHeight;
   } else if (anchorIdx !== null && newIdx >= 0) {
     log.scrollTop = Math.max(0, offsets[newIdx] - log.clientHeight / 3);
+  } else if (anchorEl && anchorEl.isConnected) {
+    const delta = anchorEl.getBoundingClientRect().top - anchorViewportTop;
+    if (Math.abs(delta) >= 0.5) log.scrollTop = Math.max(0, log.scrollTop + delta);
   } else {
     const nextTop = newIdx >= 0 ? offsets[newIdx] + anchorRel : Math.min(oldTop, offsets[n]);
     if (Math.abs(nextTop - log.scrollTop) >= 0.5) log.scrollTop = nextTop;

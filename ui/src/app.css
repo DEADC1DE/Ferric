@@ -188,8 +188,19 @@
   box-sizing: border-box;
   margin: 0;
   padding: 0;
-  scrollbar-width: thin;
-  scrollbar-color: var(--line-dark) var(--sidebar);
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: var(--sidebar);
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--line-dark);
 }
 
 body {
@@ -662,24 +673,12 @@ summary:focus-visible,
 }
 
 .nav-section {
-  position: relative;
-  z-index: 0;
   min-height: 0;
   flex: 1 1 auto;
   overflow: auto;
   overscroll-behavior: contain;
-  contain: layout style;
+  contain: content;
   padding: 2px 0;
-  background-color: inherit;
-  background-attachment: local;
-}
-
-.nav-section::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  pointer-events: none;
   background-color: inherit;
 }
 
@@ -1139,11 +1138,9 @@ summary:focus-visible,
 
 /* Output: proportional text, bottom-anchored. The ::before spacer keeps the empty
    space above without shifting margin-top:auto across rows during scrollback fill.
-   The ::after fill and local background keep an opaque backing while scrolling or
-   in short channels so subpixel text smoothing does not flicker. */
+   contain: content isolates layout, style, and paint to the opaque scroll box without
+   overlapping composited pseudo-elements. */
 .messages-log {
-  position: relative;
-  z-index: 0;
   display: flex;
   min-height: 0;
   flex: 1 1 auto;
@@ -1154,11 +1151,10 @@ summary:focus-visible,
   overflow-anchor: none;
   scrollbar-gutter: stable;
   overscroll-behavior: contain;
-  contain: layout style;
+  contain: content;
   padding: 4px 8px;
   color: var(--text);
   background-color: var(--col-background, var(--paper));
-  background-attachment: local;
   font: var(--font-chat, var(--font-default, 12px var(--sans)));
   line-height: max(16px, 1.32em);
   user-select: text;
@@ -1167,15 +1163,6 @@ summary:focus-visible,
 .messages-log::before {
   content: "";
   margin-top: auto;
-}
-
-.messages-log::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  pointer-events: none;
-  background-color: inherit;
 }
 
 .messages-log:has(> .empty-state)::before {
@@ -1423,26 +1410,14 @@ body.is-resizing * {
 }
 
 .nicklist-users {
-  position: relative;
-  z-index: 0;
   min-height: 0;
   flex: 1 1 auto;
   overflow: auto;
   overscroll-behavior: contain;
-  contain: layout style;
+  contain: content;
   padding: 2px 0;
   background-color: inherit;
-  background-attachment: local;
   user-select: none; /* Shift-click selects rows, not text. */
-}
-
-.nicklist-users::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  pointer-events: none;
-  background-color: inherit;
 }
 
 .nicklist-empty {
