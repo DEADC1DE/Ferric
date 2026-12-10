@@ -300,6 +300,9 @@ mod tests {
             is_encrypted: false,
             timestamp: 1,
             sender_host: None,
+            msgid: None,
+            reply_to: None,
+            is_bot: false,
         };
         let mut app = AppState::new();
         app.handle_event(&message("a", "#one"));

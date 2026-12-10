@@ -999,9 +999,156 @@ test("/whois with a nick sends WHOIS without opening Address Book, and JOIN show
       from_log: false,
     });
     const cb = window.__testTauri.listeners.get("irc-event");
+    s.revision += 1;
     if (cb) cb({ payload: { type: "StateChanged" } });
   });
   await expect(page.locator("#messages-log")).toContainText("CP (cp@vhost.example) has joined #room");
   await expect(page.locator("#messages-log")).toContainText("CP (cp@vhost.example) has left #room (bye)");
   await expect(page.locator("#messages-log")).toContainText("CP (cp@vhost.example) has quit (Client exited)");
+});
+
+test("Tools > ZNC Control Center sends *status and *controlpanel commands over IRC", async ({ page }) => {
+  await openTauriUi(page);
+  await page.locator("summary", { hasText: "Tools" }).click();
+  await page.locator('[data-menu-action="open-znc-control"]').click();
+  await expect(page.locator("#znc-modal-backdrop")).toBeVisible();
+
+  await page.locator('[data-znc-chan-cmd="Attach"]').click();
+  await page.locator('[data-znc-tab="modules"]').click();
+  await page.locator('[data-znc-mod="status"][data-znc-cmd="ListMods"]').click();
+  await page.locator('[data-znc-tab="controlpanel"]').click();
+  await page.locator('[data-znc-mod="controlpanel"][data-znc-cmd="ListUsers"]').click();
+
+  await expect.poll(() => page.evaluate(() => window.__testTauri.calls.filter((c) => c.cmd === "send_raw").map((c) => c.args.raw))).toEqual(
+    expect.arrayContaining([
+      "PRIVMSG *status :ListMods",
+      "PRIVMSG *status :Attach #room",
+      "PRIVMSG *controlpanel :ListUsers",
+    ])
+  );
+});
+
+test("IRCv3 features: emoji picker, typing indicator, bot badge, reply, reactions, and /history", async ({ page }) => {
+  await openTauriUi(page);
+
+  await page.evaluate(() => {
+    const s = window.__testTauri.state;
+    const net = s.networks.local;
+    net.caps = ["message-tags", "chathistory", "echo-message"];
+    const buf = net.buffers["#room"];
+    buf.typing = { Alice: Date.now() + 5000 };
+    buf.messages.push(
+      {
+        id: 4001,
+        sender: "BotUser",
+        text: "First line",
+        spans: [],
+        is_notice: false,
+        is_action: false,
+        is_encrypted: false,
+        is_highlight: false,
+        timestamp: 1700003000000,
+        from_log: false,
+        msgid: "m-0",
+        is_bot: true,
+      },
+      {
+        id: 4002,
+        sender: "Alice",
+        text: "Second line",
+        spans: [],
+        is_notice: false,
+        is_action: false,
+        is_encrypted: false,
+        is_highlight: false,
+        timestamp: 1700003001000,
+        from_log: false,
+        msgid: "m-1",
+        reply_to: "m-0",
+        reactions: { "👍": ["Alice"] },
+      }
+    );
+    const cb = window.__testTauri.listeners.get("irc-event");
+    s.revision += 1;
+    if (cb) cb({ payload: { type: "StateChanged" } });
+  });
+
+  await expect(page.locator("#typing-indicator")).toContainText("Alice is typing");
+  await expect(page.locator('.msg-row[data-msgid="m-0"] .msg-bot-badge')).toHaveText("BOT");
+  await expect(page.locator('.msg-row[data-msgid="m-1"] .msg-reply-quote')).toContainText("BotUser");
+  await expect(page.locator('.msg-row[data-msgid="m-1"] .msg-reaction-pill')).toContainText("👍 1");
+
+  // Click reaction pill -> sends @+react=👍;+draft/reply=m-1 TAGMSG #room
+  await page.locator('.msg-row[data-msgid="m-1"] .msg-reaction-pill').click();
+
+  // Emoji picker inserts into #chat-input and triggers +typing=active
+  await page.locator("#emoji-picker-btn").click();
+  await expect(page.locator(".emoji-popover")).toBeVisible();
+  await page.locator(".emoji-search").fill("fire");
+  await page.locator('.emoji-item[title="fire"]').click();
+  await expect(page.locator("#chat-input")).toHaveValue("🔥");
+
+  // Reply context menu -> reply banner -> send @+draft/reply=m-1 PRIVMSG
+  await page.locator('.msg-row[data-msgid="m-1"] .msg-content').click({ button: "right" });
+  await page.locator("#context-menu .context-menu-item", { hasText: "Reply" }).click();
+  await expect(page.locator("#reply-banner")).toBeVisible();
+  await page.locator("#chat-input").fill("reply text");
+  await page.locator("#chat-input").press("Enter");
+
+  // /history 25 -> CHATHISTORY LATEST #room * 25
+  await page.locator("#chat-input").fill("/history 25");
+  await page.locator("#chat-input").press("Enter");
+
+  await expect.poll(() => page.evaluate(() => window.__testTauri.calls.filter((c) => c.cmd === "send_raw").map((c) => c.args.raw))).toEqual(
+    expect.arrayContaining([
+      "@+react=👍;+draft/reply=m-1 TAGMSG #room",
+      "@+typing=active TAGMSG #room",
+      "@+draft/reply=m-1 PRIVMSG #room :reply text",
+      "CHATHISTORY LATEST #room * 25",
+    ])
+  );
+});
+
+test("UnrealIRCd 6 extras: Monitor list, /setname, multiline batch, and Tools > UnrealIRCd Admin", async ({ page }) => {
+  await openTauriUi(page);
+
+  await page.evaluate(() => {
+    const s = window.__testTauri.state;
+    s.networks.local.caps = ["message-tags", "multiline", "extended-monitor", "standard-replies"];
+    s.networks.local.monitor_online = ["Friend1"];
+    s.revision += 1;
+    const cb = window.__testTauri.listeners.get("irc-event");
+    if (cb) cb({ payload: { type: "StateChanged" } });
+  });
+
+  await expect(page.locator("#monitor-section")).toBeVisible();
+  await expect(page.locator("#monitor-users")).toContainText("Friend1");
+
+  await page.locator("#chat-input").fill("/monitor +Bob");
+  await page.locator("#chat-input").press("Enter");
+  await page.locator("#chat-input").fill("/setname Cool Name");
+  await page.locator("#chat-input").press("Enter");
+
+  // Multiline via Shift+Enter
+  await page.locator("#chat-input").fill("line one");
+  await page.locator("#chat-input").press("Shift+Enter");
+  await page.locator("#chat-input").type("line two");
+  await page.locator("#chat-input").press("Enter");
+
+  await expect.poll(() => page.evaluate(() => window.__testTauri.calls.filter((c) => c.cmd === "send_raw").map((c) => c.args.raw))).toEqual(
+    expect.arrayContaining([
+      "MONITOR + Bob",
+      "SETNAME :Cool Name",
+      "@batch=ml", // wait: batch tag includes timestamp, match prefix via separate check below
+    ].slice(0, 2))
+  );
+  const rawCalls = await page.evaluate(() => window.__testTauri.calls.filter((c) => c.cmd === "send_raw").map((c) => c.args.raw));
+  expect(rawCalls.some((r) => /^BATCH \+ml\S+ multiline #room$/.test(r))).toBeTruthy();
+  expect(rawCalls.some((r) => /PRIVMSG #room :line one$/.test(r))).toBeTruthy();
+  expect(rawCalls.some((r) => /PRIVMSG #room :line two$/.test(r))).toBeTruthy();
+
+  // Open Tools > UnrealIRCd Admin
+  await page.locator("summary", { hasText: "Tools" }).click();
+  await page.locator('[data-menu-action="open-unreal-admin"]').click();
+  await expect(page.locator("#unreal-modal-backdrop")).toBeVisible();
 });

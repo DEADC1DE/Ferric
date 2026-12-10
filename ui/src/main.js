@@ -11,6 +11,9 @@ import { icons } from "./icons.js";
 import { openChannelCentral, closeChannelCentral, refreshChannelCentral, redrawChannelCentral, channelCentralTarget } from "./channelCentral.js";
 import { initScriptDialog, isScriptDialogOpen, getOpenScriptDialogTarget, refreshOpenScriptDialog, closeOpenScriptDialog } from "./scriptDialog.js";
 import { openServerManager, closeServerManager, isServerManagerOpen, renderServerManager } from "./serverManager.js";
+import { initZncControl, openZncControl, closeZncControl, isZncControlOpen, renderZncControl, refreshZncControl } from "./zncControlModal.js";
+import { initUnrealAdmin, openUnrealAdmin } from "./unrealAdminModal.js";
+import { openEmojiPicker } from "./emojiPicker.js";
 import { openPlayCentral } from "./playCentral.js";
 import { wantsClipboard } from "./playArgs.js";
 import { parseServerArgs, buildServerTarget, applyServerOverrides } from "./serverCommand.js";
@@ -632,6 +635,8 @@ function mountAppShell() {
           <div class="menu-separator" role="separator"></div>
           <button type="button" role="menuitem" class="has-key" data-menu-action="open-script-editor"><span data-i18n="menu.scriptEditor">Scripts Editor…</span><kbd class="menu-key">Alt+R</kbd></button>
           <button type="button" role="menuitem" data-menu-action="open-server-manager" data-i18n="menu.serverManager">Server manager…</button>
+          <button type="button" role="menuitem" data-menu-action="open-znc-control" data-i18n="menu.zncControl">ZNC Control Center…</button>
+          <button type="button" role="menuitem" data-menu-action="open-unreal-admin" data-i18n="menu.unrealAdmin">UnrealIRCd Admin…</button>
           <div class="menu-separator" role="separator"></div>
           <button type="button" role="menuitem" class="has-key" data-menu-action="open-colors"><span data-i18n="menu.colors">Colors…</span><kbd class="menu-key">Alt+K</kbd></button>
           <div class="menu-separator" role="separator"></div>
@@ -714,14 +719,28 @@ function mountAppShell() {
         </div>
 
         <footer class="input-area">
-          <textarea
-            id="chat-input"
-            class="chat-input"
-            rows="1"
-            placeholder="Type /server <host> or use Connect to start chatting" data-i18n-placeholder="ws.inputIdle"
-            autocomplete="off"
-            spellcheck="false"
-          ></textarea>
+          <div id="typing-indicator" class="typing-indicator" aria-live="polite"></div>
+          <div id="reply-banner" class="reply-banner hidden">
+            <span id="reply-banner-text" class="reply-banner-text"></span>
+            <button type="button" id="reply-banner-cancel" class="reply-banner-cancel" title="Cancel reply" data-i18n-title="ws.cancelReply" aria-label="Cancel reply" data-i18n-aria-label="ws.cancelReply">×</button>
+          </div>
+          <div class="input-row">
+            <textarea
+              id="chat-input"
+              class="chat-input"
+              rows="1"
+              placeholder="Type /server <host> or use Connect to start chatting" data-i18n-placeholder="ws.inputIdle"
+              autocomplete="off"
+              spellcheck="false"
+            ></textarea>
+            <button
+              type="button"
+              id="emoji-picker-btn"
+              class="emoji-picker-btn"
+              title="Insert emoji" data-i18n-title="ws.emojiBtn"
+              aria-label="Insert emoji" data-i18n-aria-label="ws.emojiBtn"
+            >😀</button>
+          </div>
         </footer>
       </main>
 
@@ -733,6 +752,13 @@ function mountAppShell() {
           <span id="nicklist-count">0</span>
         </div>
         <div id="nicklist-users" class="nicklist-users"></div>
+        <div id="monitor-section" class="monitor-section hidden">
+          <div class="nicklist-header">
+            <span class="network-header-label" data-i18n="ws.monitorOnline">Online</span>
+            <span id="monitor-count">0</span>
+          </div>
+          <div id="monitor-users" class="monitor-users"></div>
+        </div>
       </aside>
     </div>
 
@@ -775,6 +801,22 @@ function mountAppShell() {
     clearRowCaches();
     render();
   });
+  initZncControl({
+    getSnapshot: () => state,
+    sendRaw: async (network, raw) => {
+      if (isTauri && network && raw) {
+        await invoke("send_raw", { network, raw });
+      }
+    },
+    onClose: () => focusChatInput(),
+  });
+  initUnrealAdmin({
+    callRpc: async (args) => {
+      if (!isTauri) throw new Error(t("ua.desktopOnly"));
+      return await invoke("unreal_jsonrpc", args);
+    },
+    onClose: () => focusChatInput(),
+  });
   applyWorkspaceWidths();
   attachStaticHandlers();
   initWorkspaceResizers();
@@ -798,10 +840,46 @@ function mountAppShell() {
       window.getSelection()?.removeAllRanges();
     }
   });
-  messagesLog?.addEventListener("click", () => {
+  messagesLog?.addEventListener("click", (e) => {
+    const pill = e.target.closest(".msg-reaction-pill");
+    if (pill) {
+      const msgid = pill.dataset.msgid;
+      const emoji = pill.dataset.emoji;
+      const net = state.networks[state.active_network];
+      const buf = net?.buffers?.[net.active_buffer];
+      if (net && buf && msgid && emoji) void sendReaction(net, buf, msgid, emoji);
+      return;
+    }
+    const quote = e.target.closest(".msg-reply-quote");
+    if (quote?.dataset.replyTo) {
+      const targetRow = messagesLog.querySelector(`.msg-row[data-msgid="${CSS.escape(quote.dataset.replyTo)}"]`);
+      if (targetRow) targetRow.scrollIntoView({ block: "center" });
+      return;
+    }
     const input = document.getElementById("chat-input");
     if (!input || input.disabled || window.getSelection()?.toString()) return;
     input.focus({ preventScroll: true });
+  });
+  document.getElementById("reply-banner-cancel")?.addEventListener("click", () => {
+    clearPendingReply();
+    focusChatInput();
+  });
+  document.getElementById("emoji-picker-btn")?.addEventListener("click", (e) => {
+    const btn = e.currentTarget;
+    const input = document.getElementById("chat-input");
+    if (!input || input.disabled) return;
+    openEmojiPicker({
+      anchor: btn,
+      placeholder: t("ws.emojiSearch"),
+      onSelect: (emoji) => {
+        const start = input.selectionStart ?? input.value.length;
+        const end = input.selectionEnd ?? input.value.length;
+        input.setRangeText(emoji, start, end, "end");
+        resizeChatInput(input);
+        notifyTyping(true);
+        input.focus({ preventScroll: true });
+      },
+    });
   });
   messagesLog?.addEventListener("dblclick", (e) => {
     const justCopied = copiedOnMouseUp;
@@ -1164,6 +1242,7 @@ function attachStaticHandlers() {
       if (isColorsModalOpen()) closeColorsModal();
       if (isAddressBookModalOpen()) closeAddressBookModal();
       if (isServerManagerOpen()) closeServerManager();
+      if (isZncControlOpen()) closeZncControl();
       closeFontDialog();
     }
     if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && event.code === "KeyO") {
@@ -1246,6 +1325,16 @@ function attachStaticHandlers() {
           break;
         case "open-server-manager":
           openServerManagerDialog();
+          break;
+        case "open-znc-control":
+          dismissSlotDialogs();
+          closeSideDialogs();
+          openZncControl();
+          break;
+        case "open-unreal-admin":
+          dismissSlotDialogs();
+          closeSideDialogs();
+          openUnrealAdmin();
           break;
         case "toggle-nicklist":
           state.showNicklist = !state.showNicklist;
@@ -1425,6 +1514,8 @@ function attachStaticHandlers() {
     input.addEventListener("input", () => {
       nickCompletionState = null;
       resizeChatInput(input);
+      const val = input.value;
+      notifyTyping(Boolean(val.trim()) && !val.startsWith("/"));
     });
     // IRC control codes on Ctrl+key. Ctrl+K opens the color index instead. Ctrl+R is left out: it reloads the page.
     const CHAT_FORMAT_CODES = { KeyB: String.fromCharCode(2), KeyU: String.fromCharCode(31), KeyI: String.fromCharCode(29), KeyE: String.fromCharCode(30), KeyO: String.fromCharCode(15) };
@@ -1463,6 +1554,27 @@ function attachStaticHandlers() {
         if (lines.length === 0) return;
         input.value = "";
         resizeChatInput(input);
+        notifyTyping(false);
+        const net = state.networks[state.active_network];
+        const buf = net?.buffers?.[net.active_buffer];
+        if (
+          lines.length > 1
+          && lines.every((l) => !l.startsWith("/"))
+          && net && buf && buf.name.toLowerCase() !== "status"
+          && (hasCap(net, "draft/multiline") || hasCap(net, "multiline"))
+          && isTauri
+        ) {
+          const capName = hasCap(net, "multiline") ? "multiline" : "draft/multiline";
+          const tag = `ml${Date.now().toString(36)}`;
+          state.commandHistory.push(lines.join("\n"));
+          state.historyIndex = state.commandHistory.length;
+          await invoke("send_raw", { network: net.id, raw: `BATCH +${tag} ${capName} ${buf.name}` });
+          for (const line of lines) {
+            await invoke("send_raw", { network: net.id, raw: `@batch=${tag} PRIVMSG ${buf.name} :${line}` });
+          }
+          await invoke("send_raw", { network: net.id, raw: `BATCH -${tag}` });
+          return;
+        }
         for (const line of lines) {
           state.commandHistory.push(line);
           if (state.commandHistory.length > MAX_COMMAND_HISTORY) {
@@ -2577,10 +2689,15 @@ function render() {
     if (input.placeholder !== placeholder) input.placeholder = placeholder;
     if (input.disabled) input.disabled = false;
   }
+  updateTypingIndicator(activeBuf, net ? (net.current_nick || net.nick || "") : "");
+  if (pendingReply && (pendingReply.network !== state.active_network || pendingReply.bufferKey !== net?.active_buffer)) {
+    clearPendingReply();
+  }
 
   // 6. Nicklist
   const tNick0 = performance.now();
   updateNicklist(activeBuf);
+  updateMonitorList(net);
   const tNick1 = performance.now();
 
   // All writes are done: restore scroll offsets and focus, then stick the log to the bottom.
@@ -2594,6 +2711,7 @@ function render() {
 
   // A redraw keeps the view where it is: the current match is not revealed again.
   if (isLogFindOpen()) refreshLogFind(false, false);
+  if (isZncControlOpen()) refreshZncControl();
   if (bufChanged) focusChatInput();
 
   const renderEnd = performance.now();
@@ -3142,6 +3260,7 @@ function onLogScroll() {
   if (needAbove || needBelow) {
     syncLogWindow(log, buf.messages, logWin.key);
     if (isLogFindOpen()) refreshLogFind(false, false);
+  if (isZncControlOpen()) refreshZncControl();
   }
 }
 
@@ -3452,11 +3571,102 @@ function eventText(msg) {
   return t(key, shown);
 }
 
+function hasCap(net, cap) {
+  return Boolean(net && Array.isArray(net.caps) && net.caps.includes(cap));
+}
+
+let pendingReply = null;
+function setPendingReply(reply) {
+  pendingReply = reply;
+  const banner = document.getElementById("reply-banner");
+  const textEl = document.getElementById("reply-banner-text");
+  if (banner && textEl) {
+    textEl.textContent = `${t("ws.replyingTo", { nick: reply.sender })} ${reply.preview}`;
+    banner.classList.remove("hidden");
+  }
+}
+function clearPendingReply() {
+  pendingReply = null;
+  const banner = document.getElementById("reply-banner");
+  if (banner) banner.classList.add("hidden");
+}
+
+const typingSendState = { targetKey: "", lastSentAt: 0, active: false, idleTimer: null };
+function notifyTyping(isTyping) {
+  const net = state.networks[state.active_network];
+  const buf = net?.buffers?.[net.active_buffer];
+  if (!net || !buf || buf.name.toLowerCase() === "status" || !hasCap(net, "message-tags")) return;
+  const key = `${net.id}/${buf.name}`;
+  const now = Date.now();
+  if (!isTyping) {
+    if (typingSendState.idleTimer) {
+      clearTimeout(typingSendState.idleTimer);
+      typingSendState.idleTimer = null;
+    }
+    if (typingSendState.active && typingSendState.targetKey === key) {
+      typingSendState.active = false;
+      if (isTauri) void invoke("send_raw", { network: net.id, raw: `@+typing=done TAGMSG ${buf.name}` });
+    }
+    return;
+  }
+  if (!typingSendState.active || typingSendState.targetKey !== key || now - typingSendState.lastSentAt >= 3000) {
+    typingSendState.targetKey = key;
+    typingSendState.lastSentAt = now;
+    typingSendState.active = true;
+    if (isTauri) void invoke("send_raw", { network: net.id, raw: `@+typing=active TAGMSG ${buf.name}` });
+  }
+  if (typingSendState.idleTimer) clearTimeout(typingSendState.idleTimer);
+  typingSendState.idleTimer = setTimeout(() => notifyTyping(false), 5000);
+}
+
+function updateTypingIndicator(activeBuf, ownNick) {
+  const el = document.getElementById("typing-indicator");
+  if (!el) return;
+  const typing = activeBuf?.typing;
+  if (!typing) {
+    el.textContent = "";
+    return;
+  }
+  const now = Date.now();
+  const ownLower = (ownNick || "").toLowerCase();
+  const activeNicks = Object.entries(typing)
+    .filter(([nick, exp]) => exp > now && nick.toLowerCase() !== ownLower)
+    .map(([nick]) => nick);
+  if (activeNicks.length === 0) {
+    el.textContent = "";
+  } else if (activeNicks.length === 1) {
+    el.textContent = t("ws.typingOne", { nick: activeNicks[0] });
+  } else if (activeNicks.length === 2) {
+    el.textContent = t("ws.typingTwo", { a: activeNicks[0], b: activeNicks[1] });
+  } else {
+    el.textContent = t("ws.typingMany");
+  }
+}
+
+async function sendReaction(net, buf, msgid, emoji) {
+  if (!net || !buf || !msgid || !emoji || !hasCap(net, "message-tags")) return;
+  const ownNick = net.current_nick || net.nick || "Me";
+  const targetMsg = (buf.messages || []).find((m) => m.msgid === msgid);
+  if (targetMsg) {
+    if (!targetMsg.reactions) targetMsg.reactions = {};
+    const list = targetMsg.reactions[emoji] || (targetMsg.reactions[emoji] = []);
+    if (!list.some((n) => n.toLowerCase() === ownNick.toLowerCase())) {
+      list.push(ownNick);
+    }
+    invalidateLog();
+    render();
+  }
+  if (isTauri) {
+    await invoke("send_raw", { network: net.id, raw: `@+react=${emoji};+draft/reply=${msgid} TAGMSG ${buf.name}` });
+  }
+}
+
 function renderMessageRow(msg, meta) {
   const nickColor = meta ? meta.nickColor : senderColor(msg.sender);
   const modePrefix = meta ? meta.modePrefix : (senderUser(msg.sender)?.prefix || "");
   const fmtKey = typeof appOptions !== "undefined" ? `${appOptions.timestampEvents ? 1 : 0}:${appOptions.timestampFormat}:${appOptions.prefixShowModes ? 1 : 0}:${appOptions.prefixOwnMessages === false ? 0 : 1}:${appOptions.fishMarkOut ? 1 : 0}:${appOptions.fishMarkStyle || 2}` : "";
-  const cacheKey = `${getLanguage()}|${msg.id}|${msg.timestamp}|${msg.from_log ? 1 : 0}|${fmtKey}|${msg.sender}|${msg.is_notice ? 1 : 0}${msg.is_action ? 1 : 0}${msg.is_highlight ? 1 : 0}|${msg.spans ? msg.spans.length : 0}|${nickColor}|${modePrefix}|${state.nickColors ? 1 : 0}|${state.networks[state.active_network]?.nick || ""}|${state.networks[state.active_network]?.active_buffer || ""}`;
+  const reactKey = msg.reactions ? Object.entries(msg.reactions).map(([k, v]) => `${k}:${v.length}`).join(",") : "";
+  const cacheKey = `${getLanguage()}|${msg.id}|${msg.timestamp}|${msg.from_log ? 1 : 0}|${fmtKey}|${msg.sender}|${msg.is_notice ? 1 : 0}${msg.is_action ? 1 : 0}${msg.is_highlight ? 1 : 0}${msg.is_bot ? 1 : 0}|${msg.msgid || ""}|${msg.reply_to || ""}|${reactKey}|${msg.spans ? msg.spans.length : 0}|${nickColor}|${modePrefix}|${state.nickColors ? 1 : 0}|${state.networks[state.active_network]?.nick || ""}|${state.networks[state.active_network]?.active_buffer || ""}`;
   const hit = rowHtmlCache.get(cacheKey);
   if (hit !== undefined) return hit;
   const html = buildMessageRow(msg, nickColor, modePrefix);
@@ -3508,11 +3718,29 @@ function buildMessageRow(msg, nickColor, modePrefix) {
     }
   }
 
+  const botBadge = msg.is_bot ? `<span class="msg-bot-badge">${escapeHtml(t("msg.botBadge"))}</span> ` : "";
   const timeSpan = time ? `<span class="msg-time">${parseIrcToHtml(time)}</span> ` : "";
+  let replyQuote = "";
+  if (msg.reply_to) {
+    const orig = (buf?.messages || []).find((m) => m.msgid === msg.reply_to);
+    const quoteText = orig
+      ? `↩ <strong>${escapeHtml(orig.sender)}</strong>: ${escapeHtml((orig.text || "").slice(0, 80))}`
+      : `↩ ${escapeHtml(msg.reply_to)}`;
+    replyQuote = `<div class="msg-reply-quote" data-reply-to="${escapeHtml(msg.reply_to)}">${quoteText}</div>`;
+  }
+  let reactionsHtml = "";
+  if (msg.reactions && Object.keys(msg.reactions).length > 0) {
+    const pills = Object.entries(msg.reactions).map(([emoji, nicks]) => {
+      const mine = nicks.some((n) => n.toLowerCase() === ownNick.toLowerCase());
+      return `<button type="button" class="msg-reaction-pill${mine ? " is-mine" : ""}" data-emoji="${escapeHtml(emoji)}" data-msgid="${escapeHtml(msg.msgid || "")}" title="${escapeHtml(nicks.join(", "))}">${escapeHtml(emoji)} <span>${nicks.length}</span></button>`;
+    }).join("");
+    reactionsHtml = `<div class="msg-reactions">${pills}</div>`;
+  }
+  const msgIdAttr = msg.msgid ? ` data-msgid="${escapeHtml(msg.msgid)}"` : "";
   // Part and topic lines take their saved colour from Options > Colors.
   const contentColour = kind === "part" ? "var(--col-part)" : kind === "topic" ? "var(--col-topic)" : "";
   const contentAttr = contentColour ? ` style="color: ${contentColour}"` : "";
-  return `<div class="msg-row${extraClass}" data-msg-id="${escapeHtml(String(msg.id ?? ""))}">${timeSpan}${lead}<span class="msg-content"${contentAttr}>${contentHtml}</span></div>`;
+  return `<div class="msg-row${extraClass}" data-msg-id="${escapeHtml(String(msg.id ?? ""))}"${msgIdAttr}>${replyQuote}${timeSpan}${botBadge}${lead}<span class="msg-content"${contentAttr}>${contentHtml}</span>${reactionsHtml}</div>`;
 }
 
 // Nick list selection: lowercased nicks of one buffer. `key` ties it to that buffer, so a
@@ -3567,6 +3795,29 @@ function selectNickFromClick(e) {
     }
   }
   selectOnlyNick(nick);
+}
+
+function updateMonitorList(net) {
+  const sec = document.getElementById("monitor-section");
+  const listEl = document.getElementById("monitor-users");
+  const countEl = document.getElementById("monitor-count");
+  if (!sec || !listEl || !countEl) return;
+  const online = Array.isArray(net?.monitor_online) ? net.monitor_online : [];
+  if (!online.length) {
+    sec.classList.add("hidden");
+    return;
+  }
+  sec.classList.remove("hidden");
+  setText(countEl, String(online.length));
+  const html = online.map((nick) =>
+    `<div class="nick-item monitor-nick" data-nick="${escapeHtml(nick)}" title="${escapeHtml(t("side.nickDblClick", { nick }))}"><span class="monitor-dot">●</span> ${escapeHtml(nick)}</div>`
+  ).join("");
+  swapHtml(listEl, "monitor", html);
+  listEl.querySelectorAll(".monitor-nick").forEach((el) => {
+    el.addEventListener("dblclick", () => {
+      if (net?.id && el.dataset.nick) void openQuery(net.id, el.dataset.nick);
+    });
+  });
 }
 
 function updateNicklist(activeBuf) {
@@ -4229,9 +4480,18 @@ async function handleUserInput(text) {
         break;
       }
       case "MONITOR": {
-        // /monitor + nick,nick | - nick,nick | l | s | c: the arguments go to the server as given.
-        const monitorArgs = args.join(" ").trim();
-        if (isTauri && net && monitorArgs) await invoke("send_raw", { network: net.id, raw: `MONITOR ${monitorArgs}` });
+        const sub = args.join(" ").trim();
+        if (!sub) {
+          pushStatusNotice(net.id, "Usage: /monitor +nick1,nick2 | -nick | list | clear | status", net.active_buffer);
+        } else if (isTauri) {
+          const upper = sub.toUpperCase();
+          const raw = upper === "LIST" ? "MONITOR L"
+            : upper === "CLEAR" ? "MONITOR C"
+            : upper === "STATUS" ? "MONITOR S"
+            : sub.startsWith("+") || sub.startsWith("-") ? `MONITOR ${sub[0]} ${sub.slice(1).trim()}`
+            : `MONITOR ${sub}`;
+          await invoke("send_raw", { network: net.id, raw });
+        }
         break;
       }
       case "RAW": {
@@ -4387,6 +4647,34 @@ async function handleUserInput(text) {
         }
         break;
       }
+      case "CAPS": {
+        const caps = Array.isArray(net.caps) ? net.caps : [];
+        pushStatusNotice(net.id, caps.length ? `CAP: ${caps.join(" ")}` : "CAP: (none)", net.active_buffer);
+        break;
+      }
+      case "SETNAME": {
+        const realname = args.join(" ").replace(/[\r\n\0]/g, "").trim();
+        if (!realname) {
+          pushStatusNotice(net.id, "Usage: /setname <realname>", net.active_buffer);
+        } else if (isTauri) {
+          await invoke("send_raw", { network: net.id, raw: `SETNAME :${realname}` });
+        }
+        break;
+      }
+      case "HISTORY": {
+        const buf = net.buffers[net.active_buffer];
+        if (!buf || buf.name.toLowerCase() === "status") {
+          pushStatusNotice(net.id, t("cmd.notInWindow"));
+        } else if (isTauri) {
+          const parsed = Number.parseInt(args[0] || "50", 10);
+          const count = Number.isFinite(parsed) && parsed > 0 ? Math.min(parsed, 500) : 50;
+          const raw = (hasCap(net, "chathistory") || hasCap(net, "draft/chathistory"))
+            ? `CHATHISTORY LATEST ${buf.name} * ${count}`
+            : `HISTORY ${buf.name} ${count}`;
+          await invoke("send_raw", { network: net.id, raw });
+        }
+        break;
+      }
       case "NOTICE": {
         // /notice <target> <text>: a NOTICE line. It is not encrypted; the local line is shown in the target's window.
         const noticeTarget = args[0] || "";
@@ -4421,12 +4709,39 @@ async function handleUserInput(text) {
       pushStatusNotice(net.id, t("cmd.notInWindow"));
     } else if (buf && isTauri) {
       try {
-        await invoke("send_message", {
-          network: net.id,
-          target: buf.name,
-          text,
-        });
-        await syncFromBackend();
+        if (
+          pendingReply
+          && pendingReply.network === net.id
+          && pendingReply.bufferKey === net.active_buffer
+          && hasCap(net, "message-tags")
+        ) {
+          const replyId = pendingReply.msgid;
+          const clean = text.replace(/[\r\n\0]/g, "");
+          await invoke("send_raw", { network: net.id, raw: `@+draft/reply=${replyId} PRIVMSG ${buf.name} :${clean}` });
+          buf.messages.push({
+            id: nextLocalId(),
+            local: true,
+            sender: net.current_nick || net.nick || "Me",
+            text: clean,
+            spans: [],
+            is_notice: false,
+            is_action: false,
+            is_encrypted: false,
+            is_highlight: false,
+            reply_to: replyId,
+            timestamp: Date.now(),
+          });
+          clearPendingReply();
+          invalidateLog();
+          render();
+        } else {
+          await invoke("send_message", {
+            network: net.id,
+            target: buf.name,
+            text,
+          });
+          await syncFromBackend();
+        }
       } catch {
         buf.messages.push({
           id: nextLocalId(), local: true,
@@ -4818,6 +5133,37 @@ async function runReferencePopupAction(item, context) {
     case "query": { const nick = getNick(); if (validIrcToken(nick) && context.network) await openQuery(context.network, nick); break; }
     case "channel-modes": { const channel = getChannel(); if (validIrcToken(channel)) await raw(`MODE ${channel}`); break; }
     case "whois": { const nick = getNick(); if (validIrcToken(nick)) await raw(`WHOIS ${nick}`); break; }
+    case "reply-msg": {
+      if (context.msgid && context.network) {
+        const net = state.networks[context.network];
+        if (net) {
+          setPendingReply({
+            network: context.network,
+            bufferKey: net.active_buffer,
+            msgid: context.msgid,
+            sender: context.msgSender || context.nick || "*",
+            preview: (context.msgPreview || "").slice(0, 80),
+          });
+          focusChatInput();
+        }
+      }
+      break;
+    }
+    case "react-msg": {
+      if (context.msgid && context.network) {
+        const net = state.networks[context.network];
+        const buf = net?.buffers?.[net.active_buffer];
+        const anchor = document.querySelector(`.msg-row[data-msgid="${CSS.escape(context.msgid)}"]`) || document.getElementById("emoji-picker-btn");
+        if (net && buf && anchor) {
+          openEmojiPicker({
+            anchor,
+            placeholder: t("ws.emojiSearch"),
+            onSelect: (emoji) => void sendReaction(net, buf, context.msgid, emoji),
+          });
+        }
+      }
+      break;
+    }
     case "nick": { const value = ask(t("prompt.newNick")).trim(); if (validIrcToken(value)) await raw(`NICK ${value}`); break; }
     case "away-prompt": { const value = ask(t("prompt.away")).replace(/[\r\n\x00]/g, " ").trim(); if (value.length <= 400) await raw(`AWAY :${value}`); break; }
     case "notice": { const to = ask(t("prompt.nick")).trim(); const text = ask(t("prompt.notice")).replace(/[\r\n\x00]/g, " ").trim(); const line = `NOTICE ${to} :${text}`; if (validIrcToken(to) && text) { await raw(line); if (isTauri && context.network && line.length <= 510 && !/[\r\n\x00]/.test(line)) echoSentNotice(context.network, to, text); } break; }
@@ -5096,7 +5442,15 @@ function showReferencePopup(menu, kind, context, x, y) {
     : REFERENCE_POPUPS[kind];
   if (!source) return false;
   // Hide OWNER/PROTECT when the network's PREFIX has no such letter.
-  const items = filterPopupItems(source, modes);
+  let items = filterPopupItems(source, modes);
+  if (context.msgid && hasCap(state.networks[context.network], "message-tags")) {
+    items = [
+      { labelKey: "ctx.reply", action: "reply-msg" },
+      { labelKey: "ctx.react", action: "react-msg" },
+      { separator: true },
+      ...items,
+    ];
+  }
   // Leaves are numbered as they are drawn, so a click finds its item whichever menu it is in.
   const leaves = [];
   const flyouts = new Map();
@@ -5261,6 +5615,12 @@ function handleContextMenu(e) {
     const nicks = kind === "nicklist"
       ? nickItemEls().filter((el) => el.classList.contains("is-selected")).map((el) => el.dataset.nick)
       : [];
+    const msgRow = e.target.closest(".msg-row[data-msgid]");
+    const targetNetForRow = state.networks[targetNetwork];
+    const targetBufForRow = targetNetForRow ? targetNetForRow.buffers[targetNetForRow.active_buffer] : null;
+    const rowMsg = msgRow?.dataset.msgid
+      ? (targetBufForRow?.messages || []).find((m) => m.msgid === msgRow.dataset.msgid)
+      : null;
     if (showReferencePopup(menu, kind, {
       network: targetNetwork,
       channel: targetBuf?.is_channel ? targetBuf.name : "",
@@ -5268,6 +5628,9 @@ function handleContextMenu(e) {
       nick: nick || (kind === "query" ? targetBuf?.name || "" : ""),
       nicks,
       fishTarget: kind === "nicklist" ? nick : kind === "status" || kind === "menubar" ? "" : targetBuf?.name || "",
+      msgid: msgRow?.dataset.msgid || "",
+      msgSender: rowMsg?.sender || "",
+      msgPreview: rowMsg?.text || "",
     }, e.clientX, e.clientY)) return;
   }
 
@@ -5551,6 +5914,7 @@ function openServerManagerDialog() {
 // dialog opened from elsewhere closes them, so their open flag cannot hide the new dialog.
 function dismissSlotDialogs() {
   if (isServerManagerOpen()) closeServerManager();
+  if (isZncControlOpen()) closeZncControl();
   if (isColorsModalOpen()) closeColorsModal();
   if (isAddressBookModalOpen()) closeAddressBookModal();
   if (isScriptDialogOpen()) closeOpenScriptDialog(true);
@@ -5561,6 +5925,7 @@ function dismissSlotDialogs() {
 // the next dialog, and the other slot dialog is closed with its own cancel rules.
 function closeSideDialogs() {
   if (isServerManagerOpen()) closeServerManager();
+  if (isZncControlOpen()) closeZncControl();
   closeChannelCentral();
   state.showConnectModal = false;
   state.showFishModal = false;
@@ -5618,6 +5983,8 @@ function openAddressBookModal(tab, nick) {
 function renderModal() {
   if (isServerManagerOpen()) {
     renderServerManager();
+  } else if (isZncControlOpen()) {
+    renderZncControl();
   } else if (isAddressBookModalOpen()) {
     renderAddressBookModal();
   } else if (isColorsModalOpen()) {

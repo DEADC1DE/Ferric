@@ -4,6 +4,12 @@ All notable changes to Ferric are documented in this file.
 
 ## [Unreleased]
 
+## [0.2.7] - 2026-12-10
+
+### Added
+- **Tools → ZNC Control Center…**: GUI panel for controlling ZNC bouncers over IRC (`*status`, `*controlpanel`, module management, channel `Attach`/`Detach`/`PlayBuffer`/`ClearBuffer`, server `Connect`/`Disconnect`/`Jump`, and live ZNC response log).
+- **UnrealIRCd 6 / IRCv3 features & Emoji Picker**: Negotiates `account-tag`, `batch`, `labeled-response`, `draft/chathistory`, `chathistory`, `extended-monitor`, `standard-replies`, `draft/multiline`, `multiline`, and `UTF8ONLY`; adds a full Unicode Emoji Picker (`😀`, 1,914 emojis with category tabs & search), live `+typing` indicators (`TAGMSG`), `[BOT]` badges (`bot` tag), message replies (`+draft/reply`), emoji reactions (`+react` pills + context menu), `CHGHOST` vhost updates, `MONITOR` online buddy list (`/monitor`) + nicklist panel, `/setname`, `FAIL`/`WARN`/`NOTE` standard replies, `multiline` batch sending, `/history [count]`, and **Tools → UnrealIRCd Admin…** (JSON-RPC panel for Users/GeoIP/Reputation, Channels, Server Bans, and Raw RPC).
+
 ## [0.2.6] - 2026-12-10
 
 ### Added

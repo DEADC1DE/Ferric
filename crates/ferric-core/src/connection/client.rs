@@ -1350,6 +1350,10 @@ async fn run_client_loops<R, W>(
                         }
                         "ACK" => {
                             cap_enabled.extend(names.iter().cloned());
+                            let _ = event_tx.try_send(IrcEvent::Capabilities {
+                                network: network.clone(),
+                                caps: cap_enabled.iter().cloned().collect(),
+                            });
                             if !registered && cap_enabled.contains("sasl") && config.sasl.is_some() {
                                 sasl_active = true;
                                 if let Ok(line) = wire_line("AUTHENTICATE PLAIN") {
@@ -1375,6 +1379,18 @@ async fn run_client_loops<R, W>(
                                 cap_enabled.remove(name);
                                 cap_offered.remove(name);
                             }
+                            let _ = event_tx.try_send(IrcEvent::Capabilities {
+                                network: network.clone(),
+                                caps: cap_enabled.iter().cloned().collect(),
+                            });
+                        }
+                        "LIST" => {
+                            let text = if list.is_empty() {
+                                "CAP LIST: (none)".to_string()
+                            } else {
+                                format!("CAP LIST: {list}")
+                            };
+                            let _ = event_tx.try_send(status_notice(&network, text));
                         }
                         _ => {}
                     }
@@ -1419,8 +1435,8 @@ async fn run_client_loops<R, W>(
                     let text = who_line(&msg).unwrap_or_else(|| error_text(&msg));
                     let _ = event_tx.try_send(status_notice(&network, text));
                 }
-                "354" | "315" | "730" | "731" | "732" | "733" | "734" => {
-                    // WHOX reply, end of a WHO list, and MONITOR replies: shown as the server sent them.
+                "354" | "315" => {
+                    // WHOX reply and end of a WHO list: shown as the server sent them.
                     let _ = event_tx.try_send(status_notice(&network, error_text(&msg)));
                 }
                 "INVITE" if invite_for_us(&msg.params, &own_nick.lock().map(|n| n.clone()).unwrap_or_default()) => {
@@ -1436,6 +1452,16 @@ async fn run_client_loops<R, W>(
                     // IRCv3 notifications about other users (away-notify, account-notify, chghost,
                     // setname, invite-notify), shown in the status window.
                     let who = msg.prefix.as_ref().map(|p| p.nick.clone()).unwrap_or_else(|| "*".into());
+                    if msg.command == "CHGHOST" {
+                        if let (Some(user), Some(host)) = (msg.params.first(), msg.params.get(1)) {
+                            let _ = event_tx.try_send(IrcEvent::ChgHost {
+                                network: network.clone(),
+                                nick: who.clone(),
+                                user: user.clone(),
+                                host: host.clone(),
+                            });
+                        }
+                    }
                     let text = capability_notice(&msg.command, &who, &msg.params);
                     let _ = event_tx.try_send(status_notice(&network, text));
                 }
@@ -1480,6 +1506,9 @@ async fn run_client_loops<R, W>(
                             is_encrypted: false,
                             timestamp: now,
                             sender_host: None,
+                            msgid: None,
+                            reply_to: None,
+                            is_bot: false,
                         });
                     }
                 }
@@ -1511,6 +1540,9 @@ async fn run_client_loops<R, W>(
                             is_encrypted: false,
                             timestamp: now,
                             sender_host: None,
+                            msgid: None,
+                            reply_to: None,
+                            is_bot: false,
                         });
                     }
                 }
@@ -1562,6 +1594,9 @@ async fn run_client_loops<R, W>(
                         is_encrypted: false,
                         timestamp: now,
                         sender_host: None,
+                        msgid: None,
+                        reply_to: None,
+                        is_bot: false,
                     });
                 }
                 "002" | "003" | "004" | "251" | "252" | "253" | "254" | "255" | "265" | "266" | "372" | "375" | "376" => {
@@ -1579,6 +1614,9 @@ async fn run_client_loops<R, W>(
                         is_encrypted: false,
                         timestamp: now,
                         sender_host: None,
+                        msgid: None,
+                        reply_to: None,
+                        is_bot: false,
                     });
                 }
                 cmd if cmd.starts_with('4') || cmd.starts_with('5') => {
@@ -1631,13 +1669,31 @@ async fn run_client_loops<R, W>(
 
                         // server-time: the server's time of the message when it sent one.
                         let now = msg.tags.get("time").and_then(|t| parse_server_time(t)).unwrap_or(now);
+                        let msgid = msg.tags.get("msgid").filter(|s| !s.is_empty()).cloned();
+                        let reply_to = msg
+                            .tags
+                            .get("+draft/reply")
+                            .or_else(|| msg.tags.get("+reply"))
+                            .filter(|s| !s.is_empty())
+                            .cloned();
+                        let is_bot = msg.tags.contains_key("bot");
                         // echo-message: our own line comes back from the server. It is already in the
-                        // chat from the send, so it is not added a second time.
+                        // chat from the send, so it is not added a second time — only its msgid is attached.
                         let own_echo = {
                             let own = own_nick.lock().map(|n| n.clone()).unwrap_or_default();
                             is_own_echo(cap_enabled.contains("echo-message"), &sender, &own)
                         };
-                        if !own_echo {
+                        if own_echo {
+                            if let Some(msgid) = msgid {
+                                let _ = event_tx.try_send(IrcEvent::EchoMsgId {
+                                    network: network.clone(),
+                                    target: target.clone(),
+                                    text: display_text,
+                                    msgid,
+                                    timestamp: now,
+                                });
+                            }
+                        } else {
                             let _ = event_tx.try_send(IrcEvent::Message {
                                 network: network.clone(),
                                 target: target.clone(),
@@ -1650,9 +1706,127 @@ async fn run_client_loops<R, W>(
                                 timestamp: now,
                                 sender_host,
                                 sender_address,
+                                msgid,
+                                reply_to,
+                                is_bot,
                             });
                         }
                     }
+                }
+                "TAGMSG" => {
+                    if let Some(target) = msg.params.first() {
+                        let sender = msg.prefix.as_ref().map(|p| p.nick.clone()).unwrap_or_default();
+                        if !sender.is_empty() {
+                            let own_echo = {
+                                let own = own_nick.lock().map(|n| n.clone()).unwrap_or_default();
+                                is_own_echo(cap_enabled.contains("echo-message"), &sender, &own)
+                            };
+                            if !own_echo {
+                                let now = std::time::SystemTime::now()
+                                    .duration_since(std::time::UNIX_EPOCH)
+                                    .unwrap_or_default()
+                                    .as_millis() as u64;
+                                let now = msg.tags.get("time").and_then(|t| parse_server_time(t)).unwrap_or(now);
+                                if let Some(status) = msg
+                                    .tags
+                                    .get("+typing")
+                                    .or_else(|| msg.tags.get("+draft/typing"))
+                                {
+                                    let _ = event_tx.try_send(IrcEvent::Typing {
+                                        network: network.clone(),
+                                        target: target.clone(),
+                                        nick: sender.clone(),
+                                        status: status.clone(),
+                                        timestamp: now,
+                                    });
+                                }
+                                if let (Some(emoji), Some(reply_to)) = (
+                                    msg.tags.get("+react").or_else(|| msg.tags.get("+draft/react")),
+                                    msg.tags.get("+draft/reply").or_else(|| msg.tags.get("+reply")),
+                                ) {
+                                    if !emoji.is_empty() && !reply_to.is_empty() {
+                                        let _ = event_tx.try_send(IrcEvent::Reaction {
+                                            network: network.clone(),
+                                            target: target.clone(),
+                                            nick: sender,
+                                            emoji: emoji.clone(),
+                                            reply_to: reply_to.clone(),
+                                            timestamp: now,
+                                        });
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                "730" => {
+                    // RPL_MONONLINE: <client> :target1[,target2...]
+                    let targets: Vec<String> = msg
+                        .params
+                        .get(1)
+                        .map(|s| {
+                            s.split(',')
+                                .filter(|t| !t.is_empty())
+                                .map(|t| t.split('!').next().unwrap_or(t).to_string())
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    if !targets.is_empty() {
+                        let _ = event_tx.try_send(status_notice(
+                            &network,
+                            format!("Monitor online: {}", targets.join(", ")),
+                        ));
+                        let _ = event_tx.try_send(IrcEvent::MonitorOnline {
+                            network: network.clone(),
+                            targets,
+                        });
+                    }
+                }
+                "731" => {
+                    // RPL_MONOFFLINE: <client> :nick1[,nick2...]
+                    let targets: Vec<String> = msg
+                        .params
+                        .get(1)
+                        .map(|s| s.split(',').filter(|t| !t.is_empty()).map(str::to_string).collect())
+                        .unwrap_or_default();
+                    if !targets.is_empty() {
+                        let _ = event_tx.try_send(status_notice(
+                            &network,
+                            format!("Monitor offline: {}", targets.join(", ")),
+                        ));
+                        let _ = event_tx.try_send(IrcEvent::MonitorOffline {
+                            network: network.clone(),
+                            targets,
+                        });
+                    }
+                }
+                "732" => {
+                    if let Some(list) = msg.params.get(1) {
+                        let _ = event_tx.try_send(status_notice(&network, format!("Monitor list: {list}")));
+                    }
+                }
+                "733" => {
+                    let _ = event_tx.try_send(status_notice(&network, "End of MONITOR list".into()));
+                }
+                "734" => {
+                    let detail = msg.params.iter().skip(1).cloned().collect::<Vec<_>>().join(" ");
+                    let _ = event_tx.try_send(status_notice(&network, format!("Monitor list full: {detail}")));
+                }
+                "FAIL" | "WARN" | "NOTE" => {
+                    let command = msg.params.first().cloned().unwrap_or_default();
+                    let code = msg.params.get(1).cloned().unwrap_or_default();
+                    let description = msg.params.last().cloned().unwrap_or_default();
+                    let _ = event_tx.try_send(IrcEvent::StandardReply {
+                        network: network.clone(),
+                        kind: msg.command.clone(),
+                        command: command.clone(),
+                        code: code.clone(),
+                        description: description.clone(),
+                    });
+                    let _ = event_tx.try_send(status_notice(
+                        &network,
+                        format!("[{}] {} {}: {}", msg.command, command, code, description),
+                    ));
                 }
                 "JOIN" => {
                     if let Some(chan) = msg.params.first() {
@@ -2370,6 +2544,9 @@ fn status_notice(network: &str, text: String) -> IrcEvent {
         is_encrypted: false,
         timestamp: now,
         sender_host: None,
+        msgid: None,
+        reply_to: None,
+        is_bot: false,
     }
 }
 
@@ -2388,6 +2565,16 @@ const WANTED_CAPS: &[&str] = &[
     "invite-notify",
     "cap-notify",
     "monitor",
+    "account-tag",
+    "batch",
+    "labeled-response",
+    "draft/chathistory",
+    "chathistory",
+    "extended-monitor",
+    "standard-replies",
+    "draft/multiline",
+    "multiline",
+    "UTF8ONLY",
 ];
 
 /// The capabilities to request now: the wanted ones the server offers and that are not enabled yet,

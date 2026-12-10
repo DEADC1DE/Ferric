@@ -271,6 +271,9 @@ mod tests {
             is_encrypted: false,
             timestamp: 0,
             sender_host: None,
+            msgid: None,
+            reply_to: None,
+            is_bot: false,
         }
     }
 
