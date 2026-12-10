@@ -16,7 +16,7 @@ menu channel {
   ..-
   ..register $chan :.msg ChanServ register # $$?*="Channel Passwort?" $$?="Channel Beschreibung?"
   ..identify $chan :.msg ChanServ identify # $$?*="Channel Passwort?"
-  ..drop $chan :if ($$?!="Soll der Channel wirklich gelï¿½scht werden?" == $true) { .msg ChanServ drop # }
+  ..drop $chan :if ($$?!="Soll der Channel wirklich gelöscht werden?" == $true) { .msg ChanServ drop # }
   ..-
   ..[info] $chan :.msg ChanServ INFO # ALL
   ..-
@@ -31,8 +31,8 @@ menu channel {
   ...eMail:.msg ChanServ SET # EMAIL $$?="E-Mail Addresse?"
   ...topic setzen:{ set %topic.chan $chan | dialog -m topic topic }
   ...MLock:.msg ChanServ SET # Mlock $$?="Welche Modes? z.B. +tn"
-  ...user begrï¿½ssung: .msg chanserv set # entrymsg $$?"womit soll der user beim betreten des channels begrï¿½sst werden (per notiz) ?"
-  ...topic schï¿½tzen
+  ...user begrüssung: .msg chanserv set # entrymsg $$?"womit soll der user beim betreten des channels begrüsst werden (per notiz) ?"
+  ...topic schützen
   ....[ON]:.msg ChanServ SET # keeptopic on
   ....[OFF]:.msg ChanServ SET # keeptopic off
   ...topic sperren
@@ -175,7 +175,7 @@ menu channel {
   ..Register:.msg NickServ register $$?*="Passwort?" $$?="E-Mail Addresse?"
   ..Identify:.msg NickServ identify $$?*="Passwort?"
   ..Group:.msg NickServ GROUP $$?="Welcher Nick?" $$?*="Passwort?"
-  ..Drop:if ($$?!="Soll der Nick wirklich gelï¿½scht werden?" == $true) { .msg NickServ drop }
+  ..Drop:if ($$?!="Soll der Nick wirklich gelöscht werden?" == $true) { .msg NickServ drop }
   ..Recover:.msg NickServ recover $$?="Welcher Nick?"
   ..Release:.msg NickServ release $$?="Welcher Nick?"
   ..Ghost:.msg NickServ ghost $$?="Welcher Nick?" $$?*="Passwort?"
@@ -343,7 +343,7 @@ Menu MenuBar {
   ..-
   ..register:.msg chanserv register $$?="welcher channel?" $$?*="channel passwort?" $$?="channel beschreibung?"
   ..identify:.msg chanserv identify $$?="welcher channel?" $$?*="channel passwort?"
-  ..drop:if ($$?!="soll der channel wirklich gelï¿½scht werden?" == $true) { .msg ChanServ drop $$?="welcher channel?" }
+  ..drop:if ($$?!="soll der channel wirklich gelöscht werden?" == $true) { .msg ChanServ drop $$?="welcher channel?" }
   ..info:.msg ChanServ INFO $$?="welcher channel? " ALL
   ..getkey:.msg ChanServ GETKEY $$?="welcher channel?"
   ..setzen
@@ -355,7 +355,7 @@ Menu MenuBar {
   ...eMail:.msg ChanServ SET $$?="welcher channel?" EMAIL $$?="eMail addresse?"
   ...topic setzen:{ set %topic.chan $chan | dialog -m topic topic }
   ...Mlock:.msg ChanServ SET $$?="welcher channel?" Mlock $$?="welche modes? z.B. +tn"
-  ...user begrï¿½ssung: /msg chanserv set # entrymsg $$?"womit soll der user beim betreten des channels begrï¿½sst werden (per notiz) ?"
+  ...user begrüssung: /msg chanserv set # entrymsg $$?"womit soll der user beim betreten des channels begrüsst werden (per notiz) ?"
   ...Keeptopic
   ....On:.msg ChanServ SET $$?="Welcher Channel? Name" keeptopic on
   ....Off:.msg ChanServ SET $$?="Welcher Channel? Name" keeptopic off
@@ -509,7 +509,7 @@ Menu MenuBar {
   ..Identify:.msg NickServ identify $$?*="Passwort?"
   ..Link:.msg NickServ link $$?="Welcher Nick?" $$?*="Passwort?"
   ..UnLink:.msg NickServ unlink $$?="Welcher Nick?" $$?*="Passwort?"
-  ..Drop:if ($$?!="Soll der Nick wirklich gelï¿½scht werden?" == $true) { .msg NickServ drop }
+  ..Drop:if ($$?!="Soll der Nick wirklich gelöscht werden?" == $true) { .msg NickServ drop }
   ..Recover:.msg NickServ recover $$?="Welcher Nick?"
   ..Release:.msg NickServ release $$?="Welcher Nick?"
   ..Ghost:.msg NickServ ghost $$?="Welcher Nick?" $$?*="Passwort?"
@@ -727,7 +727,7 @@ Menu NickList {
   ..Register:.msg NickServ register $$?*="Passwort?" $$?="E-Mail Addresse?"
   ..Identify:.msg NickServ identify $$?*="Passwort?"
   ..Group:.msg NickServ Group $$1 $$?*="Passwort?"
-  ..Drop:if ($$?!="Soll der Nick wirklich gelï¿½scht werden?" == $true) { .msg NickServ drop }
+  ..Drop:if ($$?!="Soll der Nick wirklich gelöscht werden?" == $true) { .msg NickServ drop }
   ..Recover:.msg NickServ recover $$snicks
   ..Release:.msg NickServ release $$snicks
   ..Ghost:.msg NickServ ghost $$snicks $$?*="Passwort?"
@@ -826,4 +826,5 @@ alias rejoinall {
 
 alias prfx {
 
+  if ($chan) { echo -a Prefix in $chan $+ : $nick($chan,0,o) Op, $nick($chan,0,v) Voice, $nick($chan,0) Total }
 }
