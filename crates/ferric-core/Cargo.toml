@@ -1,6 +1,6 @@
 [package]
 name = "ferric-core"
-version = "0.2.6"
+version = "0.2.7"
 edition = "2021"
 authors = ["DEADC0DE"]
 description = "Core IRC protocol engine and crypto for Ferric"
