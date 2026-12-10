@@ -1,5 +1,35 @@
-import { escapeHtml } from "./utils/ircColors.js";
+import { escapeHtml, IRC_COLORS } from "./utils/ircColors.js";
 import { t } from "./i18n/index.js";
+
+function renderIrcColorSwatches(targetId, activeColor) {
+  const active = String(activeColor || "").toLowerCase();
+  const buttons = IRC_COLORS.slice(0, 16).map((hex, i) => {
+    const code = String(i).padStart(2, "0");
+    const selected = active === hex ? " is-active" : "";
+    return `<button type="button" class="abook-swatch${selected}" data-swatch-target="${targetId}" data-color="${hex}" style="background:${hex};" title="${code} (${hex})" aria-label="${code}"></button>`;
+  }).join("");
+  return `<div class="abook-swatch-row">${buttons}</div>`;
+}
+
+function bindIrcColorPicker(container, inputId, previewId) {
+  const input = container.querySelector(`#${inputId}`);
+  const preview = container.querySelector(`#${previewId}`);
+  if (!input) return;
+  const sync = (hex) => {
+    const norm = String(hex || "").toLowerCase();
+    if (preview) preview.style.color = norm;
+    container.querySelectorAll(`.abook-swatch[data-swatch-target="${inputId}"]`).forEach((btn) => {
+      btn.classList.toggle("is-active", btn.dataset.color === norm);
+    });
+  };
+  input.addEventListener("input", (e) => sync(e.target.value));
+  container.querySelectorAll(`.abook-swatch[data-swatch-target="${inputId}"]`).forEach((btn) => {
+    btn.addEventListener("click", () => {
+      input.value = btn.dataset.color;
+      sync(btn.dataset.color);
+    });
+  });
+}
 
 const STORAGE_USERS_KEY = "ferric-abook-users";
 const STORAGE_NOTIFY_KEY = "ferric-abook-notify";
@@ -549,11 +579,12 @@ function renderSubdialog() {
               </div>
             </div>
 
-            <div style="display:flex; align-items:center; gap:10px; margin-bottom:10px;">
+            <div style="display:flex; align-items:center; gap:10px; margin-bottom:6px;">
               <label style="font-size:12px;">${t("ab.colorColon")}</label>
               <input type="color" id="sub-hl-color" value="${h.color || "#ff00ff"}" style="width:60px; height:24px; padding:0; border:1px solid var(--line-dark); cursor:pointer;" />
               <span id="sub-hl-color-preview" style="font-size:11px; color:${h.color || "#ff00ff"}; font-weight:600;">${t("ab.sampleText")}</span>
             </div>
+            ${renderIrcColorSwatches("sub-hl-color", h.color || "#ff00ff")}
 
             <div style="margin-bottom:10px;">
               <label style="font-size:12px; display:block; margin-bottom:4px;">${t("ab.playSoundColon")}</label>
@@ -610,11 +641,12 @@ function renderSubdialog() {
             <label style="font-size:12px; margin-bottom:4px; display:block;">${t("ab.channelModeCriteriaEGNoneOrEmptyColon")}</label>
             <input type="text" id="sub-rule-mode" class="form-input form-input-sm" value="${escapeHtml(r.mode || "")}" style="width:100%; box-sizing:border-box; margin-bottom:10px;" />
 
-            <div style="display:flex; align-items:center; gap:10px; margin-bottom:10px;">
+            <div style="display:flex; align-items:center; gap:10px; margin-bottom:6px;">
               <label style="font-size:12px;">${t("ab.colorColon")}</label>
               <input type="color" id="sub-rule-color" value="${r.color || "#00fc00"}" style="width:60px; height:24px; padding:0; border:1px solid var(--line-dark); cursor:pointer;" />
               <span id="sub-rule-color-preview" style="font-size:11px; color:${r.color || "#00fc00"}; font-weight:600;">${t("ab.sampleNickname")}</span>
             </div>
+            ${renderIrcColorSwatches("sub-rule-color", r.color || "#00fc00")}
           </div>
 
           <div class="abook-dialog-actions" style="margin-top:14px;">
@@ -711,10 +743,7 @@ function attachAddressBookEvents(container) {
     }
   });
 
-  container.querySelector("#sub-hl-color")?.addEventListener("input", (e) => {
-    const preview = container.querySelector("#sub-hl-color-preview");
-    if (preview) preview.style.color = e.target.value;
-  });
+  bindIrcColorPicker(container, "sub-hl-color", "sub-hl-color-preview");
 
   container.querySelector("#btn-sub-rule-ok")?.addEventListener("click", () => {
     if (state.editingRule) {
@@ -735,10 +764,7 @@ function attachAddressBookEvents(container) {
     }
   });
 
-  container.querySelector("#sub-rule-color")?.addEventListener("input", (e) => {
-    const preview = container.querySelector("#sub-rule-color-preview");
-    if (preview) preview.style.color = e.target.value;
-  });
+  bindIrcColorPicker(container, "sub-rule-color", "sub-rule-color-preview");
 }
 
 function syncActiveTabInputs(container) {

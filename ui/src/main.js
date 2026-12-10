@@ -3444,6 +3444,7 @@ function eventText(msg) {
   const args = event.args || {};
   const name = String(event.kind).replace(/_(\w)/g, (_, c) => c.toUpperCase());
   let key = `msg.${name}`;
+  if ((event.kind === "join" || event.kind === "part" || event.kind === "quit") && args.address) key += "Address";
   if (event.kind === "topic" ? args.by : args.reason) key += event.kind === "topic" ? "By" : "Reason";
   if (!has(key)) return msg.text || "";
   // The reason inside a connect or error line comes from the backend in English.
@@ -3624,10 +3625,10 @@ function updateNicklist(activeBuf) {
 // color so they stay readable in both themes.
 const NICK_COLOR_RULES = [
   { test: (user) => user.prefix === "~", color: "#ff00ff" },
-  { test: (user) => user.prefix === "&", color: "#ff4040" },
-  { test: (user) => user.prefix === "@", color: "#ff2020" },
-  { test: (user) => user.prefix === "%", color: "#20a8a8" },
-  { test: (user) => user.prefix === "+", color: "#33dd33" },
+  { test: (user) => user.prefix === "&", color: "#ff0000" },
+  { test: (user) => user.prefix === "@", color: "#ff0000" },
+  { test: (user) => user.prefix === "%", color: "#00b5b5" },
+  { test: (user) => user.prefix === "+", color: "#00fc00" },
   { test: () => true, color: "var(--nicklist-text)" },
 ];
 
@@ -4100,12 +4101,11 @@ async function handleUserInput(text) {
         break;
       }
       case "WHOIS": {
-        const targetNick = args[0] ? args[0].trim() : "";
-        if (targetNick) {
+        const whoisArgs = args.map((a) => a.trim()).filter(Boolean);
+        if (whoisArgs.length > 0 && validIrcToken(whoisArgs[0])) {
           if (isTauri && net) {
-            void invoke("send_raw", { network: state.active_network, raw: `WHOIS ${targetNick}` });
+            await invoke("send_raw", { network: state.active_network, raw: `WHOIS ${whoisArgs.join(" ")}` });
           }
-          openAddressBookModal("whois", targetNick);
           break;
         }
         openAddressBookModal("whois");
