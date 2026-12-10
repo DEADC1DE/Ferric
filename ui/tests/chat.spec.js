@@ -136,5 +136,11 @@ test("double-clicking empty chat space opens Channel Central while double-clicki
   const rowBox = await page.locator("#messages-log .msg-row").first().boundingBox();
   await page.mouse.dblclick(rowBox.x + rowBox.width - 12, rowBox.y + rowBox.height / 2);
   await expect(page.getByRole("dialog")).toContainText("#Demo");
+  await page.getByRole("button", { name: "Close" }).click();
+
+  await page.locator('.channel-item[data-buf="#lounge"]').click();
+  const logBox = await page.locator("#messages-log").boundingBox();
+  await page.mouse.dblclick(logBox.x + 24, logBox.y + 24);
+  await expect(page.getByRole("dialog")).toContainText("#lounge");
 });
 

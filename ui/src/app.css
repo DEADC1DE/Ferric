@@ -1157,7 +1157,7 @@ summary:focus-visible,
   background-color: var(--col-background, var(--paper));
   font: var(--font-chat, var(--font-default, 12px var(--sans)));
   line-height: max(16px, 1.32em);
-  user-select: text;
+  user-select: none;
 }
 
 .messages-log::before {
@@ -4409,6 +4409,28 @@ input[type="checkbox"] {
 
 .abook-sub-body {
   padding: 6px 0;
+}
+
+.abook-swatch-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  margin-bottom: 10px;
+}
+
+.abook-swatch {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 1px solid var(--line-dark);
+  border-radius: 2px;
+  cursor: pointer;
+}
+
+.abook-swatch.is-active,
+.abook-swatch:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
 }
 
 /* Entries of the loaded scripts (plan M5): a submenu opens to the right on hover. */

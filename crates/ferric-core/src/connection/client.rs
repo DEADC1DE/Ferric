@@ -416,12 +416,34 @@ fn whois_line(msg: &IrcMessage) -> Option<String> {
     }
     Some(match msg.command.as_str() {
         "301" => format!("{nick} is away: {}", p(2)),
+        "307" => format!("{nick} {}", p(2)),
+        "310" => format!("{nick} {}", p(2)),
         "311" => format!("{nick} [{}@{}] {}", p(2), p(3), p(5)),
         "312" => format!("{nick} using server {}", p(2)),
         "313" => format!("{nick} is an IRC operator"),
         "317" => format!("{nick} idle: {} seconds", p(2)),
         "319" => format!("{nick} is on channel: {}", p(2)),
+        "320" => format!("{nick} {}", p(2)),
         "330" => format!("{nick} is logged in as {}", p(2)),
+        "338" => {
+            let extra = p(3);
+            if extra.is_empty() {
+                format!("{nick} {}", p(2))
+            } else {
+                format!("{nick} is actually using host {} ({})", p(2), extra)
+            }
+        }
+        "378" => format!("{nick} {}", p(2)),
+        "379" => format!("{nick} {}", p(2)),
+        "569" => {
+            let detail = p(3);
+            if detail.is_empty() {
+                format!("{nick} {}", p(2))
+            } else {
+                format!("{nick} {detail}")
+            }
+        }
+        "671" => format!("{nick} {}", p(2)),
         _ => return None,
     })
 }
@@ -1492,7 +1514,7 @@ async fn run_client_loops<R, W>(
                         });
                     }
                 }
-                "301" | "311" | "312" | "313" | "317" | "319" | "330" => {
+                "301" | "307" | "310" | "311" | "312" | "313" | "317" | "319" | "320" | "330" | "338" | "378" | "379" | "569" | "671" => {
                     // WHOIS answers. The state puts them in the status window unless an option
                     // routes them; the address book reads them there.
                     if msg.command == "311" {
@@ -1501,7 +1523,7 @@ async fn run_client_loops<R, W>(
                     if let Some(text) = whois_line(&msg) {
                         let _ = event_tx.try_send(IrcEvent::Whois {
                             network: network.clone(),
-                            nick: msg.params[1].clone(),
+                            nick: msg.params.get(1).cloned().unwrap_or_default(),
                             text,
                             away_reply: msg.command == "301" && !whois_open,
                         });

@@ -935,3 +935,73 @@ test("scrolled-up chat keeps visible rows locked without subpixel shift on incom
   expect(after.scrollTop).toBe(before.scrollTop);
   expect(Math.abs(after.top - before.top)).toBeLessThan(0.01);
 });
+
+test("Address Book color rules and highlight picker include clickable 16 IRC color swatches", async ({ page }) => {
+  await openTauriUi(page);
+  await page.locator("#btn-open-abook").click();
+  await expect(page.locator("#abook-modal-backdrop")).toBeVisible();
+  await page.locator('.abook-tab-btn[data-tab="colors"]').click();
+  await page.locator("#btn-ab-colors-add").click();
+  await expect(page.locator("#sub-rule-color")).toBeVisible();
+  await page.locator('.abook-swatch[data-swatch-target="sub-rule-color"][aria-label="04"]').click();
+  await expect(page.locator("#sub-rule-color")).toHaveValue("#ff0000");
+  await expect(page.locator("#sub-rule-color-preview")).toHaveCSS("color", "rgb(255, 0, 0)");
+});
+
+test("/whois with a nick sends WHOIS without opening Address Book, and JOIN shows address", async ({ page }) => {
+  await openTauriUi(page);
+  const input = page.locator("#chat-input");
+  await input.fill("/whois Carol");
+  await input.press("Enter");
+  await expect.poll(() => page.evaluate(() => window.__testTauri.calls.filter((c) => c.cmd === "send_raw").map((c) => c.args.raw))).toContain("WHOIS Carol");
+  await expect(page.locator("#abook-modal-backdrop")).toHaveCount(0);
+
+  await page.evaluate(() => {
+    const s = window.__testTauri.state;
+    s.revision++;
+    s.networks.local.buffers["#room"].messages.push({
+      id: 3001,
+      sender: "*",
+      text: "CP (cp@vhost.example) has joined #room",
+      spans: [],
+      event: { kind: "join", args: { nick: "CP", channel: "#room", address: "cp@vhost.example" } },
+      is_notice: true,
+      is_action: false,
+      is_encrypted: false,
+      is_highlight: false,
+      timestamp: 1700002000000,
+      from_log: false,
+    });
+    s.networks.local.buffers["#room"].messages.push({
+      id: 3002,
+      sender: "*",
+      text: "CP (cp@vhost.example) has left #room (bye)",
+      spans: [],
+      event: { kind: "part", args: { nick: "CP", channel: "#room", address: "cp@vhost.example", reason: "bye" } },
+      is_notice: true,
+      is_action: false,
+      is_encrypted: false,
+      is_highlight: false,
+      timestamp: 1700002001000,
+      from_log: false,
+    });
+    s.networks.local.buffers["#room"].messages.push({
+      id: 3003,
+      sender: "*",
+      text: "CP (cp@vhost.example) has quit (Client exited)",
+      spans: [],
+      event: { kind: "quit", args: { nick: "CP", address: "cp@vhost.example", reason: "Client exited" } },
+      is_notice: true,
+      is_action: false,
+      is_encrypted: false,
+      is_highlight: false,
+      timestamp: 1700002002000,
+      from_log: false,
+    });
+    const cb = window.__testTauri.listeners.get("irc-event");
+    if (cb) cb({ payload: { type: "StateChanged" } });
+  });
+  await expect(page.locator("#messages-log")).toContainText("CP (cp@vhost.example) has joined #room");
+  await expect(page.locator("#messages-log")).toContainText("CP (cp@vhost.example) has left #room (bye)");
+  await expect(page.locator("#messages-log")).toContainText("CP (cp@vhost.example) has quit (Client exited)");
+});
