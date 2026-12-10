@@ -311,6 +311,7 @@ fn message_from_log_line(line: &ferric_core::logging::LoggedLine) -> ferric_core
         is_highlight: false,
         from_log: true,
         timestamp: line.secs * 1000,
+        ..Default::default()
     }
 }
 
@@ -889,6 +890,8 @@ async fn load_connectd(
                         server_network: String::new(),
                         order: Some(place),
                         enabled: s.enabled,
+                        caps: Vec::new(),
+                        monitor_online: Vec::new(),
                     },
                 );
             } else if let Some(net) = app_st.networks.get_mut(&s.network_id) {
@@ -1036,6 +1039,9 @@ async fn record_own_message<R: tauri::Runtime>(state: &AppSharedState, app: Opti
         is_encrypted: sent.is_encrypted,
         timestamp: now,
         sender_host: None,
+        msgid: None,
+        reply_to: None,
+        is_bot: false,
     };
     state.app_state.lock().await.handle_event(&event);
     if own_line_loggable(&sent.text) {
@@ -1692,6 +1698,9 @@ async fn dh1080_status(state: &AppSharedState, app: &tauri::AppHandle, network: 
             is_encrypted: false,
             timestamp: now,
             sender_host: None,
+            msgid: None,
+            reply_to: None,
+            is_bot: false,
         };
         app_st.handle_event(&event);
         event
@@ -3443,6 +3452,52 @@ async fn lookup_local_ip(
     fetch_public_text(&url, 4096, proxy_kind, proxy_host, proxy_port, proxy_username, proxy_password).await
 }
 
+#[tauri::command]
+async fn unreal_jsonrpc(
+    url: String,
+    username: String,
+    password: String,
+    method: String,
+    params: Option<serde_json::Value>,
+    insecure_tls: Option<bool>,
+) -> Result<serde_json::Value, String> {
+    let trimmed = url.trim();
+    if !trimmed.starts_with("https://") && !trimmed.starts_with("http://") {
+        return Err("RPC URL must start with https:// or http://".to_string());
+    }
+    let body = serde_json::json!({
+        "jsonrpc": "2.0",
+        "method": method,
+        "params": params.unwrap_or_else(|| serde_json::json!({})),
+        "id": 1
+    });
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(10))
+        .danger_accept_invalid_certs(insecure_tls.unwrap_or(false))
+        .build()
+        .map_err(|e| format!("HTTP client error: {e}"))?;
+    let mut req = client.post(trimmed).header("Content-Type", "application/json");
+    if !username.trim().is_empty() || !password.is_empty() {
+        req = req.basic_auth(username, Some(password));
+    }
+    let resp = req
+        .body(body.to_string())
+        .send()
+        .await
+        .map_err(|e| format!("RPC request failed: {e}"))?;
+    let status = resp.status();
+    let text = resp.text().await.map_err(|e| format!("RPC read failed: {e}"))?;
+    if !status.is_success() {
+        return Err(format!("HTTP {status}: {text}"));
+    }
+    let json: serde_json::Value = serde_json::from_str(&text)
+        .map_err(|e| format!("Invalid JSON response: {e}"))?;
+    if let Some(err) = json.get("error").filter(|v| !v.is_null()) {
+        return Err(err.to_string());
+    }
+    Ok(json.get("result").cloned().unwrap_or(json))
+}
+
 /// Largest RSS feed that is read, in bytes.
 const RSS_MAX_BYTES: usize = 2 * 1024 * 1024;
 
@@ -3964,7 +4019,8 @@ async fn main() {
             fetch_rss_feed,
             lookup_local_ip,
             check_update,
-            open_external_url
+            open_external_url,
+            unreal_jsonrpc
         ])
         .run(tauri::generate_context!())
         .expect("error while running Ferric application");
@@ -4286,6 +4342,9 @@ mod tests {
             is_encrypted: false,
             timestamp: 1,
             sender_host: None,
+            msgid: None,
+            reply_to: None,
+            is_bot: false,
         }
     }
 
@@ -4538,6 +4597,9 @@ mod tests {
                 is_encrypted: false,
                 timestamp: now_ms,
                 sender_host: None,
+                msgid: None,
+                reply_to: None,
+                is_bot: false,
             },
         )
         .await;
@@ -4893,6 +4955,8 @@ quit", &nicks, "").await.is_err());
             server_network: String::new(),
             order: None,
             enabled: true,
+            caps: Vec::new(),
+            monitor_online: Vec::new(),
         });
 
         // ensure_query_buffer does NOT switch active_buffer

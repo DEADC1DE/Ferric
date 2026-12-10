@@ -28,6 +28,12 @@ pub enum IrcEvent {
         /// `user@host` of the sender, when the server gave both.
         #[serde(default)]
         sender_address: Option<String>,
+        #[serde(default)]
+        msgid: Option<String>,
+        #[serde(default)]
+        reply_to: Option<String>,
+        #[serde(default)]
+        is_bot: bool,
     },
     Join {
         network: String,
@@ -139,5 +145,60 @@ pub enum IrcEvent {
     Error {
         network: String,
         message: String,
+    },
+    /// Echoed own message updated with server `msgid`.
+    EchoMsgId {
+        network: String,
+        target: String,
+        text: String,
+        msgid: String,
+        timestamp: u64,
+    },
+    /// IRCv3 `+typing` notification from `TAGMSG`.
+    Typing {
+        network: String,
+        target: String,
+        nick: String,
+        status: String,
+        timestamp: u64,
+    },
+    /// IRCv3 `+react` reaction from `TAGMSG`.
+    Reaction {
+        network: String,
+        target: String,
+        nick: String,
+        emoji: String,
+        reply_to: String,
+        timestamp: u64,
+    },
+    /// IRCv3 `chghost` host/user change.
+    ChgHost {
+        network: String,
+        nick: String,
+        user: String,
+        host: String,
+    },
+    /// Active IRCv3 capabilities on the connection.
+    Capabilities {
+        network: String,
+        caps: Vec<String>,
+    },
+    /// IRCv3 `MONITOR` online notification (730).
+    MonitorOnline {
+        network: String,
+        targets: Vec<String>,
+    },
+    /// IRCv3 `MONITOR` offline notification (731).
+    MonitorOffline {
+        network: String,
+        targets: Vec<String>,
+    },
+    /// IRCv3 `standard-replies` (`FAIL` / `WARN` / `NOTE`).
+    StandardReply {
+        network: String,
+        kind: String,
+        command: String,
+        code: String,
+        description: String,
     },
 }

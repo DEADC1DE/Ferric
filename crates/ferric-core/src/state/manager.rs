@@ -32,7 +32,7 @@ impl MessageEvent {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ChatMessage {
     #[serde(default)]
     pub id: u64,
@@ -58,6 +58,14 @@ pub struct ChatMessage {
     /// Read back from the log file. Its time has whole seconds only, so the UI shows it without milliseconds.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub from_log: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub msgid: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply_to: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_bot: bool,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub reactions: BTreeMap<String, Vec<String>>,
 }
 
 #[derive(Debug, Clone, Hash, Serialize, Deserialize)]
@@ -138,6 +146,9 @@ pub struct BufferState {
     /// Cached hash on the backend to avoid rehashing unchanged user tables on every tick.
     #[serde(skip)]
     pub cached_lists_hash: std::cell::Cell<Option<u64>>,
+    /// Active IRCv3 `+typing` users: nick -> expiry timestamp (ms).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub typing: BTreeMap<String, u64>,
 }
 
 /// One ban mask. `by` is empty when the server did not say who set it.
@@ -226,6 +237,14 @@ impl BufferState {
             invites: Vec::new(),
             lists_hash: self.lists_hash(),
             cached_lists_hash: std::cell::Cell::new(self.cached_lists_hash.get()),
+            typing: {
+                let now = now_millis();
+                self.typing
+                    .iter()
+                    .filter(|(_, exp)| **exp > now)
+                    .map(|(k, v)| (k.clone(), *v))
+                    .collect()
+            },
         };
         if with_lists {
             copy.users = self.users.clone();
@@ -274,6 +293,12 @@ pub struct NetworkState {
     /// Whether the server is enabled in the server manager. A disabled server is not shown in the sidebar.
     #[serde(default = "network_enabled_default")]
     pub enabled: bool,
+    /// Active IRCv3 capabilities negotiated for this connection.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub caps: Vec<String>,
+    /// Monitored nicknames currently online (`RPL_MONONLINE` / `RPL_MONOFFLINE`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub monitor_online: Vec<String>,
 }
 
 fn network_enabled_default() -> bool {
@@ -528,6 +553,7 @@ impl AppState {
             is_highlight: false,
             from_log: false,
             timestamp: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64,
+            ..Default::default()
         });
         true
     }
@@ -592,6 +618,8 @@ impl AppState {
                     server_network: net.server_network.clone(),
                     order: net.order,
                     enabled: net.enabled,
+                    caps: net.caps.clone(),
+                    monitor_online: net.monitor_online.clone(),
                 };
                 (key.clone(), copy)
             })
@@ -676,6 +704,8 @@ impl AppState {
                     server_network: net.server_network.clone(),
                     order: net.order,
                     enabled: net.enabled,
+                    caps: net.caps.clone(),
+                    monitor_online: net.monitor_online.clone(),
                 },
             );
         }
@@ -904,6 +934,8 @@ impl AppState {
                 server_network: String::new(),
                 order: None,
                 enabled: true,
+                caps: Vec::new(),
+                monitor_online: Vec::new(),
             }
         });
         net.heal_active_buffer();
@@ -987,6 +1019,7 @@ impl AppState {
                     is_highlight: false,
                     from_log: false,
                     timestamp: now_millis(),
+                    ..Default::default()
                 });
             }
             IrcEvent::Disconnected { network, reason } => {
@@ -1026,6 +1059,7 @@ impl AppState {
                         is_highlight: false,
                         from_log: false,
                         timestamp: now_millis(),
+                        ..Default::default()
                     });
                 }
             }
@@ -1052,6 +1086,7 @@ impl AppState {
                     is_highlight: false,
                     from_log: false,
                     timestamp: now_millis(),
+                    ..Default::default()
                 });
             }
             IrcEvent::Message {
@@ -1065,6 +1100,9 @@ impl AppState {
                 is_encrypted,
                 timestamp,
                 sender_host,
+                msgid,
+                reply_to,
+                is_bot,
                 ..
             } => {
                 let next_id = {
@@ -1156,6 +1194,7 @@ impl AppState {
                     ..Default::default()
                 });
 
+                buffer.typing.retain(|k, _| !k.eq_ignore_ascii_case(sender));
                 buffer.push_message(ChatMessage {
                     id: next_id,
                     sender: sender.clone(),
@@ -1169,6 +1208,10 @@ impl AppState {
                     is_highlight,
                     timestamp: *timestamp,
                     from_log: false,
+                    msgid: msgid.clone(),
+                    reply_to: reply_to.clone(),
+                    is_bot: *is_bot,
+                    ..Default::default()
                 });
 
                 let switch_to_query = is_new_query && focus_new_query;
@@ -1266,6 +1309,7 @@ impl AppState {
                     is_highlight: false,
                     from_log: false,
                     timestamp: now_millis(),
+                    ..Default::default()
                 });
             }
             IrcEvent::Part { network, channel, nick, message, address } => {
@@ -1313,6 +1357,7 @@ impl AppState {
                         is_highlight: false,
                         from_log: false,
                         timestamp: now_millis(),
+                        ..Default::default()
                     });
                 }
             }
@@ -1357,6 +1402,7 @@ impl AppState {
                         is_highlight: false,
                         from_log: false,
                         timestamp: now_millis(),
+                        ..Default::default()
                     });
                 }
             }
@@ -1402,6 +1448,7 @@ impl AppState {
                         is_highlight: false,
                         from_log: false,
                         timestamp: now_millis(),
+                        ..Default::default()
                     });
                     // Options > IRC: without "keep open" (and no rejoin), the window closes.
                     if kicked_us && !prefs.keep_open_on_kick_quit && !prefs.rejoin_when_kicked {
@@ -1456,6 +1503,7 @@ impl AppState {
                             is_highlight: false,
                             from_log: false,
                             timestamp: now_millis(),
+                            ..Default::default()
                         });
                     }
                 }
@@ -1492,6 +1540,7 @@ impl AppState {
                             is_highlight: false,
                             from_log: false,
                             timestamp: now_millis(),
+                            ..Default::default()
                         });
                     }
                 }
@@ -1530,6 +1579,7 @@ impl AppState {
                         is_highlight: false,
                         from_log: false,
                         timestamp: now_millis(),
+                        ..Default::default()
                     });
                 }
             }
@@ -1658,6 +1708,102 @@ impl AppState {
                     }
                 }
             }
+            IrcEvent::EchoMsgId { network, target, text, msgid, timestamp } => {
+                let chantypes = self.isupport.get(network).and_then(|i| i.chantypes.clone());
+                let stripped = strip_status_prefix(target, chantypes.as_deref()).to_lowercase();
+                if let Some(net) = self.networks.get_mut(network) {
+                    let own = net.nick.clone();
+                    if let Some(buffer) = net.buffers.get_mut(&stripped) {
+                        if let Some(msg) = buffer
+                            .messages
+                            .iter_mut()
+                            .rev()
+                            .take(25)
+                            .find(|m| m.msgid.is_none() && m.sender.eq_ignore_ascii_case(&own) && m.text == *text)
+                        {
+                            msg.msgid = Some(msgid.clone());
+                            msg.timestamp = *timestamp;
+                        }
+                    }
+                }
+            }
+            IrcEvent::Typing { network, target, nick, status, .. } => {
+                let chantypes = self.isupport.get(network).and_then(|i| i.chantypes.clone());
+                let stripped = strip_status_prefix(target, chantypes.as_deref());
+                let buf_key = if is_channel_name_with(stripped, chantypes.as_deref()) {
+                    stripped.to_lowercase()
+                } else {
+                    nick.to_lowercase()
+                };
+                if let Some(net) = self.networks.get_mut(network) {
+                    if let Some(buffer) = net.buffers.get_mut(&buf_key) {
+                        let now = now_millis();
+                        buffer.typing.retain(|k, exp| *exp > now && !k.eq_ignore_ascii_case(nick));
+                        if status == "active" {
+                            buffer.typing.insert(nick.clone(), now + 6_000);
+                        } else if status == "paused" {
+                            buffer.typing.insert(nick.clone(), now + 15_000);
+                        }
+                    }
+                }
+            }
+            IrcEvent::Reaction { network, target, nick, emoji, reply_to, .. } => {
+                let chantypes = self.isupport.get(network).and_then(|i| i.chantypes.clone());
+                let stripped = strip_status_prefix(target, chantypes.as_deref());
+                let is_chan = is_channel_name_with(stripped, chantypes.as_deref());
+                if let Some(net) = self.networks.get_mut(network) {
+                    let buf_key = if is_chan || !stripped.eq_ignore_ascii_case(&net.nick) {
+                        stripped.to_lowercase()
+                    } else {
+                        nick.to_lowercase()
+                    };
+                    if let Some(buffer) = net.buffers.get_mut(&buf_key) {
+                        if let Some(msg) = buffer
+                            .messages
+                            .iter_mut()
+                            .rev()
+                            .find(|m| m.msgid.as_deref() == Some(reply_to.as_str()))
+                        {
+                            let nicks = msg.reactions.entry(emoji.clone()).or_default();
+                            if !nicks.iter().any(|n| n.eq_ignore_ascii_case(nick)) {
+                                nicks.push(nick.clone());
+                            }
+                        }
+                    }
+                }
+            }
+            IrcEvent::ChgHost { network, nick, host, .. } => {
+                if let Some(net) = self.networks.get_mut(network) {
+                    let key = nick.to_lowercase();
+                    for buf in net.buffers.values_mut() {
+                        if let Some(user) = buf.users.get_mut(&key) {
+                            if user.host.as_deref() != Some(host.as_str()) {
+                                user.host = Some(host.clone());
+                                buf.invalidate_lists_hash();
+                            }
+                        }
+                    }
+                }
+            }
+            IrcEvent::Capabilities { network, caps } => {
+                let net = self.ensure_network(network);
+                net.caps = caps.clone();
+            }
+            IrcEvent::MonitorOnline { network, targets } => {
+                let net = self.ensure_network(network);
+                for nick in targets {
+                    if !net.monitor_online.iter().any(|n| n.eq_ignore_ascii_case(nick)) {
+                        net.monitor_online.push(nick.clone());
+                    }
+                }
+            }
+            IrcEvent::MonitorOffline { network, targets } => {
+                if let Some(net) = self.networks.get_mut(network) {
+                    net.monitor_online
+                        .retain(|n| !targets.iter().any(|t| t.eq_ignore_ascii_case(n)));
+                }
+            }
+            IrcEvent::StandardReply { .. } => {}
         }
     }
 }
@@ -1852,6 +1998,9 @@ mod tests {
             is_action: false,
             is_encrypted: false,
             timestamp: 0,
+            msgid: None,
+            reply_to: None,
+            is_bot: false,
             sender_host: host.map(str::to_string),
         });
     }
@@ -2147,6 +2296,9 @@ mod tests {
                 is_action: false,
                 is_encrypted: false,
                 timestamp: 0,
+                msgid: None,
+                reply_to: None,
+                is_bot: false,
                 sender_host: None,
             });
         }
@@ -2174,6 +2326,9 @@ mod tests {
                 is_action: false,
                 is_encrypted: false,
                 timestamp: 0,
+                msgid: None,
+                reply_to: None,
+                is_bot: false,
                 sender_host: None,
             });
         }
@@ -2252,6 +2407,9 @@ mod tests {
             is_action: false,
             is_encrypted: false,
             timestamp: 0,
+            msgid: None,
+            reply_to: None,
+            is_bot: false,
             sender_host: None,
         });
         assert!(!state.networks["net"].buffers.contains_key("oper"));
@@ -2274,6 +2432,9 @@ mod tests {
             is_action: false,
             is_encrypted: false,
             timestamp: 0,
+            msgid: None,
+            reply_to: None,
+            is_bot: false,
             sender_host: None,
         });
         assert!(!state.networks["net"].buffers.contains_key("@#chan"));
@@ -2419,6 +2580,9 @@ mod tests {
             is_action: false,
             is_encrypted: false,
             timestamp: 0,
+            msgid: None,
+            reply_to: None,
+            is_bot: false,
             sender_host: None,
         });
         let key = ("net".to_string(), "bob".to_string());
@@ -2707,6 +2871,7 @@ mod tests {
             is_highlight: false,
             from_log: false,
             timestamp: ms,
+            ..Default::default()
         }
     }
 
@@ -2783,6 +2948,9 @@ mod tests {
             is_action: false,
             is_encrypted: false,
             timestamp: 0,
+            msgid: None,
+            reply_to: None,
+            is_bot: false,
             sender_host: None,
         });
     }
@@ -2902,6 +3070,9 @@ mod tests {
             is_action: false,
             is_encrypted: false,
             timestamp: 0,
+            msgid: None,
+            reply_to: None,
+            is_bot: false,
             sender_host: None,
         });
     }
@@ -3113,6 +3284,9 @@ mod query_focus_tests {
             is_action: false,
             is_encrypted: false,
             timestamp: 1,
+            msgid: None,
+            reply_to: None,
+            is_bot: false,
         }
     }
 
@@ -3148,5 +3322,101 @@ mod query_focus_tests {
         st.handle_event(&msg("n1", "Bob", "Me", "hi"));
         assert_eq!(st.networks["n1"].active_buffer, "status");
         assert_eq!(st.networks["n1"].buffers["bob"].unread_count, 1);
+    }
+}
+
+#[cfg(test)]
+mod ircv3_tests {
+    use super::AppState;
+    use crate::connection::IrcEvent;
+
+    #[test]
+    fn ircv3_message_tags_typing_reaction_and_chghost() {
+        let mut st = AppState::default();
+        st.ensure_network("net").nick = "Me".into();
+        st.handle_event(&IrcEvent::Capabilities {
+            network: "net".into(),
+            caps: vec!["message-tags".into(), "chathistory".into()],
+        });
+        assert_eq!(st.networks["net"].caps, vec!["message-tags", "chathistory"]);
+
+        st.handle_event(&IrcEvent::Join {
+            network: "net".into(),
+            channel: "#room".into(),
+            nick: "Alice".into(),
+            host: Some("old.host".into()),
+            address: None,
+        });
+
+        st.handle_event(&IrcEvent::Typing {
+            network: "net".into(),
+            target: "#room".into(),
+            nick: "Alice".into(),
+            status: "active".into(),
+            timestamp: 10,
+        });
+        assert!(st.networks["net"].buffers["#room"].typing.contains_key("Alice"));
+
+        // Incoming message clears typing for sender and records msgid/reply_to/is_bot
+        st.handle_event(&IrcEvent::Message {
+            network: "net".into(),
+            target: "#room".into(),
+            sender: "Alice".into(),
+            text: "hello!".into(),
+            spans: Vec::new(),
+            is_notice: false,
+            is_action: false,
+            is_encrypted: false,
+            timestamp: 20,
+            sender_host: None,
+            sender_address: None,
+            msgid: Some("msg-1".into()),
+            reply_to: Some("msg-0".into()),
+            is_bot: true,
+        });
+        let buf = &st.networks["net"].buffers["#room"];
+        assert!(buf.typing.is_empty());
+        let m = buf.messages.last().unwrap();
+        assert_eq!(m.msgid.as_deref(), Some("msg-1"));
+        assert_eq!(m.reply_to.as_deref(), Some("msg-0"));
+        assert!(m.is_bot);
+
+        // Reaction attaches to msgid
+        st.handle_event(&IrcEvent::Reaction {
+            network: "net".into(),
+            target: "#room".into(),
+            nick: "Bob".into(),
+            emoji: "👍".into(),
+            reply_to: "msg-1".into(),
+            timestamp: 25,
+        });
+        assert_eq!(
+            st.networks["net"].buffers["#room"].messages.last().unwrap().reactions.get("👍"),
+            Some(&vec!["Bob".to_string()])
+        );
+
+        // CHGHOST updates user host
+        st.handle_event(&IrcEvent::ChgHost {
+            network: "net".into(),
+            nick: "Alice".into(),
+            user: "alice".into(),
+            host: "new.vhost".into(),
+        });
+        assert_eq!(
+            st.networks["net"].buffers["#room"].users["alice"].host.as_deref(),
+            Some("new.vhost")
+        );
+
+        // MONITOR online / offline updates monitor_online
+        st.handle_event(&IrcEvent::MonitorOnline {
+            network: "net".into(),
+            targets: vec!["Alice".into(), "Charlie".into()],
+        });
+        assert_eq!(st.networks["net"].monitor_online, vec!["Alice", "Charlie"]);
+        st.handle_event(&IrcEvent::MonitorOffline {
+            network: "net".into(),
+            targets: vec!["alice".into()],
+        });
+        assert_eq!(st.networks["net"].monitor_online, vec!["Charlie"]);
     }
 }
