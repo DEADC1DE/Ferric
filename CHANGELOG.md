@@ -4,7 +4,16 @@ All notable changes to Ferric are documented in this file.
 
 ## [Unreleased]
 
+## [0.2.6] - 2026-12-10
+
+### Added
+- 16 clickable IRC color swatches (`00`–`15`) in the Address Book **Edit Nickname Color Rule** and **Highlight** color pickers.
+
 ### Fixed
+- `/whois <nick>` now sends `WHOIS <args>` directly to the server without popping open the Address Book modal (opening Address Book → Whois only when `/whois` has no arguments), and `client.rs` forwards additional WHOIS numerics (`307`, `310`, `320`, `338`, `378`, `379`, `569`, `671`) instead of treating `569` as an error.
+- `JOIN`, `PART`, and `QUIT` lines now include the user's `user@host` (vhost) when supplied by the server (`msg.joinAddress`, `msg.partAddress*`, `msg.quitAddress*` in English/German locales).
+- Double-clicking completely empty chat space (above messages in short channels) now opens Channel Central without selecting adjacent text (`user-select: none` on `.messages-log`).
+- Aligned fallback `NICK_COLOR_RULES` mode colors with Address Book defaults (`#ff0000` for `@` / `&`, `#00b5b5` for `%`, `#00fc00` for `+`).
 - Eliminated scrolled-up chat text flicker and subpixel distortion when new messages update the scrollbar: removed overlapping `::after`/`background-attachment: local` composited layers and `* { scrollbar-width: thin }` override (letting `::-webkit-scrollbar` and `contain: content` isolate painting cleanly), and anchored `syncLogWindow` to the visible row's exact viewport position with half-overscan top-window hysteresis and integer-pixel spacer heights.
 
 ## [0.2.5] - 2026-12-09

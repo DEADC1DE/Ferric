@@ -1,6 +1,6 @@
 [package]
 name = "ferric-app"
-version = "0.2.5"
+version = "0.2.6"
 edition = "2021"
 authors = ["DEADC0DE"]
 description = "Ferric Desktop Application"

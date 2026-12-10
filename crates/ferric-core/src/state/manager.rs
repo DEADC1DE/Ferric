@@ -1200,7 +1200,7 @@ impl AppState {
                     self.active_network = Some(network.clone());
                 }
             }
-            IrcEvent::Join { network, channel, nick, host, .. } => {
+            IrcEvent::Join { network, channel, nick, host, address } => {
                 let chan_key = channel.to_lowercase();
                 if !self.networks.get(network).map_or(true, |n| n.has_room_for_channel(&chan_key)) {
                     let text = format!(
@@ -1230,7 +1230,7 @@ impl AppState {
                         nick: pure_nick.clone(),
                         prefix,
                         prefix_modes: prefix.and_then(|s| mode_for_prefix(&isupport, s)).into_iter().collect(),
-                        host,
+                        host: host.clone(),
                     },
                 );
                 buffer.invalidate_lists_hash();
@@ -1245,12 +1245,21 @@ impl AppState {
                     net.active_buffer = chan_key;
                 }
 
+                let join_addr = address.as_deref().or(host.as_deref()).map(str::to_string);
+                let text = match join_addr.as_deref() {
+                    Some(addr) => format!("{pure_nick} ({addr}) has joined {channel}"),
+                    None => format!("{pure_nick} has joined {channel}"),
+                };
+                let mut event_args: Vec<(&str, &str)> = vec![("nick", &pure_nick[..]), ("channel", &channel[..])];
+                if let Some(addr) = join_addr.as_deref() {
+                    event_args.push(("address", addr));
+                }
                 buffer.push_message(ChatMessage {
                     id: next_id,
                     sender: "*".to_string(),
-                    text: format!("{} has joined {}", pure_nick, channel),
+                    text,
                     spans: Vec::new(),
-                    event: Some(MessageEvent::new("join", &[("nick", &pure_nick[..]), ("channel", &channel[..])])),
+                    event: Some(MessageEvent::new("join", &event_args)),
                     is_notice: true,
                     is_action: false,
                     is_encrypted: false,
@@ -1259,7 +1268,7 @@ impl AppState {
                     timestamp: now_millis(),
                 });
             }
-            IrcEvent::Part { network, channel, nick, message, .. } => {
+            IrcEvent::Part { network, channel, nick, message, address } => {
                 let next_id = {
                     self.next_msg_id += 1;
                     self.next_msg_id
@@ -1279,12 +1288,25 @@ impl AppState {
                     buffer.invalidate_lists_hash();
 
                     let reason = message.as_ref().map(|m| format!(" ({})", m)).unwrap_or_default();
+                    let addr = address.as_deref().filter(|a| !a.is_empty());
+                    let text = match addr {
+                        Some(addr) => format!("{pure_nick} ({addr}) has left {channel}{reason}"),
+                        None => format!("{pure_nick} has left {channel}{reason}"),
+                    };
+                    let mut event_args: Vec<(&str, &str)> = vec![
+                        ("nick", &pure_nick[..]),
+                        ("channel", &channel[..]),
+                        ("reason", message.as_deref().unwrap_or("")),
+                    ];
+                    if let Some(addr) = addr {
+                        event_args.push(("address", addr));
+                    }
                     buffer.push_message(ChatMessage {
                         id: next_id,
                         sender: "*".to_string(),
-                        text: format!("{} has left {}{}", pure_nick, channel, reason),
+                        text,
                         spans: Vec::new(),
-                        event: Some(MessageEvent::new("part", &[("nick", &pure_nick[..]), ("channel", &channel[..]), ("reason", message.as_deref().unwrap_or(""))])),
+                        event: Some(MessageEvent::new("part", &event_args)),
                         is_notice: true,
                         is_action: false,
                         is_encrypted: false,
@@ -1396,7 +1418,7 @@ impl AppState {
                     self.push_system_line(network, None, text);
                 }
             }
-            IrcEvent::Quit { network, nick, message, .. } => {
+            IrcEvent::Quit { network, nick, message, address } => {
                 let next_id = {
                     self.next_msg_id += 1;
                     self.next_msg_id
@@ -1406,6 +1428,18 @@ impl AppState {
                 let (_, pure_nick) = parse_user_prefix(&isupport, nick);
                 let key = pure_nick.to_lowercase();
                 let reason = message.as_ref().map(|m| format!(" ({})", m)).unwrap_or_default();
+                let addr = address.as_deref().filter(|a| !a.is_empty());
+                let text = match addr {
+                    Some(addr) => format!("{pure_nick} ({addr}) has quit{reason}"),
+                    None => format!("{pure_nick} has quit{reason}"),
+                };
+                let mut event_args: Vec<(&str, &str)> = vec![
+                    ("nick", &pure_nick[..]),
+                    ("reason", message.as_deref().unwrap_or("")),
+                ];
+                if let Some(addr) = addr {
+                    event_args.push(("address", addr));
+                }
 
                 for buf in net.buffers.values_mut() {
                     if buf.users.remove(&key).is_some() {
@@ -1413,9 +1447,9 @@ impl AppState {
                         buf.push_message(ChatMessage {
                             id: next_id,
                             sender: "*".to_string(),
-                            text: format!("{} has quit{}", pure_nick, reason),
+                            text: text.clone(),
                             spans: Vec::new(),
-                            event: Some(MessageEvent::new("quit", &[("nick", &pure_nick[..]), ("reason", message.as_deref().unwrap_or(""))])),
+                            event: Some(MessageEvent::new("quit", &event_args)),
                             is_notice: true,
                             is_action: false,
                             is_encrypted: false,
@@ -1518,7 +1552,7 @@ impl AppState {
                                 nick: pure_nick,
                                 prefix,
                                 prefix_modes,
-                                host,
+                                host: host.clone(),
                             },
                         );
                     }
