@@ -3497,6 +3497,7 @@ function classifyMessage(msg) {
   const text = msg.text || "";
   if (msg.event) {
     const kind = msg.event.kind;
+    if (kind === "query") return "chat";
     return ["join", "quit", "part", "topic", "error"].includes(kind) ? kind : "info";
   }
   if (msg.sender === "*") {

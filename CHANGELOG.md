@@ -4,6 +4,10 @@ All notable changes to Ferric are documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+- Queries routed into the active window (`event.kind === "query"`) now keep the sender nickname visible instead of rendering as nickless info lines.
+- `log_incoming` now also logs `JOIN`, `PART`, `KICK`, `MODE`, `TOPIC`, `QUIT`, `NICK`, and `Error` events in addition to `PRIVMSG`/`NOTICE`/`ACTION`.
+
 ## [0.2.7] - 2026-12-10
 
 ### Added
