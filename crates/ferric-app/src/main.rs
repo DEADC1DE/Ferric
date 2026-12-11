@@ -352,36 +352,81 @@ fn log_line(state: &AppSharedState, network: &str, target: &str, line: &str, kin
 const EVENT_QUEUE: usize = 2048;
 
 fn log_incoming(state: &AppSharedState, own_nick: &str, event: &IrcEvent) {
-    let IrcEvent::Message {
-        network,
-        target,
-        sender,
-        text,
-        is_notice,
-        is_action,
-        ..
-    } = event
-    else {
-        return;
+    let addr = |address: &Option<String>| {
+        address.as_deref().filter(|a| !a.is_empty()).map(|a| format!(" ({a})")).unwrap_or_default()
     };
-    // Our own lines come back from a bouncer or with echo-message. The same filter as the send
-    // path applies, so a private line with a password in it is not written to the log.
-    if sender.eq_ignore_ascii_case(own_nick) && !own_line_loggable(text) {
-        return;
-    }
-    let line = format_log_line(sender, text, *is_action);
-    if target == "status" {
-        log_line(state, network, "status", &line, LogKind::Status);
-    } else if is_channel_name(target) {
-        log_line(state, network, target, &line, LogKind::Channel);
-    } else if *is_notice {
-        // Private notices (services, server) belong to status, not a query window.
-        log_line(state, network, "status", &line, LogKind::Status);
-    } else {
-        // Our own private message, echoed back by a bouncer or echo-message, belongs to the
-        // window of the person we sent it to, not to a window named after us.
-        let peer = if sender.eq_ignore_ascii_case(own_nick) { target } else { sender };
-        log_line(state, network, peer, &line, LogKind::Query);
+    let rsn = |reason: &Option<String>| {
+        reason.as_deref().filter(|r| !r.is_empty()).map(|r| format!(" ({r})")).unwrap_or_default()
+    };
+    match event {
+        IrcEvent::Message {
+            network,
+            target,
+            sender,
+            text,
+            is_notice,
+            is_action,
+            ..
+        } => {
+            // Our own lines come back from a bouncer or with echo-message. The same filter as the send
+            // path applies, so a private line with a password in it is not written to the log.
+            if sender.eq_ignore_ascii_case(own_nick) && !own_line_loggable(text) {
+                return;
+            }
+            let line = format_log_line(sender, text, *is_action);
+            if target == "status" {
+                log_line(state, network, "status", &line, LogKind::Status);
+            } else if is_channel_name(target) {
+                log_line(state, network, target, &line, LogKind::Channel);
+            } else if *is_notice {
+                // Private notices (services, server) belong to status, not a query window.
+                log_line(state, network, "status", &line, LogKind::Status);
+            } else {
+                // Our own private message, echoed back by a bouncer or echo-message, belongs to the
+                // window of the person we sent it to, not to a window named after us.
+                let peer = if sender.eq_ignore_ascii_case(own_nick) { target } else { sender };
+                log_line(state, network, peer, &line, LogKind::Query);
+            }
+        }
+        IrcEvent::Join { network, channel, nick, address, .. } => {
+            let line = format!("*** {nick}{} has joined {channel}", addr(address));
+            log_line(state, network, channel, &line, LogKind::Channel);
+        }
+        IrcEvent::Part { network, channel, nick, message, address } => {
+            let line = format!("*** {nick}{} has left {channel}{}", addr(address), rsn(message));
+            log_line(state, network, channel, &line, LogKind::Channel);
+        }
+        IrcEvent::Kick { network, channel, nick, by, reason } => {
+            let line = format!("*** {nick} was kicked by {by}{}", rsn(reason));
+            log_line(state, network, channel, &line, LogKind::Channel);
+        }
+        IrcEvent::Mode { network, target, by, modes, params } => {
+            let who = by.as_deref().unwrap_or("*");
+            let extra = if params.is_empty() { String::new() } else { format!(" {}", params.join(" ")) };
+            let line = format!("*** {who} sets mode: {modes}{extra}");
+            let kind = if is_channel_name(target) { LogKind::Channel } else { LogKind::Status };
+            log_line(state, network, target, &line, kind);
+        }
+        IrcEvent::Topic { network, channel, topic, set_by } => {
+            let line = match set_by {
+                Some(by) => format!("*** {by} changes topic to '{topic}'"),
+                None => format!("*** Topic is '{topic}'"),
+            };
+            log_line(state, network, channel, &line, LogKind::Channel);
+        }
+        IrcEvent::Quit { network, nick, message, address } => {
+            let line = format!("*** {nick}{} has quit{}", addr(address), rsn(message));
+            log_line(state, network, "status", &line, LogKind::Status);
+        }
+        IrcEvent::NickChange { network, old_nick, new_nick, .. } => {
+            let line = format!("*** {old_nick} is now known as {new_nick}");
+            log_line(state, network, "status", &line, LogKind::Status);
+        }
+        IrcEvent::Error { network, message } => {
+            let line = format!("*** Error: {message}");
+            log_line(state, network, "status", &line, LogKind::Status);
+        }
+        _ => {}
     }
 }
 
