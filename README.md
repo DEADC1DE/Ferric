@@ -56,7 +56,7 @@ Press **Alt+O** and open **Themes** to pick a layout and choose light, dark or s
 | Catching up after a disconnect | Ask for the last 50 lines with `/history 50`. If you use a bouncer, replay a buffer or reattach a channel in **Tools → ZNC Control Center**. |
 | Following a fast conversation | Reply directly to a line, react with an emoji or use `/monitor +nick` to see when a friend comes online. |
 | Running a channel | Double-click the topic bar to open **Channel Central**. Revisit old topics, change modes and manage bans, exceptions and invites. |
-| Bringing your FiSH keys along | Import `blow.ini` in **Tools → FiSH key manager**. Keep ECB and CBC keys side by side or exchange a new key over DH1080 in a query. |
+| Bringing your FiSH keys along | Import `blow.ini` in **Tools → FiSH key manager**. Keep ECB and CBC keys side by side or exchange a new key over DH1080 in a query. An offer never replaces a key you already have: type `/keyx nick` to change it. |
 | Shortening a daily routine | Turn a sequence of commands into an alias, add a right-click action or write a Python script in the [Scripts Editor](#scripting). |
 | Administering UnrealIRCd | Open **Tools → UnrealIRCd Admin** to inspect users, channels and server bans with your JSON-RPC endpoint and admin credentials. |
 | Using your own language | Start with English or German. Export a translation template from **Options → Display → Language** to add another language. |
@@ -145,7 +145,7 @@ Only load scripts you trust. They can access files under your account, and loade
 
 ## Security
 
-- **Connection.** Use TLS before sending credentials. Ferric defaults to trusting the first certificate it sees and pinning its fingerprint. For public servers, enable **Reject invalid certificates** under **Options → Connect** before connecting. For a manually pinned server, verify the SHA-256 fingerprint with its operator through a separate channel.
+- **Connection.** Use TLS before sending credentials; Ferric warns in the status window when a password goes out without it. A certificate that passes the public authority check is required again on later connects. A self-signed one is pinned by its fingerprint on first sight, without any check, and saved in `ferric-tls-pins.txt`; delete the line for a server to let Ferric pin its new certificate. To refuse self-signed certificates altogether, enable **Reject invalid certificates** under **Options → Connect**. For a manually pinned server, verify the SHA-256 fingerprint with its operator through a separate channel.
 - **Messages.** FiSH encrypts messages for targets with a configured key when outgoing encryption is enabled. Check the FiSH indicator and confirm key changes with the other person. By default, `+p` followed by a space sends plaintext. Notices, actions and topics have separate encryption settings. FiSH does not hide channel membership or protect local chat logs.
 - **Local storage.** Set a master password to encrypt saved server passwords and FiSH keys. Without one, Ferric stores them in plaintext. Keep the database, logs, scripts and configuration files private.
 - **Administration.** For remote UnrealIRCd administration, use HTTPS with certificate checking enabled. Keep the option to allow self-signed certificates off for public endpoints.
