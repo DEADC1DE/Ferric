@@ -385,10 +385,13 @@ function openFontDialog() {
       const font = sanitizeFont(draft[area.id]);
       if (font) next[area.id] = font;
     }
+    const pinLog = isLogAtBottom();
     fontSettings = next;
     saveFonts(fontSettings);
     applyFonts(fontSettings);
     closeFontDialog();
+    clearRowCaches();
+    render({ pinLog });
   });
   $("font-cancel").addEventListener("click", closeFontDialog);
   $("font-modal-backdrop").addEventListener("click", (event) => {
@@ -425,6 +428,7 @@ function applyTheme(theme, persist = true) {
 }
 
 function applyUiStyle(style, persist = true) {
+  const pinLog = isLogAtBottom();
   activeUiStyle = (style === "classic" || style === "fluent" || style === "modern-fluent") ? style : "modern-fluent";
   document.documentElement.dataset.style = activeUiStyle;
   if (persist) {
@@ -436,7 +440,7 @@ function applyUiStyle(style, persist = true) {
   rendered.nickSrc = null;
   clearRowCaches();
   rendered.sidebarStructure = null;
-  render();
+  render({ pinLog });
 }
 
 function syncDarkModeCheckbox() {
@@ -1478,7 +1482,7 @@ function attachStaticHandlers() {
           const wantCompact = item.dataset.menuAction === "set-compact";
           if (state.compact !== wantCompact && !(wantCompact && state.fullscreen)) {
             state.compact = wantCompact;
-            if (activeUiStyle === "modern-fluent") clearRowCaches();
+            clearRowCaches();
             saveViewFlag("compact");
             render();
           }
@@ -2174,6 +2178,7 @@ function applyMessageMode(prevBuf, buf) {
 
   if (mode === "same") {
     buf.messages = prevBuf?.messages || [];
+    buf._historyPending = prevBuf?._historyPending;
     return;
   }
   const fresh = buf.messages || [];
@@ -2184,7 +2189,16 @@ function applyMessageMode(prevBuf, buf) {
   }
   if (mode === "append") {
     const list = prevBuf?.messages || [];
-    if (fresh.length > 0) list.push(...fresh);
+    // History and get_state have independent cursors. Only the first delta
+    // after a history fetch can replay rows already returned by that fetch.
+    if (prevBuf?._historyPending && fresh.length) {
+      const seen = new Set(list.map(m => m.id));
+      for (const m of fresh) if (!seen.has(m.id)) list.push(m);
+    } else if (fresh.length) {
+      list.push(...fresh);
+    } else {
+      buf._historyPending = prevBuf?._historyPending;
+    }
     buf.messages = list;
   } else {
     const locals = (prevBuf?.messages || []).filter((m) => m.local);
@@ -2224,7 +2238,10 @@ async function loadBufferHistory(networkId, key) {
     if (!buf || net.active_buffer !== key || state.active_network !== networkId) return;
 
     const lastId = history.length ? history[history.length - 1].id : 0;
-    const later = (buf.messages || []).filter((m) => m.local || m.id > lastId);
+    // Reloaded log lines are prepended with newer IDs than the live tail.
+    const historyIds = new Set(history.map(m => m.id));
+    const later = (buf.messages || []).filter((m) => m.local || (m.id > lastId && !historyIds.has(m.id)));
+    buf._historyPending = true;
 
     const before = buf.messages || [];
     buf.messages = [...history, ...later]
@@ -2233,9 +2250,11 @@ async function loadBufferHistory(networkId, key) {
     markSwitchFor(`${networkId}/${key}`, "merged");
     noteFullHistory(networkId, key);
     // Nothing new: the list on screen is already right, so it is not drawn again.
-    const changed = buf.messages.length !== before.length
-      || (buf.messages[0] && before[0] && buf.messages[0].id !== before[0].id);
-    if (!changed) return;
+    if (buf.messages.length === before.length) {
+      if (buf.messages.every((m, i) => m.id === before[i].id)) return;
+      // The first and last IDs alone cannot detect an interior reorder.
+      rendered.log = null;
+    }
     // The log keeps the rows at the view and its place in the scrollback (see syncLogWindow).
     render();
   } catch (err) {
@@ -2733,13 +2752,17 @@ function renderSoon() {
   setTimeout(run, 120); // background window: animation frames do not fire
 }
 
-function render() {
+function isLogAtBottom(log = document.getElementById("messages-log")) {
+  return !log || log.scrollHeight - log.scrollTop - log.clientHeight < 80;
+}
+
+function render({ pinLog = false } = {}) {
   const renderCaller = activityLog.length ? activityLog[activityLog.length - 1].name : "unknown";
   noteActivity("render");
   renderQueued = false;
   const renderStart = performance.now();
   const logEl = document.getElementById("messages-log");
-  const logWasAtBottom = !logEl || logEl.scrollHeight - logEl.scrollTop - logEl.clientHeight < 80;
+  const logWasAtBottom = pinLog || isLogAtBottom(logEl);
   snapshotScroll();
   const net = state.networks[state.active_network];
   const activeBuf = net ? net.buffers[net.active_buffer] : null;
@@ -3207,7 +3230,7 @@ function syncLogWindow(log, msgs, bufKey, { stick = false, full = false, anchorI
     anchorRel = oldTop - oldOffsets[a];
   }
 
-  const layoutKey = `${Math.round(log.clientWidth)}|${appOptions.fontFamily || ""}|${appOptions.fontSize || ""}|${logClockKey()}|${state.nickColors ? 1 : 0}`;
+  const layoutKey = `${log.clientWidth}|${activeUiStyle}|${state.compact}|${logClockKey()}|${state.nickColors ? 1 : 0}`;
   if (layoutKey !== logWin.layoutKey) {
     // Heights measured at another width, font or clock format do not hold.
     logWin.layoutKey = layoutKey;
@@ -3235,7 +3258,8 @@ function syncLogWindow(log, msgs, bufKey, { stick = false, full = false, anchorI
   const viewport = log.clientHeight;
   const overscan = Math.max(LOG_MIN_OVERSCAN_PX, viewport);
   const newIdx = anchorSig !== null ? (sigIndex.get(anchorSig) ?? -1) : -1;
-  const startPos = Math.min(Math.max(0, stick ? offsets[n] : newIdx >= 0 ? offsets[newIdx] + anchorRel : Math.min(oldTop, offsets[n])), offsets[n]);
+  // windowRange expects the top of the viewport, including when pinned.
+  const startPos = Math.min(Math.max(0, stick ? offsets[n] - viewport : newIdx >= 0 ? offsets[newIdx] + anchorRel : oldTop), offsets[n]);
   let { lo, hi } = windowRange(offsets, startPos, viewport, overscan);
 
   // Rows that are still in the DOM and still in the list.
@@ -3245,6 +3269,14 @@ function syncLogWindow(log, msgs, bufKey, { stick = false, full = false, anchorI
   let keptCount = 0;
   for (const p of present) {
     if (p.idx === undefined) continue;
+    // History sorted by server time can reorder rows or insert lines between
+    // them. Prepending/appending is safe only around a contiguous ordered run.
+    if (keptCount && (p.idx <= maxKept || (p.idx > maxKept + 1 && offsets[p.idx] > offsets[maxKept + 1]))) {
+      for (const item of present) item.idx = undefined;
+      keptCount = 0;
+      maxKept = -1;
+      break;
+    }
     minKept = Math.min(minKept, p.idx);
     maxKept = Math.max(maxKept, p.idx);
     keptCount++;
@@ -3432,8 +3464,8 @@ function keepLogPinned(log, frames = 4) {
 
 // The estimate is the height of a one-line row in the current font: the smallest of the newest rows.
 function syncRowEstimate(log) {
-  const fontKey = `${activeUiStyle}|${state.compact}|${appOptions.fontFamily || ""}|${appOptions.fontSize || ""}`;
-  if (log._rowEstimate > 0 && log._rowEstimateFont === fontKey) return;
+  const font = fontSettings.chat || fontSettings.default;
+  if (log._rowEstimate > 0 && log._rowEstimateFont === font && log._rowEstimateLayout === logWin.layoutKey) return;
   let h = 0;
   const rows = logWin.rows;
   for (let i = rows.length - 1, seen = 0; i >= 0 && seen < 12; i--, seen++) {
@@ -3441,7 +3473,8 @@ function syncRowEstimate(log) {
     if (rh > 0 && (h === 0 || rh < h)) h = rh;
   }
   if (h > 0) {
-    log._rowEstimateFont = fontKey;
+    log._rowEstimateFont = font;
+    log._rowEstimateLayout = logWin.layoutKey;
     if (log._rowEstimate !== h) {
       log._rowEstimate = h;
     }

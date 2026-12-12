@@ -4,6 +4,14 @@ All notable changes to Ferric are documented in this file.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-12
+
+### Fixed
+- Classic chat no longer flickers or jumps between messages when Windows animations are off or the system requests reduced motion.
+- Switching channels keeps the newest messages in view, even when history and live updates overlap or arrive out of order.
+- Changing the chat font or switching between normal and compact mode keeps the chat pinned if you were at the bottom.
+- Server Manager tracks the latest saved revision so you can reorder servers, toggle automatic connections and edit entries without reloading the list.
+
 ## [0.2.9] - 2026-12-12
 
 ### Added

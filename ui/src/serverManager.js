@@ -82,13 +82,18 @@ async function reload() {
   renderServerManager();
 }
 
-// Writes the whole list. The backend refuses it when the list changed since the last read.
-async function saveRows(rows, notice) {
+// Writes rows (optional) then order under one busy lock so consecutive actions cannot interleave before `view.mtime` updates.
+async function persistServerChanges({ rows = null, orderItems = null, notice = "", clearForm = false } = {}) {
   view.busy = true;
   renderServerManager();
   try {
-    applyList(await call("save_server_list", { rows, expectedMtime: view.mtime }));
-    view.form = null;
+    if (rows) {
+      applyList(await call("save_server_list", { rows, expectedMtime: view.mtime }));
+      if (clearForm) view.form = null;
+    }
+    if (orderItems) {
+      await saveOrder(orderItems);
+    }
     view.error = "";
     view.notice = notice;
   } catch (e) {
@@ -157,7 +162,8 @@ async function saveOrder(items) {
     name,
     enabled,
   }));
-  await call("save_server_order", { entries });
+  const rev = await call("save_server_order", { entries });
+  if (typeof rev === "number") view.mtime = rev;
   view.order = entries;
 }
 
@@ -167,18 +173,7 @@ async function toggleStart(position) {
   const item = items[position];
   if (!item) return;
   item.enabled = !item.enabled;
-  view.busy = true;
-  renderServerManager();
-  try {
-    await saveOrder(items);
-    view.error = "";
-    view.notice = t("sm.startSaved");
-  } catch (e) {
-    view.error = translateBackend(e);
-  } finally {
-    view.busy = false;
-    renderServerManager();
-  }
+  await persistServerChanges({ orderItems: items, notice: t("sm.startSaved") });
 }
 
 async function moveRow(position, direction) {
@@ -187,22 +182,12 @@ async function moveRow(position, direction) {
   if (target < 0 || target >= items.length) return;
   [items[position], items[target]] = [items[target], items[position]];
   const needsRowReorder = rowKey(items[position].row) === rowKey(items[target].row);
-  view.busy = true;
-  renderServerManager();
-  try {
-    if (needsRowReorder) {
-      await saveRows(items.map((x) => x.row), t("sm.orderSaved"));
-      if (view.error) return;
-    }
-    await saveOrder(items);
-    view.error = "";
-    view.notice = t("sm.orderSaved");
-  } catch (e) {
-    view.error = translateBackend(e);
-  } finally {
-    view.busy = false;
-    renderServerManager();
-  }
+  await persistServerChanges({
+    rows: needsRowReorder ? items.map((x) => x.row) : null,
+    orderItems: items,
+    notice: t("sm.orderSaved"),
+    clearForm: needsRowReorder,
+  });
 }
 
 function readFormRow() {
@@ -272,15 +257,12 @@ async function submitForm() {
       edited.name = network;
     }
   }
-  await saveRows(rows, `Saved ${row.host}:${row.port}.`);
-  if (view.error) return;
-  try {
-    await saveOrder(nextOrder);
-    renderServerManager();
-  } catch (e) {
-    view.error = translateBackend(e);
-    renderServerManager();
-  }
+  await persistServerChanges({
+    rows,
+    orderItems: nextOrder,
+    notice: `Saved ${row.host}:${row.port}.`,
+    clearForm: true,
+  });
 }
 
 async function onAction(action, index) {
@@ -344,11 +326,12 @@ async function onAction(action, index) {
     if (!window.confirm(t("sm.confirmDelete", { server: `${row.host}:${row.port}`, file: view.file }))) return;
     const remaining = orderedRows().filter((item) => item.index !== i);
     view.form = null;
-    await saveRows(view.rows.filter((_, k) => k !== i), t("sm.deleted"));
-    if (!view.error) {
-      await saveOrder(remaining);
-      renderServerManager();
-    }
+    await persistServerChanges({
+      rows: view.rows.filter((_, k) => k !== i),
+      orderItems: remaining,
+      notice: t("sm.deleted"),
+      clearForm: true,
+    });
     return;
   }
 }

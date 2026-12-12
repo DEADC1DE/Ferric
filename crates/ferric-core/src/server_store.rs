@@ -330,7 +330,7 @@ impl ServerStore {
 
     /// Sets order, names and start flags. Entries are matched by host, port and ident; servers
     /// not named keep their place after the named ones.
-    pub fn save_order(&mut self, entries: &[ServerMeta]) -> R<()> {
+    pub fn save_order(&mut self, entries: &[ServerMeta]) -> R<u64> {
         let current = self.order()?;
         let mut buckets: HashMap<String, VecDeque<usize>> = HashMap::new();
         for (i, e) in entries.iter().enumerate() {
@@ -358,8 +358,8 @@ impl ServerStore {
                     params![new_pos as i64, name, enabled, (*old_pos + 1_000_000) as i64],
                 )?;
             }
-            self.bump()?;
-            Ok(())
+            let rev = self.bump()?;
+            Ok(rev)
         })();
         self.conn.execute_batch(if result.is_ok() { "COMMIT" } else { "ROLLBACK" })?;
         result

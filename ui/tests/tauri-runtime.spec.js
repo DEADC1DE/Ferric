@@ -1,7 +1,7 @@
 import { test, expect } from "@playwright/test";
 
-async function openTauriUi(page, { locked = false, platform = "windows", history = 0, second = false, logged = 0 } = {}) {
-  await page.addInitScript(({ locked, platform, history, second, logged }) => {
+async function openTauriUi(page, { locked = false, platform = "windows", history = 0, wrapped = false, second = false, logged = 0 } = {}) {
+  await page.addInitScript(({ locked, platform, history, wrapped, second, logged }) => {
     const callbacks = {};
     const listeners = new Map();
     const state = {
@@ -69,7 +69,7 @@ async function openTauriUi(page, { locked = false, platform = "windows", history
     store.history = Array.from({ length: history }, (_, i) => ({
       id: 1000 + i,
       sender: "Alice",
-      text: `history line ${i}`,
+      text: wrapped ? "long words ".repeat(35) + i : `history line ${i}`,
       spans: [],
       is_notice: false,
       is_action: false,
@@ -97,7 +97,7 @@ async function openTauriUi(page, { locked = false, platform = "windows", history
       async invoke(cmd, args = {}) {
         window.__testTauri.calls.push({ cmd, args });
         if (cmd === "get_state") return structuredClone(state);
-        if (cmd === "get_buffer_history") return structuredClone(store.history);
+        if (cmd === "get_buffer_history") return structuredClone(args.buffer === "#other" ? [] : store.history);
         if (cmd === "get_backend_perf") {
           return {
             get_state_calls: 5, get_state_snapshot_calls: 3, get_state_snapshot_avg_ms: 0.4, get_state_avg_ms: 0.3, get_state_last_ms: 0.1,
@@ -113,6 +113,9 @@ async function openTauriUi(page, { locked = false, platform = "windows", history
         }
         if (cmd === "get_server_list") return { file: "ferric.db", rows: structuredClone(store.servers), mtime: store.mtime };
         if (cmd === "save_server_list") {
+          if (args.expectedMtime !== undefined && args.expectedMtime !== null && args.expectedMtime !== store.mtime) {
+            throw new Error("The server list changed since it was read; reload it before saving.");
+          }
           store.servers = structuredClone(args.rows);
           store.mtime += 1;
           return { file: "ferric.db", rows: structuredClone(store.servers), mtime: store.mtime };
@@ -120,7 +123,8 @@ async function openTauriUi(page, { locked = false, platform = "windows", history
         if (cmd === "get_server_order") return structuredClone(store.order);
         if (cmd === "save_server_order") {
           store.order = structuredClone(args.entries);
-          return null;
+          store.mtime += 1;
+          return store.mtime;
         }
         if (cmd === "list_language_files") return [];
         if (cmd === "read_language_file") {
@@ -182,7 +186,7 @@ async function openTauriUi(page, { locked = false, platform = "windows", history
         listeners.delete(event);
       },
     };
-  }, { locked, platform, history, second, logged });
+  }, { locked, platform, history, wrapped, second, logged });
   await page.goto("/");
   if (locked) return;
   await expect(page.locator("#chat-input")).toBeVisible();
@@ -991,6 +995,16 @@ test("Server Manager keeps distinct network names when copying or editing ZNC se
 
   await expect(rows.nth(0).locator(".server-network")).toHaveText("ZNC-Net1");
   await expect(rows.nth(1).locator(".server-network")).toHaveText("renamed-ircd");
+
+  // Consecutive move, toggle, and edit without manually reloading must not trigger a stale revision error.
+  await rows.nth(1).locator('[data-move="-1"]').click();
+  await expect(rows.nth(0).locator(".server-network")).toHaveText("renamed-ircd");
+  await rows.nth(0).locator('[data-start]').uncheck();
+  await rows.nth(0).locator('[data-action="edit"]').click();
+  await page.locator("#srv-network").fill("after-move");
+  await page.locator('#server-form button[type="submit"]').click();
+  await expect(page.locator('.server-error')).toHaveCount(0);
+  await expect(rows.nth(0).locator(".server-network")).toHaveText("after-move");
 });
 
 test("Disabling the active server switches to an enabled one instead of getting stuck in All networks", async ({ page }) => {
@@ -1435,3 +1449,180 @@ test("avatar bursts wait for visibility and preserve chat and nick selection", a
   await expect(alice).toHaveClass(/is-selected/);
   expect(await page.evaluate(() => window.previousNodes.every(el => el.isConnected))).toBe(true);
 });
+
+for (const style of ["classic", "fluent", "modern-fluent"]) {
+  for (const theme of ["dark", "light"]) {
+    test.describe(`chat scrolling ${style} ${theme}`, () => {
+      test.beforeEach(async ({ page }) => {
+        await page.addInitScript(({ style, theme }) => {
+          localStorage.setItem("ferric-ui-style", style);
+          localStorage.setItem("ferric-theme", theme);
+        }, { style, theme });
+      });
+
+      test("reduced motion applies spacer heights in the same frame on channel switches", async ({ page }) => {
+        await page.emulateMedia({ reducedMotion: "reduce" });
+        await page.setViewportSize({ width: 1920, height: 1129 });
+        await page.addInitScript(() => localStorage.setItem("ferric-fonts", JSON.stringify({
+          default: { family: "Segoe UI", size: 10, style: "Italic" },
+        })));
+        await openTauriUi(page, { history: 220, second: true });
+        const log = page.locator("#messages-log");
+        await expect.poll(() => log.evaluate(el => el.scrollHeight)).toBeGreaterThan(4000);
+        await page.locator('#nav-section [data-buf="#other"]').first().click();
+        await expect(log.locator(".msg-row")).toHaveCount(0);
+        const result = await page.evaluate(async () => {
+          const el = document.getElementById("messages-log");
+          document.querySelector('#nav-section [data-buf="#room"]').dispatchEvent(
+            new MouseEvent("mousedown", { bubbles: true, button: 0 })
+          );
+          const spacer = el.firstElementChild;
+          const wanted = parseFloat(spacer.style.height);
+          const actual = spacer.offsetHeight;
+          let maxGap = 0;
+          const start = performance.now();
+          do {
+            await new Promise(resolve => requestAnimationFrame(resolve));
+            maxGap = Math.max(maxGap, Math.abs(el.scrollHeight - el.clientHeight - el.scrollTop));
+          } while (performance.now() - start < 1000);
+          return { wanted, actual, maxGap };
+        });
+        expect(result.wanted).toBeGreaterThan(0);
+        expect(result.actual).toBe(result.wanted);
+        expect(result.maxGap).toBeLessThan(2);
+      });
+
+      test("log stays pinned when changing density and chat font", async ({ page }) => {
+        await openTauriUi(page, { history: 350 });
+        const log = page.locator("#messages-log");
+        await expect.poll(() => log.evaluate(el => el.scrollHeight)).toBeGreaterThan(6000);
+        const gap = () => log.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop);
+        for (const action of ["set-compact", "set-normal"]) {
+          await page.locator(`[data-menu-action="${action}"]`).evaluate(el => el.click());
+          await expect.poll(gap).toBeLessThan(2);
+        }
+        await page.locator('[data-menu-action="open-font"]').evaluate(el => el.click());
+        await page.locator("#font-area").selectOption("chat");
+        await page.locator("#font-use-default").uncheck();
+        await page.locator("#font-size").selectOption("18");
+        await page.locator("#font-ok").click();
+        await expect(log).toHaveCSS("font-size", "24px");
+        await expect.poll(gap).toBeLessThan(2);
+      });
+
+      for (const wrapped of [false, true]) {
+        test("log stays pinned across repeated switches with " + (wrapped ? "wrapped" : "short") + " lines", async ({ page }) => {
+          await page.setViewportSize({ width: 1000, height: 700 });
+          await openTauriUi(page, { history: 2000, second: true, wrapped });
+          const log = page.locator("#messages-log");
+          await expect.poll(() => log.evaluate(el => el.scrollHeight)).toBeGreaterThan(30000);
+          if (wrapped) await expect(log).toContainText("long words 1999");
+          for (let i = 0; i < 4; i++) {
+            await page.locator('#nav-section [data-buf="#other"]').first().click();
+            await page.locator('#nav-section [data-buf="#room"]').first().click();
+            const drift = await log.evaluate(async el => {
+              let max = 0;
+              for (let frame = 0; frame < 8; frame++) {
+                await new Promise(resolve => requestAnimationFrame(resolve));
+                max = Math.max(max, Math.abs(el.scrollHeight - el.clientHeight - el.scrollTop));
+              }
+              return max;
+            });
+            expect(drift).toBeLessThan(2);
+            await expect(log.locator(".msg-row").last()).toHaveAttribute("data-msg-id", "2999");
+          }
+        });
+      }
+
+      test("log keeps its position when history and live updates overlap", async ({page}) => {
+        await page.setViewportSize({width:1918, height:1160});
+        await openTauriUi(page, {history:350, second:true});
+        const log = page.locator("#messages-log");
+        await expect.poll(() => log.evaluate(el => el.scrollHeight)).toBeGreaterThan(6000);
+        const height = await log.evaluate(el => el.scrollHeight);
+        await page.evaluate(() => {
+          const {state, store, listeners} = window.__testTauri;
+          const room = state.networks.local.buffers["#room"];
+          room.messages_mode = "append";
+          const last = store.history.at(-1);
+          room.messages = [...store.history.slice(-100), {...last, id: last.id+1, timestamp:last.timestamp+1000, text:"fresh line"}];
+          state.revision++;
+          listeners.get("irc-event")({payload:{type:"StateChanged"}});
+        });
+        await expect(log).toContainText("fresh line");
+        await page.locator('#nav-section [data-buf="#other"]').first().click();
+        await page.locator('#nav-section [data-buf="#room"]').first().click();
+        await expect(log).toContainText("fresh line");
+        const result = await log.evaluate(async el => {
+          const bottom = el.scrollHeight - el.clientHeight;
+          const gap = bottom - el.scrollTop;
+          el.scrollTop -= 690;
+          await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+          return {gap, moved: bottom - el.scrollTop, growth: el.scrollHeight, row: el.querySelector(".msg-row").offsetHeight};
+        });
+        expect(result.gap).toBeLessThan(2);
+        expect(result.moved).toBe(690);
+        expect(Math.abs(result.growth - height - result.row)).toBeLessThanOrEqual(1);
+      });
+
+      test("log reconciles server timestamps that reorder the visible tail", async ({page}) => {
+        await openTauriUi(page, {history:350, second:true});
+        await page.locator('#nav-section [data-buf="#other"]').first().click();
+        await page.evaluate(() => {
+          const {state, store, listeners} = window.__testTauri;
+          const tail = store.history.slice(-200);
+          state.networks.local.buffers["#room"].messages = [...tail.slice(0,-24), ...tail.slice(-12), ...tail.slice(-24,-12)];
+          state.networks.local.buffers["#room"].unread_count = 1;
+          state.revision++;
+          listeners.get("irc-event")({payload:{type:"StateChanged"}});
+        });
+        const room = page.locator('#nav-section [data-buf="#room"]').first();
+        await expect(room.locator(".badge")).toHaveText("1");
+        await room.click();
+        const log = page.locator("#messages-log");
+        await expect.poll(() => log.evaluate(el => el.scrollHeight)).toBeGreaterThan(6000);
+        const ids = await log.locator(".msg-row").evaluateAll(rows => rows.map(r => Number(r.dataset.msgId)));
+        expect(ids.slice(-24)).toEqual(Array.from({length:24}, (_,i) => 1326+i));
+        expect(new Set(ids).size).toBe(ids.length);
+      });
+
+      test("log keeps the same chat pixels across the first scrollbar and channel switches", async ({ page }) => {
+        await page.setViewportSize({ width: 1918, height: 1160 });
+        await openTauriUi(page, { history: 1, second: true });
+        await expect(page.locator("html")).toHaveAttribute("data-style", style);
+        await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+        const log = page.locator("#messages-log");
+        await expect(log.locator(".msg-row")).toHaveCount(1);
+        const { fits, width } = await log.evaluate(el => {
+          const css = getComputedStyle(el);
+          const space = el.clientHeight - parseFloat(css.paddingTop) - parseFloat(css.paddingBottom);
+          return { fits: Math.floor(space / el.querySelector(".msg-row").getBoundingClientRect().height), width: el.clientWidth };
+        });
+        for (const count of [fits, fits + 1, fits * 3]) {
+          await page.evaluate(n => {
+            const { state, store, listeners } = window.__testTauri;
+            const room = state.networks.local.buffers["#room"];
+            room.messages_mode = "append";
+            room.messages = [];
+            for (let i = store.history.length; i < n; i++) {
+              const line = { ...store.history[0], id: 1000 + i, timestamp: 1700000000000 + i * 1000, text: "line " + i + " end" };
+              store.history.push(line);
+              room.messages.push(line);
+            }
+            state.revision++;
+            listeners.get("irc-event")({ payload: { type: "StateChanged" } });
+          }, count);
+          await expect(log).toContainText("line " + (count - 1) + " end");
+          const geometry = await log.evaluate(el => [el.clientWidth, el.scrollHeight > el.clientHeight, el.scrollHeight - el.clientHeight - el.scrollTop]);
+          expect(geometry).toEqual([width, count > fits, 0]);
+          const before = await log.screenshot();
+          await page.locator('#nav-section [data-buf="#other"]').first().click();
+          await expect(log.locator(".msg-row")).toHaveCount(0);
+          await page.locator('#nav-section [data-buf="#room"]').first().click();
+          await expect(log).toContainText("line " + (count - 1) + " end");
+          expect((await log.screenshot()).equals(before)).toBe(true);
+        }
+      });
+    });
+  }
+}

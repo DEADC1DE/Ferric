@@ -4167,10 +4167,10 @@ async fn get_server_order(state: State<'_, Arc<AppSharedState>>) -> Result<Vec<f
 async fn save_server_order(
     state: State<'_, Arc<AppSharedState>>,
     entries: Vec<ferric_core::ServerMeta>,
-) -> Result<(), String> {
-    let servers = with_store(&state, |s| {
-        s.save_order(&entries)?;
-        s.entries()
+) -> Result<u64, String> {
+    let (rev, servers) = with_store(&state, |s| {
+        let rev = s.save_order(&entries)?;
+        Ok((rev, s.entries()?))
     })?;
     // The sidebar follows the enabled flag at once.
     let mut app_st = state.app_state.lock().await;
@@ -4181,7 +4181,7 @@ async fn save_server_order(
         }
     }
     app_st.mark_dirty();
-    Ok(())
+    Ok(rev)
 }
 
 #[tauri::command]
