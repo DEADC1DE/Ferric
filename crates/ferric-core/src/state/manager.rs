@@ -68,6 +68,33 @@ pub struct ChatMessage {
     pub reactions: BTreeMap<String, Vec<String>>,
 }
 
+impl ChatMessage {
+    /// Bound both retained text and work per incoming reaction, even in a long scrollback.
+    fn add_reaction(&mut self, emoji: &str, nick: &str) -> bool {
+        if emoji.is_empty() || emoji.len() > 64 || nick.is_empty() || nick.len() > 128 {
+            return false;
+        }
+        if let Some(users) = self.reactions.get(emoji) {
+            if users.len() >= 64 || users.iter().any(|n| n.eq_ignore_ascii_case(nick)) {
+                return false;
+            }
+        } else if self.reactions.len() >= 16 {
+            return false;
+        }
+        let mut bytes = nick.len() + if self.reactions.contains_key(emoji) { 0 } else { emoji.len() };
+        let mut count = 0;
+        for (symbol, users) in &self.reactions {
+            bytes += symbol.len() + users.iter().map(String::len).sum::<usize>();
+            count += users.len();
+        }
+        if bytes > 4096 || count >= 128 {
+            return false;
+        }
+        self.reactions.entry(emoji.to_owned()).or_default().push(nick.to_owned());
+        true
+    }
+}
+
 #[derive(Debug, Clone, Hash, Serialize, Deserialize)]
 pub struct ChannelUser {
     pub nick: String,
@@ -136,6 +163,13 @@ pub struct BufferState {
     /// the UI's list, "append" adds to it, "same" keeps it. Empty elsewhere.
     #[serde(default)]
     pub messages_mode: String,
+    /// Edits travel separately so they can coexist with an append in the same snapshot.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub message_updates: Vec<ChatMessage>,
+    #[serde(skip)]
+    pub changed_ids: std::collections::BTreeSet<u64>,
+    #[serde(skip)]
+    pub edit_revision: u64,
     /// Only in UI snapshots: "full" when the lists (users, topic history, bans, excepts and
     /// invites) are included; "same" when the UI keeps the ones it has. Empty elsewhere.
     #[serde(default)]
@@ -224,6 +258,9 @@ impl BufferState {
             users: BTreeMap::new(),
             messages: messages.into(),
             messages_mode: messages_mode.to_string(),
+            message_updates: Vec::new(),
+            changed_ids: Default::default(),
+            edit_revision: 0,
             lists_mode: String::from("same"),
             unread_count: self.unread_count,
             highlight_count: self.highlight_count,
@@ -260,7 +297,9 @@ impl BufferState {
     /// Appends a message and drops the oldest ones beyond `MAX_BUFFER_MESSAGES`.
     pub fn push_message(&mut self, message: ChatMessage) {
         if self.messages.len() == MAX_BUFFER_MESSAGES {
-            self.messages.pop_front();
+            if let Some(old) = self.messages.pop_front() {
+                self.changed_ids.remove(&old.id);
+            }
         }
         self.messages.push_back(message);
     }
@@ -664,9 +703,9 @@ impl AppState {
         self.prune_sent_to_ui();
         let mut updates: Vec<((String, String), Option<u64>, Option<u64>)> = Vec::new();
         let mut networks = BTreeMap::new();
-        for (key, net) in &self.networks {
+        for (key, net) in &mut self.networks {
             let mut buffers = BTreeMap::new();
-            for (name, buffer) in &net.buffers {
+            for (name, buffer) in &mut net.buffers {
                 let slot = (key.clone(), name.clone());
                 let newest = buffer.messages.back().map(|m| m.id);
                 let seen = if full { None } else { self.sent_to_ui.get(&slot).copied() };
@@ -687,7 +726,15 @@ impl AppState {
                 let lists = buffer.lists_hash();
                 let with_lists = full || self.sent_lists.get(&slot) != Some(&lists);
                 updates.push((slot, newest, if with_lists { Some(lists) } else { None }));
-                buffers.insert(name.clone(), buffer.ui_copy_with(messages, mode, with_lists));
+                let mut copy = buffer.ui_copy_with(messages, mode, with_lists);
+                if !buffer.changed_ids.is_empty() {
+                    if mode != "full" {
+                        copy.message_updates = buffer.messages.iter()
+                            .filter(|m| buffer.changed_ids.contains(&m.id)).cloned().collect();
+                    }
+                    buffer.changed_ids.clear();
+                }
+                buffers.insert(name.clone(), copy);
             }
             networks.insert(
                 key.clone(),
@@ -815,6 +862,7 @@ impl AppState {
             return false;
         };
         buf.messages.clear();
+        buf.changed_ids.clear();
         buf.unread_count = 0;
         buf.highlight_count = 0;
         true
@@ -862,6 +910,7 @@ impl AppState {
                 buffer.channel_limit.hash(&mut h);
                 buffer.unread_count.hash(&mut h);
                 buffer.highlight_count.hash(&mut h);
+                buffer.edit_revision.hash(&mut h);
                 buffer.messages.len().hash(&mut h);
                 buffer.messages.back().map(|m| m.id).hash(&mut h);
                 // Every window's lists reach the UI when they change, so they move the revision too.
@@ -1722,6 +1771,8 @@ impl AppState {
                             .take(25)
                             .find(|m| m.msgid.is_none() && m.sender.eq_ignore_ascii_case(&own) && m.text == *text)
                         {
+                            buffer.changed_ids.insert(msg.id);
+                            buffer.edit_revision = buffer.edit_revision.wrapping_add(1);
                             msg.msgid = Some(msgid.clone());
                             msg.timestamp = *timestamp;
                         }
@@ -1765,9 +1816,9 @@ impl AppState {
                             .rev()
                             .find(|m| m.msgid.as_deref() == Some(reply_to.as_str()))
                         {
-                            let nicks = msg.reactions.entry(emoji.clone()).or_default();
-                            if !nicks.iter().any(|n| n.eq_ignore_ascii_case(nick)) {
-                                nicks.push(nick.clone());
+                            if msg.add_reaction(emoji, nick) {
+                                buffer.changed_ids.insert(msg.id);
+                                buffer.edit_revision = buffer.edit_revision.wrapping_add(1);
                             }
                         }
                     }
@@ -3332,6 +3383,20 @@ mod ircv3_tests {
     use crate::connection::IrcEvent;
 
     #[test]
+    fn reactions_are_bounded_and_case_insensitive() {
+        let mut m = super::ChatMessage::default();
+        assert!(!m.add_reaction(&"x".repeat(65), "nick"));
+        assert!(m.add_reaction("a", "Alice"));
+        assert!(!m.add_reaction("a", "ALICE"));
+        for i in 1..16 { assert!(m.add_reaction(&i.to_string(), "Alice")); }
+        assert!(!m.add_reaction("extra", "Alice"));
+        for i in 0..100 { m.add_reaction("a", &format!("n{i}")); }
+        assert_eq!(m.reactions["a"].len(), 64);
+        for i in 0..100 { m.add_reaction("1", &format!("{i:0128}")); }
+        assert!(m.reactions["1"].len() < 33);
+    }
+
+    #[test]
     fn ircv3_message_tags_typing_reaction_and_chghost() {
         let mut st = AppState::default();
         st.ensure_network("net").nick = "Me".into();
@@ -3382,6 +3447,7 @@ mod ircv3_tests {
         assert_eq!(m.reply_to.as_deref(), Some("msg-0"));
         assert!(m.is_bot);
 
+        let seen = st.ui_snapshot_delta(true).revision;
         // Reaction attaches to msgid
         st.handle_event(&IrcEvent::Reaction {
             network: "net".into(),
@@ -3395,6 +3461,13 @@ mod ircv3_tests {
             st.networks["net"].buffers["#room"].messages.back().unwrap().reactions.get("👍"),
             Some(&vec!["Bob".to_string()])
         );
+
+        let delta = st.ui_snapshot_if_changed(false, Some(seen)).unwrap();
+        let updated = &delta.networks["net"].buffers["#room"];
+        assert_eq!(updated.messages_mode, "same");
+        assert_eq!(updated.message_updates.len(), 1);
+        assert_eq!(updated.message_updates[0].msgid.as_deref(), Some("msg-1"));
+        assert!(st.ui_snapshot_delta(false).networks["net"].buffers["#room"].message_updates.is_empty());
 
         // CHGHOST updates user host
         st.handle_event(&IrcEvent::ChgHost {

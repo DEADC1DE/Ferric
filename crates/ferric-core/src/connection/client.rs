@@ -1033,6 +1033,60 @@ impl IrcClient {
         Ok((prepared.echo, prepared.encrypted))
     }
 
+    /// Queue the whole submission or none of it. A FiSH recipient decrypts each
+    /// PRIVMSG separately, so only plaintext submissions use IRCv3 multiline.
+    pub async fn send_chat_lines(
+        &self, target: &str, texts: &[String], reply: Option<&str>, multiline: Option<&str>,
+    ) -> Result<Vec<(String, bool)>, String> {
+        if texts.is_empty() || texts.len() > WRITER_QUEUE_LINES || target.is_empty()
+            || target.contains([' ', '\r', '\n', '\0', ',']) || target.starts_with([':', '@'])
+            || target.eq_ignore_ascii_case("status")
+            || reply.is_some_and(|id| id.is_empty() || id.len() > 256 || id.contains([';', ' ', '\\', '\r', '\n', '\0']))
+            || !matches!(multiline, None | Some("multiline" | "draft/multiline"))
+        {
+            return Err("Invalid chat submission".into());
+        }
+        let prefs = self.fish_prefs.lock().map_err(|_| "FiSH preferences unavailable")?.clone();
+        let key = self.get_fish_key(target).await;
+        let mut echoes = Vec::with_capacity(texts.len());
+        let mut lines = Vec::new();
+        for text in texts {
+            if text.is_empty() || text.contains(['\r', '\n', '\0'])
+                || text.encode_utf16().count() + target.encode_utf16().count() > 0x2800
+            {
+                return Err("Invalid or oversized chat line".into());
+            }
+            let prepared = prepare_outgoing("PRIVMSG", text, key.as_deref(), &prefs)
+                .map_err(|_| "FiSH encryption failed; message was not sent")?;
+            lines.extend(build_message_lines("PRIVMSG", target, &prepared.wire, prepared.key.as_deref())?);
+            if lines.len() > WRITER_QUEUE_LINES {
+                return Err("Too many lines to queue".into());
+            }
+            echoes.push((prepared.echo, prepared.encrypted));
+        }
+        let reply_tag = reply.map(|id| format!("@+draft/reply={id} ")).unwrap_or_default();
+        let mut wire = Vec::new();
+        if let Some(cap) = multiline.filter(|_| texts.len() > 1 && lines.len() == texts.len() && !echoes.iter().any(|e| e.1)) {
+            static BATCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+            let id = BATCH.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            wire.push(wire_line(&format!("{reply_tag}BATCH +ml{id} {cap} {target}"))?);
+            for line in lines {
+                wire.push(wire_line(&format!("@batch=ml{id} {line}"))?);
+            }
+            wire.push(wire_line(&format!("BATCH -ml{id}"))?);
+        } else {
+            for line in lines {
+                wire.push(wire_line(&format!("{reply_tag}{line}"))?);
+            }
+        }
+        let tx = self.writer_tx.as_ref().ok_or("Not connected")?;
+        let permits = tx.try_reserve_many(wire.len()).map_err(|_| "Send queue full or disconnected")?;
+        for (permit, line) in permits.zip(wire) {
+            permit.send(line);
+        }
+        Ok(echoes)
+    }
+
     /// Sends one IRC line. NOTICE and TOPIC go through the FiSH switches; every other line is raw.
     pub async fn send_irc_line(&self, line: &str) -> Result<(), String> {
         if let Some((verb, target, text)) = fish_command_parts(line) {
@@ -2094,6 +2148,37 @@ mod tests {
             "Alice idle: 30 seconds"
         );
         assert!(super::whois_line(&parse(":srv 318 me Alice :End of /WHOIS list")).is_none());
+    }
+
+    #[tokio::test]
+    async fn tagged_chat_preserves_fish_and_queues_batches_atomically() {
+        let (mut client, _) = local_client(0);
+        let (tx, mut rx) = mpsc::channel(4);
+        client.writer_tx = Some(tx);
+        let texts = vec!["hello one".to_string(), "hello two".to_string()];
+        for key in ["cbc:test-only", "test-only"] {
+            client.set_fish_key("#room", key).await;
+            let echoes = client.send_chat_lines("#room", &texts, Some("m1"), Some("multiline")).await.unwrap();
+            for (text, encrypted) in echoes {
+                assert!(encrypted);
+                let wire = rx.try_recv().unwrap();
+                let body = wire.trim_end().strip_prefix("@+draft/reply=m1 PRIVMSG #room :").unwrap();
+                assert!(!body.contains("hello"));
+                assert_eq!(crate::FishCipher::new(key).decrypt(body).unwrap(), text);
+            }
+            assert!(rx.try_recv().is_err());
+        }
+        client.remove_fish_key("#room").await;
+        assert!(client.send_chat_lines("#room", &texts, Some("bad;id"), None).await.is_err());
+        client.send_raw("PING a").unwrap();
+        assert!(client.send_chat_lines("#room", &texts, None, Some("multiline")).await.is_err());
+        assert_eq!(rx.try_recv().unwrap(), "PING a\r\n");
+        assert!(rx.try_recv().is_err());
+        client.send_chat_lines("#room", &texts, None, Some("multiline")).await.unwrap();
+        assert!(rx.try_recv().unwrap().starts_with("BATCH +ml"));
+        assert!(rx.try_recv().unwrap().ends_with("PRIVMSG #room :hello one\r\n"));
+        assert!(rx.try_recv().unwrap().ends_with("PRIVMSG #room :hello two\r\n"));
+        assert!(rx.try_recv().unwrap().starts_with("BATCH -ml"));
     }
 
     #[tokio::test]

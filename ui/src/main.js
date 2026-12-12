@@ -484,7 +484,6 @@ const state = {
   // "", "CBC" or "ECB": the key manager shows keys of that mode only.
   fishModeFilter: "",
   fishSearchQuery: "",
-  currentBufferKey: null,
   fishStatusTarget: null,
   fishStatusRequest: 0,
   quickTarget: "",
@@ -1125,6 +1124,11 @@ function initWorkspaceResizers() {
 
 // Input line history kept for the Up and Down keys.
 const MAX_COMMAND_HISTORY = 200;
+function rememberInput(text) {
+  state.commandHistory.push(text);
+  if (state.commandHistory.length > MAX_COMMAND_HISTORY) state.commandHistory.shift();
+  state.historyIndex = state.commandHistory.length;
+}
 
 // The attach functions below bind to elements and to document/window that live for the whole
 // session, so each runs its bindings once even if it is called again.
@@ -1315,7 +1319,7 @@ function attachDelegatedHandlers() {
 function openConnectDialog() {
   dismissSlotDialogs();
   state.showConnectModal = true;
-  state.showFishModal = false;
+  clearFishDialog();
   state.showOptionsModal = false;
   state.showNotesModal = false;
   renderModal();
@@ -1662,35 +1666,42 @@ function attachStaticHandlers() {
         e.preventDefault();
         const lines = input.value.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
         if (lines.length === 0) return;
+        const net = state.networks[state.active_network];
+        const key = net?.active_buffer;
+        const buf = net?.buffers?.[key];
+        const reply = pendingReply && pendingReply.network === net?.id && pendingReply.bufferKey === key
+          && hasCap(net, "message-tags") ? pendingReply : null;
+        if (input.readOnly) return;
+        if (isTauri && buf && buf.name.toLowerCase() !== "status" && (reply || lines.length > 1)
+          && lines.every(line => !line.startsWith("/"))) {
+          const original = input.value;
+          const multiline = hasCap(net, "multiline") ? "multiline"
+            : hasCap(net, "draft/multiline") ? "draft/multiline" : null;
+          // Keep the draft until the backend accepts the complete submission.
+          input.readOnly = true;
+          notifyTyping(false);
+          try {
+            await invoke("send_chat_lines", {
+              network: net.id, target: buf.name, lines, replyTo: reply?.msgid ?? null, multiline,
+            });
+          } catch {
+            pushStatusNotice(net.id, t("cmd.msgNotSent"), key);
+            return;
+          } finally {
+            input.readOnly = false;
+          }
+          if (input.value === original) input.value = "";
+          resizeChatInput(input);
+          rememberInput(original);
+          if (reply && pendingReply === reply) clearPendingReply();
+          await syncFromBackend();
+          return;
+        }
         input.value = "";
         resizeChatInput(input);
         notifyTyping(false);
-        const net = state.networks[state.active_network];
-        const buf = net?.buffers?.[net.active_buffer];
-        if (
-          lines.length > 1
-          && lines.every((l) => !l.startsWith("/"))
-          && net && buf && buf.name.toLowerCase() !== "status"
-          && (hasCap(net, "draft/multiline") || hasCap(net, "multiline"))
-          && isTauri
-        ) {
-          const capName = hasCap(net, "multiline") ? "multiline" : "draft/multiline";
-          const tag = `ml${Date.now().toString(36)}`;
-          state.commandHistory.push(lines.join("\n"));
-          state.historyIndex = state.commandHistory.length;
-          await invoke("send_raw", { network: net.id, raw: `BATCH +${tag} ${capName} ${buf.name}` });
-          for (const line of lines) {
-            await invoke("send_raw", { network: net.id, raw: `@batch=${tag} PRIVMSG ${buf.name} :${line}` });
-          }
-          await invoke("send_raw", { network: net.id, raw: `BATCH -${tag}` });
-          return;
-        }
         for (const line of lines) {
-          state.commandHistory.push(line);
-          if (state.commandHistory.length > MAX_COMMAND_HISTORY) {
-            state.commandHistory.splice(0, state.commandHistory.length - MAX_COMMAND_HISTORY);
-          }
-          state.historyIndex = state.commandHistory.length;
+          rememberInput(line);
           await handleUserInput(line);
         }
       } else if (e.key === "ArrowUp" || e.key === "ArrowDown") {
@@ -2175,7 +2186,17 @@ function applyMessageMode(prevBuf, buf) {
   const mode = buf.messages_mode;
   delete buf.messages_mode;
   buf._lastFishId = prevBuf?._lastFishId ?? null;
+  if (prevBuf?._edited) buf._edited = true;
 
+  if (buf.message_updates?.length && prevBuf?.messages && (mode === "same" || mode === "append")) {
+    const edits = new Map(buf.message_updates.map(m => [m.id, m]));
+    for (let i = 0; i < prevBuf.messages.length; i++) {
+      const updated = edits.get(prevBuf.messages[i].id);
+      if (updated) prevBuf.messages[i] = updated;
+    }
+    buf._edited = true;
+    delete buf.message_updates;
+  }
   if (mode === "same") {
     buf.messages = prevBuf?.messages || [];
     buf._historyPending = prevBuf?._historyPending;
@@ -2810,7 +2831,7 @@ function render({ pinLog = false } = {}) {
   // Update FiSH status badge. A new FiSH status line in this window (a key set by DH1080, or a key
   // removed) makes the badge check the key again, even when the window itself did not change.
   const fishLineId = activeBuf?._lastFishId ?? null;
-  const newFishLine = fishLineId !== null && fishLineId !== state.lastFishLineId;
+  const newFishLine = !bufChanged && fishLineId !== null && fishLineId !== state.lastFishLineId;
   state.lastFishLineId = fishLineId;
   checkActiveBufferFish(newFishLine);
 
@@ -3101,6 +3122,7 @@ function activateBuffer(networkId, bufferName) {
   const leftNet = state.networks[state.active_network];
   const leftBuf = leftNet ? leftNet.buffers[leftNet.active_buffer] : null;
   const sameBuffer = leftNet === net && leftBuf === buffer;
+  if (!sameBuffer && typingSendState.active) notifyTyping(false);
   const leftKept = leftNet && fullHistory.has(`${leftNet.id}/${leftNet.active_buffer}`);
   if (leftBuf && !sameBuffer && !leftKept && leftBuf.messages?.length > UI_TAIL_KEEP) {
     leftBuf.messages = leftBuf.messages.slice(-UI_TAIL_KEEP);
@@ -3486,7 +3508,7 @@ const rowSignatures = new WeakMap();
 function rowSig(msg) {
   let sig = rowSignatures.get(msg);
   if (sig === undefined) {
-    sig = `${msg.id}|${msg.timestamp}|${msg.sender}|${msg.text}`;
+    sig = `${msg.id}|${msg.timestamp}|${msg.sender}|${msg.text}|${msg.msgid || ""}|${msg.reactions ? JSON.stringify(msg.reactions) : ""}`;
     rowSignatures.set(msg, sig);
   }
   return sig;
@@ -3619,7 +3641,9 @@ function updateMessages(activeBuf, wasAtBottom = true) {
   const clockKey = logClockKey();
 
   // Keine Abhängigkeiten mehr von activeBuf.users (kein Komplett-Redraw bei JOIN/PART/QUIT)
-  if (prev && prev.key === bufKey && prev.count === count && prev.first === first && prev.last === last && prev.clockKey === clockKey) {
+  const edited = activeBuf._edited;
+  activeBuf._edited = false;
+  if (!edited && prev && prev.key === bufKey && prev.count === count && prev.first === first && prev.last === last && prev.clockKey === clockKey) {
     return false;
   }
 
@@ -3755,7 +3779,15 @@ function clearPendingReply() {
 }
 
 const typingSendState = { targetKey: "", lastSentAt: 0, active: false, idleTimer: null };
+function resetTyping() {
+  clearTimeout(typingSendState.idleTimer);
+  typingSendState.idleTimer = null;
+  typingSendState.active = false;
+  typingSendState.targetKey = "";
+}
+
 function notifyTyping(isTyping) {
+  if (!appOptions.sendTypingNotifications) return resetTyping();
   const net = state.networks[state.active_network];
   const buf = net?.buffers?.[net.active_buffer];
   if (!net || !buf || buf.name.toLowerCase() === "status" || !hasCap(net, "message-tags")) return;
@@ -3815,19 +3847,12 @@ function updateTypingIndicator(activeBuf, ownNick) {
 
 async function sendReaction(net, buf, msgid, emoji) {
   if (!net || !buf || !msgid || !emoji || !hasCap(net, "message-tags")) return;
-  const ownNick = net.current_nick || net.nick || "Me";
-  const targetMsg = (buf.messages || []).find((m) => m.msgid === msgid);
-  if (targetMsg) {
-    if (!targetMsg.reactions) targetMsg.reactions = {};
-    const list = targetMsg.reactions[emoji] || (targetMsg.reactions[emoji] = []);
-    if (!list.some((n) => n.toLowerCase() === ownNick.toLowerCase())) {
-      list.push(ownNick);
-    }
-    invalidateLog();
-    render();
-  }
-  if (isTauri) {
-    await invoke("send_raw", { network: net.id, raw: `@+react=${emoji};+draft/reply=${msgid} TAGMSG ${buf.name}` });
+  if (!isTauri) return;
+  try {
+    await invoke("send_reaction", { network: net.id, target: buf.name, msgid, emoji });
+    await syncFromBackend();
+  } catch {
+    pushStatusNotice(net.id, t("cmd.msgNotSent"), buf.name.toLowerCase());
   }
 }
 
@@ -3835,7 +3860,7 @@ function renderMessageRow(msg, meta) {
   const nickColor = meta ? meta.nickColor : senderColor(msg.sender);
   const modePrefix = meta ? meta.modePrefix : (senderUser(msg.sender)?.prefix || "");
   const fmtKey = typeof appOptions !== "undefined" ? `${appOptions.timestampEvents ? 1 : 0}:${appOptions.timestampFormat}:${appOptions.prefixShowModes ? 1 : 0}:${appOptions.prefixOwnMessages === false ? 0 : 1}:${appOptions.fishMarkOut ? 1 : 0}:${appOptions.fishMarkStyle || 2}` : "";
-  const reactKey = msg.reactions ? Object.entries(msg.reactions).map(([k, v]) => `${k}:${v.length}`).join(",") : "";
+  const reactKey = msg.reactions ? JSON.stringify(msg.reactions) : "";
   const avatarKey = activeUiStyle === "modern-fluent" && !state.compact && state.showChatAvatars
     ? avatarVersion(state.networks[state.active_network], msg.sender) : 0;
   const cacheKey = `${avatarKey}|${getLanguage()}|${msg.id}|${msg.timestamp}|${msg.from_log ? 1 : 0}|${fmtKey}|${msg.sender}|${msg.is_notice ? 1 : 0}${msg.is_action ? 1 : 0}${msg.is_highlight ? 1 : 0}${msg.is_bot ? 1 : 0}|${msg.msgid || ""}|${msg.reply_to || ""}|${reactKey}|${msg.spans ? msg.spans.length : 0}|${nickColor}|${modePrefix}|${state.nickColors ? 1 : 0}|${activeUiStyle === "modern-fluent" && !state.compact && state.showChatAvatars ? 1 : 0}|${state.networks[state.active_network]?.nick || ""}|${state.networks[state.active_network]?.active_buffer || ""}`;
@@ -4706,7 +4731,7 @@ async function handleUserInput(text) {
         }
         if (target && key && isTauri) {
           await invoke("save_fish_key_entry", { network: net.id, target, key: formatFishCommandKey(key) });
-          fishKeyCache.clear();
+          invalidateFishModes();
           await checkActiveBufferFish(true);
           const buf = net.buffers[net.active_buffer];
           if (buf) {
@@ -4730,7 +4755,7 @@ async function handleUserInput(text) {
         const target = args[0] || net.active_buffer;
         if (target && isTauri) {
           await invoke("delete_fish_key_entry", { section: fishSection(net.id, target) });
-          fishKeyCache.clear();
+          invalidateFishModes();
           await checkActiveBufferFish(true);
           const buf = net.buffers[net.active_buffer];
           if (buf) {
@@ -4896,39 +4921,8 @@ async function handleUserInput(text) {
       pushStatusNotice(net.id, t("cmd.notInWindow"));
     } else if (buf && isTauri) {
       try {
-        if (
-          pendingReply
-          && pendingReply.network === net.id
-          && pendingReply.bufferKey === net.active_buffer
-          && hasCap(net, "message-tags")
-        ) {
-          const replyId = pendingReply.msgid;
-          const clean = text.replace(/[\r\n\0]/g, "");
-          await invoke("send_raw", { network: net.id, raw: `@+draft/reply=${replyId} PRIVMSG ${buf.name} :${clean}` });
-          buf.messages.push({
-            id: nextLocalId(),
-            local: true,
-            sender: net.current_nick || net.nick || "Me",
-            text: clean,
-            spans: [],
-            is_notice: false,
-            is_action: false,
-            is_encrypted: false,
-            is_highlight: false,
-            reply_to: replyId,
-            timestamp: Date.now(),
-          });
-          clearPendingReply();
-          invalidateLog();
-          render();
-        } else {
-          await invoke("send_message", {
-            network: net.id,
-            target: buf.name,
-            text,
-          });
-          await syncFromBackend();
-        }
+        await invoke("send_message", { network: net.id, target: buf.name, text });
+        await syncFromBackend();
       } catch {
         buf.messages.push({
           id: nextLocalId(), local: true,
@@ -4966,76 +4960,45 @@ function setFishBadge(btn, on, title, mode = null) {
   btn.title = title;
 }
 
-let fishPending = 0;
-const fishKeyCache = new Map();
+const fishModeCache = new Map();
+function invalidateFishModes() {
+  fishModeCache.clear();
+  state.fishStatusTarget = null;
+  state.fishStatusRequest++;
+}
 
 async function checkActiveBufferFish(force = false) {
   const btn = document.getElementById("btn-topic-fish");
   if (!btn) return;
-
   const net = state.networks[state.active_network];
-  const activeBuf = net ? net.buffers[net.active_buffer] : null;
-
-  if (!activeBuf || activeBuf.name.toLowerCase() === "status") {
+  const buf = net?.buffers[net.active_buffer];
+  if (!buf || buf.name.toLowerCase() === "status") {
     if (btn.style.display !== "none") btn.style.display = "none";
-    state.currentBufferKey = null;
     state.fishStatusTarget = null;
-    state.fishStatusRequest += 1;
-    fishPending = 0;
+    state.fishStatusRequest++;
     return;
   }
-
   if (btn.style.display !== "inline-flex") btn.style.display = "inline-flex";
-  const targetKey = `${net.id}/${activeBuf.name.toLowerCase()}`;
-
-  if (force || state.fishStatusTarget !== targetKey) {
-    state.fishStatusTarget = targetKey;
-    if (force) fishKeyCache.delete(targetKey);
-    const hasCached = !force && fishKeyCache.has(targetKey);
-    const requestId = ++state.fishStatusRequest;
-
-    if (hasCached) {
-      state.currentBufferKey = fishKeyCache.get(targetKey) || null;
-      if (state.currentBufferKey) {
-        const { mode } = parseFishKey(state.currentBufferKey);
-        setFishBadge(btn, true, t("fish.active", { mode: mode.toUpperCase(), name: activeBuf.name }), mode);
-      } else {
-        setFishBadge(btn, false, t("fish.noKey", { name: activeBuf.name }));
-      }
-    } else {
-      state.currentBufferKey = null;
-      setFishBadge(btn, false, t("fish.checking", { name: activeBuf.name }));
+  const target = JSON.stringify([net.id, buf.name.toLowerCase()]);
+  const cached = fishModeCache.get(target);
+  if (!force && state.fishStatusTarget === target && (!cached || cached.expires > Date.now())) return;
+  state.fishStatusTarget = target;
+  const request = ++state.fishStatusRequest;
+  let mode = cached?.mode;
+  if (isTauri && (force || !cached || cached.expires <= Date.now() || cached.line !== buf._lastFishId)) {
+    fishModeCache.delete(target);
+    setFishBadge(btn, false, t("fish.checking", { name: buf.name }));
+    try {
+      mode = await invoke("get_buffer_fish_mode", { network: net.id, target: buf.name });
+    } catch {
+      if (request === state.fishStatusRequest) state.fishStatusTarget = null;
+      return;
     }
-
-    if (isTauri && net) {
-      fishPending = hasCached ? 0 : requestId;
-      try {
-        const key = await invoke("get_buffer_fish_key", { network: net.id, target: activeBuf.name });
-        fishKeyCache.set(targetKey, key || null);
-        const currentNet = state.networks[state.active_network];
-        const currentBuffer = currentNet ? currentNet.buffers[currentNet.active_buffer] : null;
-        if (requestId !== state.fishStatusRequest) return;
-        if (!currentBuffer || `${currentNet.id}/${currentBuffer.name.toLowerCase()}` !== targetKey) {
-          fishPending = 0;
-          return;
-        }
-        state.currentBufferKey = key || null;
-      } catch (e) {
-        if (requestId !== state.fishStatusRequest) return;
-      }
-      if (fishPending === requestId) fishPending = 0;
-    }
+    if (request !== state.fishStatusRequest) return;
+    setBoundedCache(fishModeCache, 256, target, { mode, line: buf._lastFishId, expires: Date.now() + 30000 });
   }
-
-  // A lookup for this buffer is still running: keep the "Checking" badge instead of flashing Off.
-  if (fishPending) return;
-
-  if (state.currentBufferKey) {
-    const { mode } = parseFishKey(state.currentBufferKey);
-    setFishBadge(btn, true, t("fish.active", { mode: mode.toUpperCase(), name: activeBuf.name }), mode);
-  } else {
-    setFishBadge(btn, false, t("fish.noKey", { name: activeBuf.name }));
-  }
+  if (mode) setFishBadge(btn, true, t("fish.active", { mode: mode.toUpperCase(), name: buf.name }), mode);
+  else setFishBadge(btn, false, t("fish.noKey", { name: buf.name }));
 }
 
 function generateRandomKey(length = 16) {
@@ -5521,7 +5484,7 @@ async function setFishKey(context) {
   if (!key.trim()) return;
   try {
     await invoke("save_fish_key_entry", { network: context.network, target, key });
-    fishKeyCache.clear();
+    invalidateFishModes();
     pushStatusNotice(context.network, t("fish.keySet", { name: target }), target.toLowerCase());
   } catch (error) {
     pushStatusNotice(context.network, t("fishm.importFailed", { error: String(error) }), target.toLowerCase());
@@ -5533,7 +5496,7 @@ async function removeFishKey(context) {
   if (!isTauri || !context.network || !target) return;
   try {
     await invoke("delete_fish_key_entry", { section: fishSection(context.network, target) });
-    fishKeyCache.clear();
+    invalidateFishModes();
     pushStatusNotice(context.network, t("fish.keyRemoved", { name: target }), target.toLowerCase());
   } catch (error) {
     pushStatusNotice(context.network, t("fishm.importFailed", { error: String(error) }), target.toLowerCase());
@@ -5556,7 +5519,7 @@ async function copyChannelFishKey(context) {
   }
   try {
     await invoke("save_fish_key_entry", { network: context.network, target: nick, key });
-    fishKeyCache.clear();
+    invalidateFishModes();
     pushStatusNotice(context.network, t("fish.sameDone", { channel, name: nick }), nick.toLowerCase());
   } catch (error) {
     pushStatusNotice(context.network, t("fishm.importFailed", { error: String(error) }), nick.toLowerCase());
@@ -6062,7 +6025,11 @@ async function openFishModal(initialTarget = null) {
 
   if (isTauri) {
     try {
-      if (await unlockServers(invoke)) state.fishKeysList = await invoke("get_fish_keys", {});
+      if (await unlockServers(invoke)) {
+        const keys = await invoke("get_fish_keys", {});
+        if (!state.showFishModal) return;
+        state.fishKeysList = keys;
+      }
     } catch (e) {
       console.error("Failed to load fish keys:", e);
     }
@@ -6072,12 +6039,15 @@ async function openFishModal(initialTarget = null) {
     const targetLower = state.quickTarget.toLowerCase();
     // Prefer the entry stored under the active network, so a channel kept under two networks shows its own mode.
     const networkSectionLower = `${state.active_network}:${targetLower}`.toLowerCase();
+    const serverSection = net?.server_network && (net.server_network + ":" + targetLower).toLowerCase();
     const existing = state.fishKeysList.find(e =>
       e.section.toLowerCase() === networkSectionLower
     ) || state.fishKeysList.find(e =>
-      e.target.toLowerCase() === targetLower || e.section.toLowerCase() === targetLower
+      e.section.toLowerCase() === serverSection
+    ) || state.fishKeysList.find(e =>
+      e.section.toLowerCase() === targetLower
     );
-    const loadedKey = existing ? existing.key : (state.currentBufferKey || "");
+    const loadedKey = existing?.key || "";
     const parsedKey = parseFishKey(loadedKey);
     // Keep a typed "cbc:" in the field so the mode dropdown follows the key, not the other way around.
     state.quickKey = loadedKey;
@@ -6090,8 +6060,22 @@ async function openFishModal(initialTarget = null) {
   renderModal();
 }
 
-function closeFishModal() {
+async function refreshFishDialog() {
+  invalidateFishModes();
+  await checkActiveBufferFish(true);
+  if (!state.showFishModal) return;
+  const keys = await invoke("get_fish_keys", {});
+  if (state.showFishModal) state.fishKeysList = keys;
+}
+
+function clearFishDialog() {
   state.showFishModal = false;
+  state.fishKeysList = [];
+  state.quickKey = "";
+}
+
+function closeFishModal() {
+  clearFishDialog();
   renderModal();
 }
 
@@ -6120,7 +6104,7 @@ function closeSideDialogs() {
   if (isZncControlOpen()) closeZncControl();
   closeChannelCentral();
   state.showConnectModal = false;
-  state.showFishModal = false;
+  clearFishDialog();
   state.showOptionsModal = false;
   state.showNotesModal = false;
 }
@@ -6483,6 +6467,7 @@ applyRemoteGuiPreference(document.documentElement, resolveRemoteGuiFlag(appOptio
 
 function saveAppOptions(opts) {
   appOptions = { ...appOptions, ...opts };
+  if (!appOptions.sendTypingNotifications) resetTyping();
   writeJsonSetting(OPTIONS_STORAGE_KEY, withoutSecrets(appOptions));
   syncSettingsFromAppOptions();
   applyRemoteGuiPreference(document.documentElement, resolveRemoteGuiFlag(appOptions));
@@ -6750,7 +6735,7 @@ async function openNotesModal() {
   dismissSlotDialogs();
   state.showNotesModal = true;
   state.showConnectModal = false;
-  state.showFishModal = false;
+  clearFishDialog();
   state.showOptionsModal = false;
   const modal = { text: "", loading: isTauri, loadFailed: !isTauri, saving: false, error: isTauri ? "" : t("notes.desktopOnly") };
   notesModal = modal;
@@ -7588,7 +7573,7 @@ function openOptionsModal(initialPage = null) {
   state.showOptionsModal = true;
   state.showNotesModal = false;
   state.showConnectModal = false;
-  state.showFishModal = false;
+  clearFishDialog();
   renderModal();
 }
 
@@ -8081,9 +8066,8 @@ ${t("fishm.importUnreadable", { count: report.unreadable })}` : "");
     if (allStored && window.confirm(t("fishm.importDelete", { path: done.path }))) {
       done = await invoke("import_blow_ini", { path, apply: true, overwrite, remove: true });
     }
-    state.fishKeysList = await invoke("get_fish_keys", {});
-    fishKeyCache.clear();
-    await checkActiveBufferFish(true);
+    await refreshFishDialog();
+    if (!state.showFishModal) return;
     renderFishModal();
     const statusEl = document.getElementById("fish-quick-status");
     if (statusEl) statusEl.textContent = t(done.removed ? "fishm.importedDeleted" : "fishm.imported", { count: done.added });
@@ -8292,9 +8276,8 @@ function attachFishModalHandlers() {
         try {
           await invoke("save_fish_key_entry", { network: state.quickNetwork || state.active_network, target, key: storedKey });
           state.quickNetwork = "";
-          state.fishKeysList = await invoke("get_fish_keys", {});
-          fishKeyCache.clear();
-          await checkActiveBufferFish(true);
+          await refreshFishDialog();
+          if (!state.showFishModal) return;
         } catch (e) {
           console.error("Save fish key error:", e);
         }
@@ -8315,9 +8298,8 @@ function attachFishModalHandlers() {
       if (isTauri) {
         try {
           await invoke("delete_fish_key_entry", { section: fishSection(state.quickNetwork || state.active_network, target) });
-          state.fishKeysList = await invoke("get_fish_keys", {});
-          fishKeyCache.clear();
-          await checkActiveBufferFish(true);
+          await refreshFishDialog();
+          if (!state.showFishModal) return;
         } catch (e) {
           console.error("Delete fish key error:", e);
         }
@@ -8431,9 +8413,8 @@ function attachTableEntryHandlers() {
       if (isTauri) {
         try {
           await invoke("delete_fish_key_entry", { section });
-          state.fishKeysList = await invoke("get_fish_keys", {});
-          fishKeyCache.clear();
-          await checkActiveBufferFish(true);
+          await refreshFishDialog();
+          if (!state.showFishModal) return;
         } catch (e) {
           console.error("Delete fish key error:", e);
         }
@@ -8664,6 +8645,7 @@ async function initTauri() {
             if (payload.new_nick) refreshAvatars(payload.network, payload.new_nick);
           }
           if (ircEvent?.type === "Avatar") return;
+          if (ircEvent?.type === "Connected" || ircEvent?.type === "Disconnected") invalidateFishModes();
           const net = payload && state.networks[payload.network];
           if (ircEvent?.type === "Message" && typeof payload?.sender === "string" && payload.sender_host) {
             rememberSenderHost(payload.sender, payload.sender_host);

@@ -1058,6 +1058,7 @@ async fn load_connectd(
 
 /// One message we sent, as state, the log and the UI record it.
 struct SentLine<'a> {
+    reply_to: Option<String>,
     network: &'a str,
     target: &'a str,
     nick: &'a str,
@@ -1086,7 +1087,7 @@ async fn record_own_message<R: tauri::Runtime>(state: &AppSharedState, app: Opti
         timestamp: now,
         sender_host: None,
         msgid: None,
-        reply_to: None,
+        reply_to: sent.reply_to,
         is_bot: false,
     };
     state.app_state.lock().await.handle_event(&event);
@@ -1147,6 +1148,7 @@ async fn send_message_impl<R: tauri::Runtime>(
         None => (plain_text, false),
     };
     let sent = SentLine {
+        reply_to: None,
         network: &network,
         target: &target,
         nick: &nick,
@@ -1155,6 +1157,44 @@ async fn send_message_impl<R: tauri::Runtime>(
         is_encrypted: is_enc,
     };
     record_own_message(state, Some(app_handle), sent).await;
+    Ok(())
+}
+
+#[tauri::command]
+async fn send_chat_lines(
+    network: String, target: String, lines: Vec<String>, reply_to: Option<String>, multiline: Option<String>,
+    state: State<'_, Arc<AppSharedState>>, app_handle: tauri::AppHandle,
+) -> Result<(), String> {
+    let client = state.clients.lock().await.get(&network).cloned().ok_or("Network not found")?;
+    let nick = client.current_nick();
+    let echoes = client.send_chat_lines(&target, &lines, reply_to.as_deref(), multiline.as_deref()).await?;
+    for (text, is_encrypted) in echoes {
+        record_own_message(&state, Some(&app_handle), SentLine {
+            network: &network, target: &target, nick: &nick, text,
+            is_action: false, is_encrypted, reply_to: reply_to.clone(),
+        }).await;
+    }
+    Ok(())
+}
+
+/// The IRC reader drops our own TAGMSG echoes. Apply the same reaction
+/// limits and snapshot handling as for incoming reactions after enqueueing.
+#[tauri::command]
+async fn send_reaction(
+    network: String, target: String, msgid: String, emoji: String,
+    state: State<'_, Arc<AppSharedState>>,
+) -> Result<(), String> {
+    if target.is_empty() || target.contains([' ', '\r', '\n', '\0', ',']) || target.starts_with(':')
+        || emoji.len() > 64 || msgid.len() > 256
+        || [&msgid, &emoji].iter().any(|tag| tag.is_empty() || tag.contains([';', ' ', '\\', '\r', '\n', '\0']))
+    {
+        return Err("Invalid reaction".into());
+    }
+    let client = state.clients.lock().await.get(&network).cloned().ok_or("Network not found")?;
+    client.send_raw(&format!("@+react={emoji};+draft/reply={msgid} TAGMSG {target}"))?;
+    state.app_state.lock().await.handle_event(&IrcEvent::Reaction {
+        network, target, nick: client.current_nick(), emoji, reply_to: msgid, timestamp: 0,
+    });
     Ok(())
 }
 
@@ -1565,13 +1605,27 @@ async fn import_blow_ini(
 }
 
 #[tauri::command]
+async fn get_buffer_fish_mode(
+    network: String, target: String, state: State<'_, Arc<AppSharedState>>,
+) -> Result<Option<String>, String> {
+    let key = get_buffer_fish_key(network, target, state).await?;
+    Ok(key.map(|key| {
+        if key.get(..4).is_some_and(|s| s.eq_ignore_ascii_case("cbc:")) {
+            "cbc".to_owned()
+        } else {
+            "ecb".to_owned()
+        }
+    }))
+}
+
+#[tauri::command]
 async fn get_buffer_fish_key(
     network: String,
     target: String,
     state: State<'_, Arc<AppSharedState>>,
 ) -> Result<Option<String>, String> {
-    let clients = state.clients.lock().await;
-    if let Some(client) = clients.get(&network) {
+    let client = state.clients.lock().await.get(&network).cloned();
+    if let Some(client) = client {
         Ok(client.get_fish_key(&target).await)
     } else {
         Ok(None)
@@ -4002,6 +4056,8 @@ async fn main() {
             close_network,
             load_connectd,
             send_message,
+            send_chat_lines,
+            send_reaction,
             send_raw,
             avatar::fetch_avatar,
             set_fish_key,
@@ -4015,6 +4071,7 @@ async fn main() {
             set_python_settings,
             get_fish_keys,
             get_buffer_fish_key,
+            get_buffer_fish_mode,
             save_fish_key_entry,
             delete_fish_key_entry,
             get_server_list,

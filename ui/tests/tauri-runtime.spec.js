@@ -161,6 +161,8 @@ async function openTauriUi(page, { locked = false, platform = "windows", history
           listeners.delete(args.event);
           return null;
         }
+        if (cmd === "get_buffer_fish_mode") return "cbc";
+        if (cmd === "send_chat_lines" && store.failChat) throw new Error("queue full");
         if (cmd === "send_message") {
           const net = state.networks[args.network];
           const buffer = net?.buffers[args.target.toLowerCase()];
@@ -1235,6 +1237,9 @@ test("IRCv3 features: emoji picker, typing indicator, bot badge, reply, reaction
   // Click reaction pill -> sends @+react=👍;+draft/reply=m-1 TAGMSG #room
   await page.locator('.msg-row[data-msgid="m-1"] .msg-reaction-pill').click();
 
+  expect(await page.evaluate(() => window.__testTauri.calls.find(c => c.cmd === "send_reaction")?.args))
+    .toEqual({ network: "local", target: "#room", msgid: "m-1", emoji: "👍" });
+
   // Emoji picker inserts into #chat-input and triggers +typing=active
   await page.locator("#emoji-picker-btn").click();
   await expect(page.locator(".emoji-popover")).toBeVisible();
@@ -1242,12 +1247,18 @@ test("IRCv3 features: emoji picker, typing indicator, bot badge, reply, reaction
   await page.locator('.emoji-item[title="fire"]').click();
   await expect(page.locator("#chat-input")).toHaveValue("🔥");
 
-  // Reply context menu -> reply banner -> send @+draft/reply=m-1 PRIVMSG
+  // Replies use the same Rust encryption path as multiline chat.
   await page.locator('.msg-row[data-msgid="m-1"] .msg-content').click({ button: "right" });
   await page.locator("#context-menu .context-menu-item", { hasText: "Reply" }).click();
   await expect(page.locator("#reply-banner")).toBeVisible();
   await page.locator("#chat-input").fill("reply text");
   await page.locator("#chat-input").press("Enter");
+
+  const replyCalls = await page.evaluate(() => window.__testTauri.calls.filter(c => c.cmd === "send_chat_lines"));
+  expect(replyCalls.map(c => c.args)).toEqual([
+    { network: "local", target: "#room", lines: ["reply text"], replyTo: "m-1", multiline: null },
+  ]);
+  expect(await page.evaluate(() => window.__testTauri.calls.some(c => c.args.raw?.includes("reply text")))).toBe(false);
 
   // /history 25 -> CHATHISTORY LATEST #room * 25
   await page.locator("#chat-input").fill("/history 25");
@@ -1255,9 +1266,8 @@ test("IRCv3 features: emoji picker, typing indicator, bot badge, reply, reaction
 
   await expect.poll(() => page.evaluate(() => window.__testTauri.calls.filter((c) => c.cmd === "send_raw").map((c) => c.args.raw))).toEqual(
     expect.arrayContaining([
-      "@+react=👍;+draft/reply=m-1 TAGMSG #room",
       "@+typing=active TAGMSG #room",
-      "@+draft/reply=m-1 PRIVMSG #room :reply text",
+
       "CHATHISTORY LATEST #room * 25",
     ])
   );
@@ -1293,13 +1303,13 @@ test("UnrealIRCd 6 extras: Monitor list, /setname, multiline batch, and Tools > 
     expect.arrayContaining([
       "MONITOR + Bob",
       "SETNAME :Cool Name",
-      "@batch=ml", // wait: batch tag includes timestamp, match prefix via separate check below
-    ].slice(0, 2))
+    ])
   );
-  const rawCalls = await page.evaluate(() => window.__testTauri.calls.filter((c) => c.cmd === "send_raw").map((c) => c.args.raw));
-  expect(rawCalls.some((r) => /^BATCH \+ml\S+ multiline #room$/.test(r))).toBeTruthy();
-  expect(rawCalls.some((r) => /PRIVMSG #room :line one$/.test(r))).toBeTruthy();
-  expect(rawCalls.some((r) => /PRIVMSG #room :line two$/.test(r))).toBeTruthy();
+  const calls = await page.evaluate(() => window.__testTauri.calls);
+  expect(calls.filter(c => c.cmd === "send_chat_lines").map(c => c.args)).toEqual([
+    { network: "local", target: "#room", lines: ["line one", "line two"], replyTo: null, multiline: "multiline" },
+  ]);
+  expect(calls.some(c => c.args.raw?.includes("PRIVMSG"))).toBe(false);
 
   // Open Tools > UnrealIRCd Admin
   await page.locator("summary", { hasText: "Tools" }).click();
@@ -1626,3 +1636,68 @@ for (const style of ["classic", "fluent", "modern-fluent"]) {
     });
   }
 }
+
+test("typing opt-out suppresses active and done tags for text and emoji", async ({ page }) => {
+  await setSavedOptions(page, { sendTypingNotifications: false });
+  await openTauriUi(page);
+  await page.evaluate(() => {
+    const { state, listeners } = window.__testTauri;
+    state.networks.local.caps = ["message-tags"];
+    state.networks.local.buffers["#room"].typing = { Alice: Date.now() + 5000 };
+    state.revision++;
+    listeners.get("irc-event")({ payload: { type: "StateChanged" } });
+  });
+  await expect(page.locator("#typing-indicator")).toContainText("Alice");
+  await page.locator("#chat-input").fill("draft");
+  await page.locator("#emoji-picker-btn").click();
+  await page.locator(".emoji-search").fill("fire");
+  await page.locator('.emoji-item[title="fire"]').click();
+  await page.locator("#chat-input").fill("");
+  expect(await page.evaluate(() => window.__testTauri.calls.some(c => c.args.raw?.includes("+typing=")))).toBe(false);
+});
+
+test("rejected multiline submission keeps the complete draft for retry", async ({ page }) => {
+  await openTauriUi(page);
+  await page.evaluate(() => { window.__testTauri.store.failChat = true; });
+  const input = page.locator("#chat-input");
+  await input.fill("line A\nline B");
+  await input.press("Enter");
+  await expect(page.locator("#messages-log")).toContainText("Message not sent");
+  await expect(input).toHaveValue("line A\nline B");
+  await expect(input).toBeEditable();
+  await page.evaluate(() => { window.__testTauri.store.failChat = false; });
+  await input.press("Enter");
+  await expect(input).toHaveValue("");
+  await input.press("ArrowUp");
+  await expect(input).toHaveValue("line A\nline B");
+});
+
+test("reaction edits update an interior row without appending or losing history", async ({ page }) => {
+  await openTauriUi(page, { history: 400 });
+  const log = page.locator("#messages-log");
+  await expect.poll(() => log.evaluate(el => el.scrollHeight)).toBeGreaterThan(7000);
+  await page.evaluate(() => {
+    const { state, store, listeners } = window.__testTauri;
+    const buf = state.networks.local.buffers["#room"];
+    buf.messages_mode = "same";
+    buf.messages = [];
+    buf.message_updates = [{ ...store.history.at(-4), msgid: "mid", reactions: { "👍": ["Alice"] } }];
+    state.revision++;
+    listeners.get("irc-event")({ payload: { type: "StateChanged" } });
+  });
+  await expect(log.locator('[data-msgid="mid"].msg-row .msg-reaction-pill')).toHaveText("👍 1");
+  await expect(log.locator('[data-msg-id="1396"]')).toHaveCount(1);
+  await expect(log).toContainText("history line 399");
+  expect(await log.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop)).toBeLessThan(2);
+});
+
+test("channel switches reuse the FiSH mode without fetching key material", async ({ page }) => {
+  await openTauriUi(page, { second: true });
+  for (const name of ["other", "room", "other", "room"]) {
+    await page.locator("#nav-section .channel-item", { hasText: name }).first().click();
+    await expect(page.locator("#btn-topic-fish")).toContainText("CBC");
+  }
+  const commands = await page.evaluate(() => window.__testTauri.calls.map(c => c.cmd));
+  expect(commands.filter(c => c === "get_buffer_fish_mode")).toHaveLength(2);
+  expect(commands).not.toContain("get_buffer_fish_key");
+});

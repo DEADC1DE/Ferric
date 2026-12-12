@@ -232,6 +232,7 @@ async fn send_one(
                 .await?;
             let nick = client.current_nick();
             let sent = SentLine {
+                reply_to: None,
                 network,
                 target,
                 nick: &nick,
@@ -262,7 +263,7 @@ async fn send_text(
 ) -> Result<(), String> {
     let (sent, is_encrypted) = client.send_privmsg(target, text).await?;
     let nick = client.current_nick();
-    let sent = SentLine { network, target, nick: &nick, text: sent, is_action: false, is_encrypted };
+    let sent = SentLine { reply_to: None, network, target, nick: &nick, text: sent, is_action: false, is_encrypted };
     record_own_message(state, app, sent).await;
     Ok(())
 }
