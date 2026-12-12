@@ -11,7 +11,7 @@ function esc(s) {
 /**
  * Interactive cropper modal (pan, zoom, 90° rotate) returning a 128x128 WebP data URL.
  */
-export function openImageCropModal(img, { onApply } = {}) {
+export function openImageCropModal(img, { onApply, parent } = {}) {
   const VIEW_W = 320;
   const VIEW_H = 240;
   const CROP = 160;
@@ -22,6 +22,7 @@ export function openImageCropModal(img, { onApply } = {}) {
   const backdrop = document.createElement("div");
   backdrop.id = "image-crop-backdrop";
   backdrop.className = "modal-overlay";
+  backdrop.tabIndex = -1;
   backdrop.innerHTML = `
     <div class="modal-card crop-modal" role="dialog" aria-modal="true" aria-label="${esc(t("crop.title"))}">
       <div class="modal-header">
@@ -45,7 +46,8 @@ export function openImageCropModal(img, { onApply } = {}) {
       </div>
     </div>
   `;
-  document.body.appendChild(backdrop);
+  (parent || document.querySelector("dialog[open]") || document.body).appendChild(backdrop);
+  backdrop.focus();
 
   const canvas = backdrop.querySelector("#crop-canvas");
   const ctx = canvas.getContext("2d");
@@ -155,6 +157,7 @@ export function openImageCropModal(img, { onApply } = {}) {
   backdrop.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
       e.preventDefault();
+      e.stopPropagation();
       close();
     }
   });
@@ -172,4 +175,32 @@ export function openImageCropModal(img, { onApply } = {}) {
   });
 
   render();
+}
+
+export function pickAndCropImage(onDone, { parent } = {}) {
+  const input = document.createElement("input");
+  input.type = "file";
+  input.accept = "image/*";
+  input.style.display = "none";
+  document.body.appendChild(input);
+  const cleanup = () => input.remove();
+  input.addEventListener("cancel", cleanup);
+  input.onchange = () => {
+    const file = input.files?.[0];
+    cleanup();
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const rawUrl = String(reader.result || "");
+      if (file.type === "image/gif" && file.size <= 512 * 1024) {
+        onDone(rawUrl);
+        return;
+      }
+      const img = new Image();
+      img.onload = () => openImageCropModal(img, { onApply: onDone, parent });
+      img.src = rawUrl;
+    };
+    reader.readAsDataURL(file);
+  };
+  input.click();
 }

@@ -1,8 +1,9 @@
 import { t } from "./i18n/index.js";
 import { listedBuffers, networkTitle } from "./utils/logReconcile.js";
-import { avatarHtml } from "./avatars.js";
+import { avatarHtml, avatarVersion } from "./avatars.js";
 import { paintSkyline } from "./skyline.js";
-import { openImageCropModal } from "./imageCropModal.js";
+import { pickAndCropImage } from "./imageCropModal.js";
+import { askText } from "./textPrompt.js";
 import "./modern.css";
 
 const paths = {
@@ -126,46 +127,32 @@ function chooseScene(key, refresh) {
   dialog.showModal();
 }
 
-const SERVER_ICONS_KEY = "ferric.serverIcons";
-function loadServerIcons() {
-  try {
-    return JSON.parse(localStorage.getItem(SERVER_ICONS_KEY) || "{}") || {};
-  } catch {
-    return {};
-  }
-}
-function saveServerIcons(map) {
-  try {
-    localStorage.setItem(SERVER_ICONS_KEY, JSON.stringify(map));
-  } catch { /* ignore */ }
-}
-function pickServerIconFile(onDone) {
-  const input = document.createElement("input");
-  input.type = "file";
-  input.accept = "image/*";
-  input.style.display = "none";
-  document.body.appendChild(input);
-  const cleanup = () => input.remove();
-  input.addEventListener("cancel", cleanup);
-  input.onchange = () => {
-    const file = input.files?.[0];
-    cleanup();
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      const rawUrl = String(reader.result || "");
-      if (file.type === "image/gif" && file.size <= 512 * 1024) {
-        onDone(rawUrl);
-        return;
+let serverIconsVersion = 0;
+function createStoredMap(storageKey) {
+  let cached = null;
+  return {
+    load() {
+      if (cached) return cached;
+      try {
+        cached = JSON.parse(localStorage.getItem(storageKey) || "{}") || {};
+      } catch {
+        cached = {};
       }
-      const img = new Image();
-      img.onload = () => openImageCropModal(img, { onApply: onDone });
-      img.src = rawUrl;
-    };
-    reader.readAsDataURL(file);
+      return cached;
+    },
+    save(map) {
+      cached = map;
+      serverIconsVersion++;
+      try {
+        localStorage.setItem(storageKey, JSON.stringify(map));
+      } catch { /* ignore */ }
+    },
   };
-  input.click();
 }
+const serverIconsStore = createStoredMap("ferric.serverIcons");
+const serverAbbrsStore = createStoredMap("ferric.serverAbbrs");
+const defaultServerAbbr = (title) => title.replace(/^irc\./i, "").slice(0, 2).toUpperCase();
+const formatServerAbbr = (value) => String(value || "").trim().slice(0, 3);
 
 // Mounted once. Existing commands own the actual IRC actions and shortcuts.
 export function mountModern({ state, networks, activate, find, profile, connect, refresh }) {
@@ -214,12 +201,16 @@ export function mountModern({ state, networks, activate, find, profile, connect,
     const netId = btn.dataset.net;
     const menu = byId("context-menu");
     if (!menu) return;
-    const iconsMap = loadServerIcons();
+    const iconsMap = serverIconsStore.load();
+    const abbrsMap = serverAbbrsStore.load();
     const hasIcon = Boolean(iconsMap[netId]);
+    const hasAbbr = Boolean(abbrsMap[netId]);
+    const currentAbbr = abbrsMap[netId] || defaultServerAbbr(btn.title || netId);
     menu.innerHTML = `
       <div class="context-menu-header">${btn.title ? btn.title.replace(/[<>&"]/g, "") : netId}</div>
       <div class="context-menu-item" data-rail-ctx="set">${t("modern.setServerIcon")}</div>
-      ${hasIcon ? `<div class="context-menu-item danger" data-rail-ctx="remove">${t("modern.removeServerIcon")}</div>` : ""}
+      ${hasIcon ? `<div class="context-menu-item danger" data-rail-ctx="remove">${t("modern.removeServerIcon")}</div>` : `<div class="context-menu-item" data-rail-ctx="abbr">${t("modern.setServerAbbr")}</div>`}
+      ${!hasIcon && hasAbbr ? `<div class="context-menu-item danger" data-rail-ctx="abbr-reset">${t("modern.removeServerAbbr")}</div>` : ""}
     `;
     menu.style.display = "block";
     const rect = menu.getBoundingClientRect();
@@ -227,20 +218,39 @@ export function mountModern({ state, networks, activate, find, profile, connect,
     menu.style.top = `${Math.max(10, Math.min(e.clientY, window.innerHeight - rect.height - 10))}px`;
     menu.querySelector('[data-rail-ctx="set"]')?.addEventListener("click", () => {
       menu.style.display = "none";
-      pickServerIconFile((dataUrl) => {
-        const next = loadServerIcons();
-        next[netId] = dataUrl;
-        saveServerIcons(next);
-        railKey = "";
+      pickAndCropImage((dataUrl) => {
+        const next = { ...serverIconsStore.load(), [netId]: dataUrl };
+        serverIconsStore.save(next);
+        railStructKey = "";
         refresh();
       });
     });
     menu.querySelector('[data-rail-ctx="remove"]')?.addEventListener("click", () => {
       menu.style.display = "none";
-      const next = loadServerIcons();
+      const next = { ...serverIconsStore.load() };
       delete next[netId];
-      saveServerIcons(next);
-      railKey = "";
+      serverIconsStore.save(next);
+      railStructKey = "";
+      refresh();
+    });
+    menu.querySelector('[data-rail-ctx="abbr"]')?.addEventListener("click", async () => {
+      menu.style.display = "none";
+      const entered = await askText(t("modern.abbrPrompt"), { value: currentAbbr });
+      if (entered === null) return;
+      const clean = formatServerAbbr(entered);
+      const next = { ...serverAbbrsStore.load() };
+      if (clean) next[netId] = clean;
+      else delete next[netId];
+      serverAbbrsStore.save(next);
+      railStructKey = "";
+      refresh();
+    });
+    menu.querySelector('[data-rail-ctx="abbr-reset"]')?.addEventListener("click", () => {
+      menu.style.display = "none";
+      const next = { ...serverAbbrsStore.load() };
+      delete next[netId];
+      serverAbbrsStore.save(next);
+      railStructKey = "";
       refresh();
     });
   });
@@ -271,10 +281,18 @@ export function mountModern({ state, networks, activate, find, profile, connect,
   canvas.setAttribute("aria-hidden", "true");
   topic.prepend(canvas);
   let sceneKey = "",
+    lastSceneNet,
+    lastSceneBuf,
     look = "",
     paintKey = "",
+    lastToolbarSig = "",
     all = false,
-    railKey = "",
+    railStructKey = "",
+    railStateKey = "",
+    railOverview = null,
+    railNetBtns = [],
+    railTotalUnread = "",
+    railAnyDm = false,
     accountKey = "";
   const photo = button("photo", "modern.picture", () =>
     chooseScene(sceneKey, () => {
@@ -287,49 +305,79 @@ export function mountModern({ state, networks, activate, find, profile, connect,
   document
     .querySelector(".topic-actions")
     .append(photo, density, button("search", "find.placeholder", find), people);
-  const draw = () => {
-    if (!modern() || !canvas.clientWidth || !canvas.clientHeight) return;
-    const id = [sceneKey, look, canvas.clientWidth, canvas.clientHeight].join("|");
+  const draw = (force = false) => {
+    if (!modern() || !topic.classList.contains("m-sky")) return;
+    const prefix = `${sceneKey}|${look}|`;
+    if (!force && paintKey.startsWith(prefix)) return;
+    const w = canvas.clientWidth;
+    const h = canvas.clientHeight;
+    if (!w || !h) return;
+    const id = `${prefix}${w}|${h}`;
     if (id === paintKey) return;
     paintKey = id;
     paintSkyline(canvas, sceneKey, looks.indexOf(look));
   };
-  new ResizeObserver(draw).observe(topic);
+  new ResizeObserver(() => draw(true)).observe(topic);
   return (nets, net, buf) => {
     if (!modern()) return;
-    const key = "ferric-skyline-" + JSON.stringify([net?.id, buf?.name?.toLowerCase()]);
-    if (sceneKey !== key) {
-      sceneKey = key;
-      look = localStorage.getItem(key) || "auto";
+    const netId = net?.id;
+    const bufLower = buf?.name?.toLowerCase();
+    if (!sceneKey || lastSceneNet !== netId || lastSceneBuf !== bufLower) {
+      lastSceneNet = netId;
+      lastSceneBuf = bufLower;
+      const key = "ferric-skyline-" + JSON.stringify([netId, bufLower]);
+      if (sceneKey !== key) {
+        sceneKey = key;
+        look = localStorage.getItem(key) || "auto";
+      }
     }
-    photo.disabled = !buf || state.compact;
-    density.disabled = state.fullscreen;
-    density.setAttribute("aria-pressed", String(state.compact));
-    density.title = t(state.compact ? "menu.normal" : "menu.compact");
-    people.setAttribute("aria-pressed", String(state.showNicklist));
-    topic.classList.toggle("m-sky", !!buf && !state.compact && look !== "off");
+    const densityTitle = t(state.compact ? "menu.normal" : "menu.compact");
+    const toolbarSig = `${buf ? 1 : 0}|${state.compact ? 1 : 0}|${state.fullscreen ? 1 : 0}|${state.showNicklist ? 1 : 0}|${look}|${densityTitle}`;
+    if (toolbarSig !== lastToolbarSig) {
+      lastToolbarSig = toolbarSig;
+      photo.disabled = !buf || state.compact;
+      density.disabled = state.fullscreen;
+      density.setAttribute("aria-pressed", String(state.compact));
+      density.title = densityTitle;
+      people.setAttribute("aria-pressed", String(state.showNicklist));
+      topic.classList.toggle("m-sky", !!buf && !state.compact && look !== "off");
+    }
     draw();
-    const counts = nets.map((n) => listedBuffers(n).reduce((sum, b) => sum + (b.unread_count || 0), 0));
-    const dmCounts = nets.map((n) =>
-      listedBuffers(n).reduce((sum, b) => sum + (!b.is_channel && b.name.toLowerCase() !== "status" ? (b.unread_count || 0) : 0), 0),
-    );
-    const total = counts.reduce((a, b) => a + b, 0);
-    const anyDm = dmCounts.some((c) => c > 0);
-    const iconsMap = loadServerIcons();
-    const signature = JSON.stringify([
-      all,
-      net?.id,
-      nets.map((n, i) => [n.id, networkTitle(n), n.connected, counts[i], dmCounts[i], iconsMap[n.id] || ""]),
-    ]);
-    if (railKey !== signature) {
-      railKey = signature;
-      unread.querySelector("b").textContent = total ? String(total) : "";
-      unread.classList.toggle("m-has-dm", anyDm);
-      const overview = button("all", "modern.all", null);
-      overview.dataset.rail = "all";
-      overview.setAttribute("aria-pressed", String(all));
-      rail.replaceChildren(overview);
-      nets.forEach((n, i) => {
+    let total = 0;
+    let anyDm = false;
+    const counts = new Array(nets.length);
+    const dmCounts = new Array(nets.length);
+    let structKey = `${serverIconsVersion}|${t("modern.all")}`;
+    let stateKey = `${all ? 1 : 0}|${net?.id || ""}`;
+    for (let i = 0; i < nets.length; i++) {
+      const n = nets[i];
+      let c = 0;
+      let dm = 0;
+      if (n.buffers) {
+        for (const b of Object.values(n.buffers)) {
+          if (b.left) continue;
+          const u = b.unread_count || 0;
+          if (u > 0) {
+            c += u;
+            if (!b.is_channel && b.name.toLowerCase() !== "status") dm += u;
+          }
+        }
+      }
+      counts[i] = c;
+      dmCounts[i] = dm;
+      total += c;
+      if (dm > 0) anyDm = true;
+      structKey += `\n${n.id}\0${networkTitle(n)}`;
+      stateKey += `\n${c}|${dm}`;
+    }
+    if (railStructKey !== structKey) {
+      railStructKey = structKey;
+      railStateKey = "";
+      const iconsMap = serverIconsStore.load();
+      const abbrsMap = serverAbbrsStore.load();
+      railOverview = button("all", "modern.all", null);
+      railOverview.dataset.rail = "all";
+      railNetBtns = nets.map((n, i) => {
         const id = n.id;
         const b = button("all", "ws.servers", null);
         b.classList.add("m-network");
@@ -343,38 +391,62 @@ export function mountModern({ state, networks, activate, find, profile, connect,
           img.alt = b.title;
           b.replaceChildren(img);
         } else {
-          b.textContent = b.title
-            .replace(/^irc\./i, "")
-            .slice(0, 2)
-            .toUpperCase();
+          b.textContent = abbrsMap[id] || defaultServerAbbr(b.title);
         }
         b.style.setProperty("--hue", String((i * 121 + 298) % 360));
-        b.setAttribute("aria-pressed", String(net?.id === id && !all));
-        const hasDm = dmCounts[i] > 0;
-        b.classList.toggle("m-has-unread", counts[i] > 0);
-        b.classList.toggle("m-has-dm", hasDm);
-        const badgeCount = hasDm ? dmCounts[i] : counts[i];
-        if (badgeCount > 0) {
-          const badge = document.createElement("b");
-          badge.textContent = badgeCount;
-          b.append(badge);
-        }
-        rail.append(b);
+        return { id, btn: b, badge: null, lastSig: "" };
       });
       const addBtn = button("plus", "tb.connect", null);
       addBtn.dataset.rail = "connect";
-      rail.append(addBtn);
+      rail.replaceChildren(railOverview, ...railNetBtns.map((entry) => entry.btn), addBtn);
+    }
+    if (railStateKey !== stateKey) {
+      railStateKey = stateKey;
+      const totalStr = total ? String(total) : "";
+      if (railTotalUnread !== totalStr) {
+        railTotalUnread = totalStr;
+        unread.querySelector("b").textContent = totalStr;
+      }
+      if (railAnyDm !== anyDm) {
+        railAnyDm = anyDm;
+        unread.classList.toggle("m-has-dm", anyDm);
+      }
+      railOverview?.setAttribute("aria-pressed", String(all));
+      for (let i = 0; i < railNetBtns.length; i++) {
+        const entry = railNetBtns[i];
+        const hasDm = dmCounts[i] > 0;
+        const hasUnread = counts[i] > 0;
+        const pressed = net?.id === entry.id && !all;
+        const badgeCount = hasDm ? dmCounts[i] : counts[i];
+        const sig = `${pressed ? 1 : 0}|${hasUnread ? 1 : 0}|${hasDm ? 1 : 0}|${badgeCount}`;
+        if (entry.lastSig === sig) continue;
+        entry.lastSig = sig;
+        entry.btn.setAttribute("aria-pressed", String(pressed));
+        entry.btn.classList.toggle("m-has-unread", hasUnread);
+        entry.btn.classList.toggle("m-has-dm", hasDm);
+        if (badgeCount > 0) {
+          if (!entry.badge) {
+            entry.badge = document.createElement("b");
+            entry.btn.append(entry.badge);
+          }
+          entry.badge.textContent = String(badgeCount);
+        } else if (entry.badge) {
+          entry.badge.remove();
+          entry.badge = null;
+        }
+      }
     }
     sidebar.classList.toggle("m-single", !all && nets.some((n) => n.id === net?.id));
     const nick = net?.current_nick || net?.nick;
-    const image = nick ? avatarHtml(net, nick) : "";
-    const account = JSON.stringify([nick, image, net?.connected, t("status.connected")]);
+    const version = avatarVersion(net, nick);
+    const statusLabel = t(net?.connected ? "status.connected" : "status.disconnected");
+    const account = `${nick || ""}\0${version}\0${net?.connected ? 1 : 0}\0${statusLabel}`;
     if (account !== accountKey) {
       accountKey = account;
       me.hidden = !nick;
-      me.innerHTML = image + "<span><strong></strong><small></small></span>";
+      me.innerHTML = avatarHtml(net, nick) + "<span><strong></strong><small></small></span>";
       me.querySelector("strong").textContent = nick || "";
-      me.querySelector("small").textContent = t(net?.connected ? "status.connected" : "status.disconnected");
+      me.querySelector("small").textContent = statusLabel;
       me.classList.toggle("m-online", !!net?.connected);
     }
   };

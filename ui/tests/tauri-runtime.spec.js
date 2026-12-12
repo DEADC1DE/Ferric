@@ -1267,10 +1267,78 @@ test("IRCv3 avatar sharing is opt-in and external images never load automaticall
   await expect(alice).toHaveAttribute("src",url);
   await incoming("https://example.invalid/avatar.png");
   await expect(alice).not.toHaveAttribute("src",url);
-  await expect(alice).toHaveAttribute("src",/^data:image\/gif/);
+  await expect(alice).toHaveAttribute("src",/^data:image\/svg\+xml/);
   expect(await page.evaluate(() => window.__testTauri.calls.some(c => c.cmd === "fetch_avatar"))).toBe(false);
   await own.click();
   await dialog.locator("[data-auto]").click();
   await dialog.locator('[type="submit"]').click();
   await expect.poll(sent).toEqual(["METADATA * SET avatar :" + url, "METADATA * SET avatar"]);
+});
+
+test("Discord monograms, local crop upload, and nicklist/chat avatar toggles work", async ({ page }) => {
+  await openTauriUi(page);
+  const testerAvatar = page.locator('.nick-item[data-nick="Tester"] img.f-avatar');
+  await expect(testerAvatar).toHaveAttribute("src", /^data:image\/svg\+xml.*TE/);
+
+  await testerAvatar.click();
+  const dialog = page.locator(".avatar-dialog");
+  const fileChooserPromise = page.waitForEvent("filechooser");
+  await dialog.locator("[data-upload]").click();
+  const fileChooser = await fileChooserPromise;
+  const png = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=",
+    "base64",
+  );
+  await fileChooser.setFiles({ name: "avatar.png", mimeType: "image/png", buffer: png });
+  await expect(page.locator("#image-crop-backdrop")).toBeVisible();
+  await page.locator("#crop-apply").click();
+  await expect(dialog.locator(".av-head img")).toHaveAttribute("src", /^data:image\/webp/);
+  await dialog.locator('[type="submit"]').click();
+  await expect(testerAvatar).toHaveAttribute("src", /^data:image\/webp/);
+  expect(await page.evaluate(() => window.__testTauri.calls.some(c => c.args.raw?.includes("METADATA")))).toBe(false);
+
+  await expect(page.locator("#messages-log .msg-row .f-avatar")).toHaveCount(0);
+  await page.getByRole("button", { name: "Options", exact: true }).click();
+  await page.locator('.options-tree [data-page="display"]').click();
+  await page.locator("#options-show-nicklist-avatars").uncheck();
+  await page.locator("#options-show-chat-avatars").check();
+  await page.locator("#options-ok").click();
+
+  await expect(page.locator("#nicklist .f-avatar")).toHaveCount(0);
+  await page.locator("#chat-input").fill("hello avatars");
+  await page.locator("#chat-input").press("Enter");
+  await expect(page.locator("#messages-log .msg-row .f-avatar").first()).toHaveAttribute("src", /^data:image\/webp/);
+});
+
+test("avatar bursts wait for visibility and preserve chat and nick selection", async ({page}) => {
+  await page.addInitScript(() => localStorage.setItem("ferric-chat-avatars", "on"));
+  await openTauriUi(page, {history: 2000});
+  const alice = page.locator('.nick-item[data-nick="Alice"]');
+  await alice.locator(".nick-name").click();
+  const last = page.locator("#messages-log .msg-row").last();
+  await expect(last.locator(".f-avatar")).toBeVisible();
+  const initial = await alice.locator("img").getAttribute("src");
+  await page.locator("#m-me").click();
+  const url = await page.locator(".av-grid img").nth(11).getAttribute("src");
+  await page.keyboard.press("Escape");
+  await page.evaluate(async value => {
+    const {listeners, state} = window.__testTauri;
+    state.networks.local.caps = ["draft/metadata"];
+    window.previousNodes = [document.querySelector('.nick-item[data-nick="Alice"]'),
+      [...document.querySelectorAll("#messages-log .msg-row")].at(-1)];
+    Object.defineProperty(document, "hidden", {value:true, configurable:true});
+    for (let i=0; i<21; ++i) listeners.get("irc-event")({payload:{
+      type:"Avatar", payload:{network:"local", nick:"Alice", value:i%2 ? "" : value}
+    }});
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  }, url);
+  await expect(alice.locator("img")).toHaveAttribute("src", initial);
+  await page.evaluate(() => {
+    delete document.hidden;
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await expect(alice.locator("img")).toHaveAttribute("src", url);
+  await expect(last.locator("img.f-avatar")).toHaveAttribute("src", url);
+  await expect(alice).toHaveClass(/is-selected/);
+  expect(await page.evaluate(() => window.previousNodes.every(el => el.isConnected))).toBe(true);
 });

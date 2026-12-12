@@ -1,5 +1,7 @@
 import { t } from "./i18n/index.js";
+import { pickAndCropImage } from "./imageCropModal.js";
 import "./avatars.css";
+import { setBoundedCache } from "./utils/logReconcile.js";
 
 // The same compact image URL works offline and on METADATA networks. Only
 // exact matches from this catalog are rendered as inline GIFs from the wire.
@@ -45,10 +47,27 @@ function sprite(id) {
   return "data:image/gif;base64," + btoa(String.fromCharCode(...bytes));
 }
 export const presets = Array.from({length: 100}, (_, i) => sprite(i));
+const monoColors = [
+  "#5865f2", "#23a55a", "#d97706", "#da373c", "#0891b2",
+  "#9333ea", "#db2777", "#4f46e5", "#0d9488", "#ea580c",
+];
+const monoCache = new Map();
+function monogramInitials(nick) {
+  const clean = String(nick || "").replace(/^[^a-zA-Z0-9]+/, "");
+  return (clean || String(nick || "?")).slice(0, 2).toUpperCase();
+}
 export function fallback(nick) {
+  const key = String(nick || "").toLowerCase();
+  const cached = monoCache.get(key);
+  if (cached) return cached;
   let hash = 5381;
-  for (const ch of nick.toLowerCase()) hash = (Math.imul(hash, 33) ^ ch.codePointAt(0)) >>> 0;
-  return presets[hash % presets.length];
+  for (const ch of key) hash = (Math.imul(hash, 33) ^ ch.codePointAt(0)) >>> 0;
+  const bg = monoColors[hash % monoColors.length];
+  const label = monogramInitials(nick).replace(/[<>&"']/g, "");
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40"><rect width="40" height="40" rx="20" fill="${bg}"/><text x="20" y="21" text-anchor="middle" dominant-baseline="central" fill="#fff" font-family="system-ui,Segoe UI,sans-serif" font-size="17" font-weight="700">${label}</text></svg>`;
+  const uri = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
+  setBoundedCache(monoCache, 8192, key, uri);
+  return uri;
 }
 export function httpsAvatar(value) {
   if (typeof value !== "string" || !/^https:\/\//i.test(value) || /[\s\x00-\x1f\\]/.test(value)) return "";
@@ -66,8 +85,7 @@ function read(key) {
   if (!cache.has(key)) {
     let value;
     try { value = JSON.parse(localStorage.getItem(key)); } catch {}
-    if (cache.size >= 4096) cache.clear();
-    cache.set(key, value || {});
+    setBoundedCache(cache, 8192, key, value || {});
   }
   return cache.get(key);
 }
@@ -97,6 +115,7 @@ export function avatarEvent({type, payload: p}) {
     sent.delete(id);
     return remote.delete(id);
   }
+  if (type !== "Avatar" && !remote.has(id)) return false;
   const map = remote.get(id) || new Map();
   if (type === "Avatar") {
     const nick = p.nick.toLowerCase();
@@ -120,18 +139,34 @@ export function avatarEvent({type, payload: p}) {
   }
   return false;
 }
+const DATA_IMG_RE = /^data:image\/(png|webp|gif);base64,[A-Za-z0-9+/]+=*$/;
 function picture(pref, nick) {
-  if (presets.includes(pref?.value)) return pref.value;
-  if (/^data:image\/png;base64,[A-Za-z0-9+/]+=*$/.test(pref?.png)) return pref.png;
-  return fallback(nick);
+  if (presets.includes(pref?.value)) return { src: pref.value, kind: "pixel" };
+  if (DATA_IMG_RE.test(pref?.png)) return { src: pref.png, kind: "photo" };
+  if (DATA_IMG_RE.test(pref?.value)) return { src: pref.value, kind: "photo" };
+  return { src: fallback(nick), kind: "mono" };
 }
+function preference(net, lower) {
+  const local = read(profile(net, lower));
+  return local.value ? local : remote.get(net.id)?.get(lower);
+}
+
+// Preferences are replaced, never mutated. A small token keeps image data out of cache keys.
+const versions = new WeakMap();
+let nextVersion = 0;
+export function avatarVersion(net, nick) {
+  if (!net || !nick) return 0;
+  const pref = preference(net, nick.toLowerCase());
+  if (!pref) return 0;
+  if (!versions.has(pref)) versions.set(pref, ++nextVersion);
+  return versions.get(pref);
+}
+
 export function avatarHtml(net, nick) {
   if (!net || !nick) return "";
-  const lower = nick.toLowerCase();
-  const local = read(profile(net, lower));
-  const pref = local.value ? local : remote.get(net.id)?.get(lower);
-  const src = picture(pref, nick);
-  return '<img class="f-avatar' + (src.startsWith("data:image/png") ? ' photo' : '') + '" alt="" draggable="false" src="' + src + '">';
+  const pref = preference(net, nick.toLowerCase());
+  const pic = picture(pref, nick);
+  return '<img class="f-avatar ' + pic.kind + '" alt="" draggable="false" src="' + pic.src + '">';
 }
 
 export function editAvatar(net, nick, invoke, refresh, canFetch) {
@@ -142,7 +177,7 @@ export function editAvatar(net, nick, invoke, refresh, canFetch) {
   const dialog = document.createElement("dialog");
   dialog.className = "avatar-dialog";
   dialog.innerHTML = `<form>
-    <div class="av-head"><img alt=""><div><strong></strong><p></p></div></div>
+    <div class="av-head"><img alt=""><div><strong></strong><p></p></div><button class="btn" type="button" data-upload></button></div>
     <div class="av-grid"></div>
     <div class="av-url"><input type="url" placeholder="https://…" maxlength="350"><button class="btn" type="button" data-load></button></div>
     <small></small>
@@ -157,6 +192,7 @@ export function editAvatar(net, nick, invoke, refresh, canFetch) {
   const input = el("[type=url]"), share = el("[type=checkbox]"), error = el("[role=alert]");
   input.setAttribute("aria-label", t("avatar.url"));
   el("small").textContent = t(canFetch ? "avatar.warning" : "avatar.blocked");
+  el("[data-upload]").textContent = t("avatar.upload");
   el("[data-auto]").textContent = t("avatar.auto");
   el("[data-cancel]").textContent = t("common.cancel");
   el("[type=submit]").textContent = t("avatar.save");
@@ -166,7 +202,9 @@ export function editAvatar(net, nick, invoke, refresh, canFetch) {
   share.checked = me && !!previous.share;
   function update() {
     const visible = selected.value ? selected : peer;
-    el("img").src = picture(visible, nick);
+    const pic = picture(visible, nick);
+    el("img").src = pic.src;
+    el("img").className = pic.kind;
     input.value = httpsAvatar(visible?.value);
     share.disabled = !selected.value || !available(net) && !previous.share;
     if (!selected.value) share.checked = false;
@@ -182,6 +220,10 @@ export function editAvatar(net, nick, invoke, refresh, canFetch) {
     b.onclick = () => { selected = {value}; update(); };
     el(".av-grid").append(b);
   });
+  el("[data-upload]").onclick = () => pickAndCropImage((dataUrl) => {
+    selected = { value: dataUrl };
+    update();
+  }, { parent: dialog });
   input.oninput = () => { el("[data-load]").disabled = !canFetch || !input.value; };
   el("[data-load]").onclick = async () => {
     const value = httpsAvatar(input.value);
@@ -207,7 +249,7 @@ export function editAvatar(net, nick, invoke, refresh, canFetch) {
       if (selected.value) localStorage.setItem(key, JSON.stringify(selected));
       else localStorage.removeItem(key);
     } catch { error.textContent = t("avatar.storage"); return; }
-    cache.set(key, selected);
+    setBoundedCache(cache, 8192, key, selected);
     dialog.close();
     refresh();
   };
