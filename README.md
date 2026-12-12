@@ -249,11 +249,15 @@ Next to `ferric.db` Ferric keeps two small files: `ferric-tls-pins.txt` (pinned 
 
 | | Without a master password | With a master password |
 |---|---|---|
-| Storage | Server passwords and FiSH keys are stored in `ferric.db` as they are. | Each server password and FiSH key is encrypted with AES-256-GCM. The key is derived from your master password with Argon2id and kept in memory only. |
+| Storage | Server passwords and FiSH keys are stored in `ferric.db` as they are. | Each server password and FiSH key is encrypted with AES-256-GCM. The key is derived from your master password with Argon2id and stays in memory unless you opt into automatic unlock. |
 | Start | Nothing to type. | Ferric asks for the master password before it connects or opens the Server manager or the FiSH key manager. |
 | Forgotten | — | **Forgot master password…** in the Server manager removes it together with the stored server passwords and FiSH keys. The servers stay; enter their passwords and keys again. |
 
 Set, change, or remove it in **Tools → Server manager… → Master password…**. Removing it decrypts the passwords and keys and stores them as they are again.
+
+**Automatic unlock** is optional. Tick the checkbox when entering your master password. Windows protects the derived key with user-scoped DPAPI. Linux uses an unlocked Secret Service keyring to protect it. Keep your master password for other devices or a locked or unavailable keyring. Programs with access to your unlocked account and keyring may also unlock the database.
+
+Choose **Disable automatic unlock** in Server manager to remove the wrapped key for this platform. Changing or resetting the master password clears both platforms’ saved unlock settings.
 
 ### Moving from connectd.mrc
 

@@ -16,6 +16,7 @@ const view = {
   order: [],
   // Whether a master password encrypts the server passwords.
   encrypted: false,
+  remembered: false,
   // True while the master password was not given.
   locked: false,
   mtime: null,
@@ -70,7 +71,9 @@ async function reload() {
       }
       applyList(await call("get_server_list"));
       view.order = await call("get_server_order");
-      view.encrypted = (await call("server_store_status")).has_master;
+      const status = await call("server_store_status");
+      view.encrypted = status.has_master;
+      view.remembered = status.remembered;
       view.error = "";
     } catch (e) {
       view.error = translateBackend(e);
@@ -283,6 +286,17 @@ async function onAction(action, index) {
     }
     return;
   }
+  if (action === "forget-unlock") {
+    try {
+      await call("forget_login_unlock");
+      view.remembered = false;
+      view.notice = t("master.forgotUnlock");
+      view.error = "";
+    } catch (e) {
+      view.error = translateBackend(e);
+    }
+    return renderServerManager();
+  }
   if (action === "master") {
     try {
       const notice = await changeMasterPassword(call);
@@ -421,6 +435,9 @@ export function renderServerManager() {
               ${view.locked
                 ? `<button class="btn" data-action="forget" ${disabled}>${t("sm.forgotMaster")}</button>`
                 : `<button class="btn" data-action="master" ${disabled}>${t("sm.masterButton")}</button>`}
+              ${!view.locked && view.remembered
+                ? `<button class="btn" data-action="forget-unlock" ${disabled}>${t("master.forgetUnlock")}</button>`
+                : ""}
               <button class="btn" data-action="reload" ${disabled}>${t("sm.reload")}</button>
               <button class="btn btn-primary" data-action="add" ${disabled || (view.form ? "disabled" : "")}>${t("sm.add")}</button>
             </span>

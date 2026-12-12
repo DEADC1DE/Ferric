@@ -1,7 +1,7 @@
 import { test, expect } from "@playwright/test";
 
-async function openTauriUi(page, { locked = false, history = 0, second = false, logged = 0 } = {}) {
-  await page.addInitScript(({ locked, history, second, logged }) => {
+async function openTauriUi(page, { locked = false, platform = "windows", history = 0, second = false, logged = 0 } = {}) {
+  await page.addInitScript(({ locked, platform, history, second, logged }) => {
     const callbacks = {};
     const listeners = new Map();
     const state = {
@@ -106,7 +106,11 @@ async function openTauriUi(page, { locked = false, history = 0, second = false, 
             python_rpc_calls: 0, python_rpc_avg_ms: 0, python_rpc_last_ms: 0, python_rpc_max_ms: 0,
           };
         }
-        if (cmd === "server_store_status") return { has_master: true, locked: store.locked };
+        if (cmd === "server_store_status") return { has_master: true, locked: store.locked, login_unlock: platform, remembered: store.remembered };
+        if (cmd === "forget_login_unlock") {
+          store.remembered = false;
+          return null;
+        }
         if (cmd === "get_server_list") return { file: "ferric.db", rows: structuredClone(store.servers), mtime: store.mtime };
         if (cmd === "save_server_list") {
           store.servers = structuredClone(args.rows);
@@ -125,6 +129,8 @@ async function openTauriUi(page, { locked = false, history = 0, second = false, 
         if (cmd === "save_language_file") return "languages/fr.json";
         if (cmd === "unlock_server_store") {
           if (args.master !== store.master) throw new Error("Wrong master password.");
+          if (args.remember && store.unavailable) throw "REMEMBER_FAILED";
+          store.remembered = args.remember;
           store.locked = false;
           return null;
         }
@@ -176,7 +182,7 @@ async function openTauriUi(page, { locked = false, history = 0, second = false, 
         listeners.delete(event);
       },
     };
-  }, { locked, history, second, logged });
+  }, { locked, platform, history, second, logged });
   await page.goto("/");
   if (locked) return;
   await expect(page.locator("#chat-input")).toBeVisible();
@@ -289,6 +295,38 @@ test("a locked server list asks for the master password before connecting on sta
   await page.locator(".text-prompt-input").press("Enter");
   await expect.poll(() => page.evaluate(() => window.__testTauri.calls.some((c) => c.cmd === "load_connectd"))).toBe(true);
   await expect(page.locator("#topic-title")).toHaveText("#room");
+});
+
+test("Windows unlock requires opt-in and can be disabled in Server Manager", async ({ page }) => {
+  await openTauriUi(page, { locked: true });
+  const remember = page.getByRole("checkbox", { name: "Unlock automatically with my Windows account" });
+  await expect(remember).not.toBeChecked();
+  await remember.check();
+  await page.locator(".text-prompt-input").fill("pw");
+  await page.locator(".text-prompt-input").press("Enter");
+  await expect.poll(() => page.evaluate(() => window.__testTauri.store.remembered)).toBe(true);
+  await page.locator("summary", { hasText: "Tools" }).click();
+  await page.locator('[data-menu-action="open-server-manager"]').click();
+  await page.getByRole("button", { name: "Disable automatic unlock" }).click();
+  await expect(page.getByText("Ferric will ask for the master password on next launch.")).toBeVisible();
+  expect(await page.evaluate(() => window.__testTauri.store.remembered)).toBe(false);
+});
+
+test("Linux keyring failure allows manual unlock without saving", async ({ page }) => {
+  await openTauriUi(page, { locked: true, platform: "linux" });
+  const remember = page.getByRole("checkbox", { name: "Unlock automatically with my Linux keyring" });
+  await expect(remember).not.toBeChecked();
+  await page.evaluate(() => { window.__testTauri.store.unavailable = true; });
+  await remember.check();
+  const input = page.locator(".text-prompt-input");
+  await input.fill("pw");
+  await input.press("Enter");
+  await expect(page.locator(".text-prompt-question")).toContainText("Could not save the key");
+  await expect(remember).not.toBeChecked();
+  await input.fill("pw");
+  await input.press("Enter");
+  await expect.poll(() => page.evaluate(() => window.__testTauri.store.remembered)).toBe(false);
+  await expect.poll(() => page.evaluate(() => window.__testTauri.calls.some((c) => c.cmd === "load_connectd"))).toBe(true);
 });
 
 test("typing cbc: in the key field selects CBC and a bare key selects ECB", async ({ page }) => {

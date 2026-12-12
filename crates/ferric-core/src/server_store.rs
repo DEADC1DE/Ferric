@@ -3,7 +3,7 @@
 //!
 //! A master password is optional. Without one the passwords are stored as they are. With one, a
 //! key is derived from it (Argon2id with a random salt) and each password is stored encrypted
-//! (AES-256-GCM with a random nonce); the key lives only in memory after `unlock`. A known value
+//! (AES-256-GCM with a random nonce); optional login unlock stores a wrapped copy of the key. A known value
 //! encrypted with the key tells a wrong master password from a right one.
 //!
 //! A `connectd.mrc` found next to the database is imported once and then deleted, together with
@@ -23,6 +23,14 @@ use crate::config_loader::{
     ConfigServerEntry, ServerMeta,
 };
 use crate::server_list::{check_row, rows_from_text, ServerRow};
+
+#[cfg(target_os = "linux")]
+mod keyring;
+
+#[cfg(windows)]
+const LOGIN_KEY: &str = "windows_key";
+#[cfg(target_os = "linux")]
+const LOGIN_KEY: &str = "linux_key";
 
 const CHECK_TEXT: &[u8] = b"ferric master password check";
 const NONCE_LEN: usize = 12;
@@ -72,7 +80,23 @@ impl ServerStore {
              CREATE TABLE IF NOT EXISTS fish_keys (
                 section TEXT PRIMARY KEY COLLATE NOCASE, key BLOB NOT NULL, date TEXT NOT NULL);",
         )?;
-        Ok(ServerStore { conn, key: None })
+        let mut store = ServerStore { conn, key: None };
+        #[cfg(any(windows, target_os = "linux"))]
+        if let (Some(blob), Some(check)) = (store.meta(LOGIN_KEY)?, store.meta("check")?) {
+            // Another profile, a stale key or damaged data must leave manual unlock available.
+            #[cfg(windows)]
+            let raw = dpapi(&blob, false);
+            #[cfg(target_os = "linux")]
+            let raw = keyring::unwrap_key(&blob);
+            if let Some(raw) = raw.filter(|v| v.len() == 32) {
+                let mut key = Zeroizing::new([0; 32]);
+                key.copy_from_slice(&raw);
+                if decrypt(&key, &check).as_deref() == Ok(CHECK_TEXT) {
+                    store.key = Some(key);
+                }
+            }
+        }
+        Ok(store)
     }
 
     fn meta(&self, key: &str) -> R<Option<Vec<u8>>> {
@@ -120,6 +144,40 @@ impl ServerStore {
         }
     }
 
+    pub fn remembered(&self) -> R<bool> {
+        #[cfg(any(windows, target_os = "linux"))]
+        return Ok(self.meta(LOGIN_KEY)?.is_some());
+        #[cfg(not(any(windows, target_os = "linux")))]
+        Ok(false)
+    }
+
+    pub fn forget_unlock(&self) -> R<()> {
+        #[cfg(any(windows, target_os = "linux"))]
+        self.conn.execute("DELETE FROM meta WHERE key = ?1", [LOGIN_KEY])?;
+        Ok(())
+    }
+
+    pub fn unlock_for_login(&mut self, master: &str, remember: bool) -> R<()> {
+        self.unlock(master)?;
+        #[cfg(any(windows, target_os = "linux"))]
+        if remember {
+            let key = self.key.as_ref().ok_or(StoreError::Locked)?;
+            #[cfg(windows)]
+            let wrapped = dpapi(&key[..], true);
+            #[cfg(target_os = "linux")]
+            let wrapped = keyring::wrap_key(key);
+            if !wrapped.is_some_and(|blob| self.set_meta(LOGIN_KEY, &blob).is_ok()) {
+                self.key = None;
+                return Err(StoreError::Other("REMEMBER_FAILED".into()));
+            }
+        } else {
+            self.forget_unlock()?;
+        }
+        #[cfg(not(any(windows, target_os = "linux")))]
+        let _ = remember;
+        Ok(())
+    }
+
     /// Sets, changes or removes the master password. `current` is needed when one is set;
     /// `new` of `None` removes it and stores the passwords as they are.
     pub fn set_master(&mut self, current: Option<&str>, new: Option<&str>) -> R<()> {
@@ -141,7 +199,7 @@ impl ServerStore {
         let old_key = self.key.clone();
         self.conn.execute_batch("BEGIN")?;
         let result = (|| {
-            self.conn.execute("DELETE FROM meta WHERE key IN ('salt', 'check')", [])?;
+            self.conn.execute("DELETE FROM meta WHERE key IN ('salt', 'check', 'windows_key', 'linux_key')", [])?;
             if let Some((salt, key)) = &tx_key {
                 self.set_meta("salt", salt)?;
                 self.set_meta("check", &encrypt(key, CHECK_TEXT)?)?;
@@ -170,7 +228,7 @@ impl ServerStore {
     /// key, which cannot be read without it. The servers stay.
     pub fn forget_master(&mut self) -> R<()> {
         self.conn.execute_batch(
-            "BEGIN; DELETE FROM meta WHERE key IN ('salt', 'check'); UPDATE servers SET password = NULL;
+            "BEGIN; DELETE FROM meta WHERE key IN ('salt', 'check', 'windows_key', 'linux_key'); UPDATE servers SET password = NULL;
              DELETE FROM fish_keys; COMMIT;",
         )?;
         self.key = None;
@@ -476,6 +534,35 @@ pub fn order_file_of(connectd: &Path) -> PathBuf {
     connectd.with_file_name("ferric-servers.txt")
 }
 
+#[cfg(windows)]
+fn dpapi(data: &[u8], protect: bool) -> Option<Zeroizing<Vec<u8>>> {
+    use std::ptr::{null, null_mut};
+    use windows_sys::Win32::{Foundation::LocalFree, Security::Cryptography::{
+        CryptProtectData, CryptUnprotectData, CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN,
+    }};
+    use zeroize::Zeroize;
+
+    let input = CRYPT_INTEGER_BLOB { cbData: data.len().try_into().ok()?, pbData: data.as_ptr().cast_mut() };
+    let mut output = CRYPT_INTEGER_BLOB { cbData: 0, pbData: null_mut() };
+    // SAFETY: DPAPI reads input synchronously. Success gives us cbData bytes owned
+    // by the caller. Wipe them before releasing the Windows allocation.
+    unsafe {
+        let ok = if protect {
+            CryptProtectData(&input, null(), null(), null(), null(), CRYPTPROTECT_UI_FORBIDDEN, &mut output)
+        } else {
+            CryptUnprotectData(&input, null_mut(), null(), null(), null(), CRYPTPROTECT_UI_FORBIDDEN, &mut output)
+        };
+        if ok == 0 || output.pbData.is_null() {
+            return None;
+        }
+        let bytes = std::slice::from_raw_parts_mut(output.pbData, output.cbData as usize);
+        let result = Zeroizing::new(bytes.to_vec());
+        bytes.zeroize();
+        LocalFree(output.pbData.cast());
+        Some(result)
+    }
+}
+
 fn derive_key(master: &str, salt: &[u8]) -> R<Zeroizing<[u8; 32]>> {
     let mut key = Zeroizing::new([0u8; 32]);
     argon2::Argon2::default()
@@ -532,6 +619,45 @@ mod tests {
         let c = Connection::open(path).unwrap();
         let mut s = c.prepare("SELECT password FROM servers ORDER BY position").unwrap();
         s.query_map([], |r| r.get(0)).unwrap().collect::<Result<_, _>>().unwrap()
+    }
+
+    #[cfg(any(windows, target_os = "linux"))]
+    #[cfg_attr(target_os = "linux", ignore = "requires an isolated unlocked Secret Service keyring")]
+    #[test]
+    fn desktop_login_unlock() {
+        let dir = temp_dir("login-unlock");
+        let db = dir.join("ferric.db");
+        let open = || ServerStore::open(&db).unwrap();
+        let mut s = open();
+        s.set_master(None, Some("test-master")).unwrap();
+        s.save_rows(&[row("a.example.invalid", Some("test-secret"))], None).unwrap();
+        drop(s);
+        let mut s = open();
+        assert!(s.is_locked().unwrap());
+        assert_eq!(s.unlock_for_login("bad", true), Err(StoreError::WrongPassword));
+        assert!(!s.remembered().unwrap());
+        s.unlock_for_login("test-master", true).unwrap();
+        let blob = s.meta(LOGIN_KEY).unwrap().unwrap();
+        assert_ne!(blob.as_slice(), &s.key.as_ref().unwrap()[..]);
+        drop(s);
+        let mut s = open();
+        assert_eq!(s.rows().unwrap()[0].password.as_deref(), Some("test-secret"));
+        s.forget_unlock().unwrap();
+        assert!(open().is_locked().unwrap());
+        s.set_meta(LOGIN_KEY, b"broken").unwrap();
+        assert!(open().is_locked().unwrap());
+        s.unlock_for_login("test-master", true).unwrap();
+        let other = if cfg!(windows) { "linux_key" } else { "windows_key" };
+        s.set_meta(other, b"other platform").unwrap();
+        s.set_master(Some("test-master"), Some("new-master")).unwrap();
+        assert!(s.meta(other).unwrap().is_none());
+        assert!(!s.remembered().unwrap());
+        s.set_meta(LOGIN_KEY, &blob).unwrap();
+        assert!(open().is_locked().unwrap());
+        s.forget_master().unwrap();
+        assert!(!s.remembered().unwrap());
+        drop(s);
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

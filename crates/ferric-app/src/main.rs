@@ -4019,6 +4019,7 @@ async fn main() {
             save_server_list,
             server_store_status,
             unlock_server_store,
+            forget_login_unlock,
             set_server_master_password,
             forget_server_master,
             import_blow_ini,
@@ -4104,18 +4105,34 @@ fn server_list_view(store: &mut ServerStore) -> Result<ServerListView, ferric_co
 struct ServerStoreStatus {
     has_master: bool,
     locked: bool,
+    login_unlock: Option<&'static str>,
+    remembered: bool,
 }
 
 #[tauri::command]
 async fn server_store_status(state: State<'_, Arc<AppSharedState>>) -> Result<ServerStoreStatus, String> {
-    with_store(&state, |s| Ok(ServerStoreStatus { has_master: s.has_master()?, locked: s.is_locked()? }))
+    with_store(&state, |s| Ok(ServerStoreStatus {
+        has_master: s.has_master()?,
+        locked: s.is_locked()?,
+        login_unlock: match std::env::consts::OS {
+            "windows" => Some("windows"),
+            "linux" => Some("linux"),
+            _ => None,
+        },
+        remembered: s.remembered()?,
+    }))
+}
+
+#[tauri::command]
+async fn forget_login_unlock(state: State<'_, Arc<AppSharedState>>) -> Result<(), String> {
+    with_store(&state, |s| s.forget_unlock())
 }
 
 // The key derivation (Argon2) takes a moment: it runs on a blocking thread, not an async worker.
 #[tauri::command]
-async fn unlock_server_store(master: String, state: State<'_, Arc<AppSharedState>>) -> Result<(), String> {
+async fn unlock_server_store(master: String, remember: Option<bool>, state: State<'_, Arc<AppSharedState>>) -> Result<(), String> {
     let app = state.inner().clone();
-    tokio::task::spawn_blocking(move || with_store(&app, |s| s.unlock(&master)))
+    tokio::task::spawn_blocking(move || with_store(&app, |s| s.unlock_for_login(&master, remember.unwrap_or(false))))
         .await
         .map_err(|e| e.to_string())?
 }
