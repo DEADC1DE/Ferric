@@ -358,12 +358,22 @@ pub async fn probe_tls_fingerprint(
     port: u16,
     via: Option<(&ProxyConfig, Option<&str>)>,
 ) -> Result<String, String> {
+    probe_tls_certificate(host, port, via).await.map(|(fingerprint, _)| fingerprint)
+}
+
+/// Like `probe_tls_fingerprint`, and also tells whether the certificate passes the normal check:
+/// a chain to a public certificate authority, a valid date and the host name.
+pub async fn probe_tls_certificate(
+    host: &str,
+    port: u16,
+    via: Option<(&ProxyConfig, Option<&str>)>,
+) -> Result<(String, bool), String> {
     let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
     let config = rustls::ClientConfig::builder_with_provider(provider.clone())
         .with_safe_default_protocol_versions()
         .map_err(|e| e.to_string())?
         .dangerous()
-        .with_custom_certificate_verifier(Arc::new(PinnedCertificate::new(None, false, false, provider)))
+        .with_custom_certificate_verifier(Arc::new(PinnedCertificate::new(None, false, false, provider.clone())))
         .with_no_client_auth();
     let domain = ServerName::try_from(host.to_string())
         .map_err(|e| format!("invalid TLS server name: {e}"))?;
@@ -376,17 +386,31 @@ pub async fn probe_tls_fingerprint(
     }
     .map_err(|_| "the connection timed out".to_string())?
     .map_err(|e| e.to_string())?;
-    let tls = tokio::time::timeout(timeout, TlsConnector::from(Arc::new(config)).connect(domain, tcp))
+    let tls = tokio::time::timeout(timeout, TlsConnector::from(Arc::new(config)).connect(domain.clone(), tcp))
         .await
         .map_err(|_| "the TLS handshake timed out".to_string())?
         .map_err(|e| e.to_string())?;
     let (_, connection) = tls.get_ref();
-    let cert = connection
+    let (cert, intermediates) = connection
         .peer_certificates()
-        .and_then(|certs| certs.first())
+        .and_then(|certs| certs.split_first())
         .ok_or_else(|| "the server sent no certificate".to_string())?;
     let digest = <sha2::Sha256 as sha2::Digest>::digest(cert.as_ref());
-    Ok(digest.iter().map(|b| format!("{b:02x}")).collect())
+    let fingerprint = digest.iter().map(|b| format!("{b:02x}")).collect();
+    let public_ca = passes_public_ca_check(cert, intermediates, &domain, provider);
+    Ok((fingerprint, public_ca))
+}
+
+fn passes_public_ca_check(
+    cert: &rustls::pki_types::CertificateDer<'_>,
+    intermediates: &[rustls::pki_types::CertificateDer<'_>],
+    server_name: &ServerName<'_>,
+    provider: Arc<rustls::crypto::CryptoProvider>,
+) -> bool {
+    use rustls::client::danger::ServerCertVerifier;
+    PinnedCertificate::new(None, true, false, provider)
+        .verify_server_cert(cert, intermediates, server_name, &[], rustls::pki_types::UnixTime::now())
+        .is_ok()
 }
 
 /// The SHA-256 of the certificate the peer of a TLS stream presented, as lower-case hex.
@@ -941,13 +965,13 @@ impl IrcClient {
 
             match established {
                 Established::Tls(tls_stream) => {
-                    // Accepted without a pin: show the fingerprint, so the user can pin it.
-                    if config_clone.tls_fingerprint.is_none() && config_clone.allow_self_signed {
+                    // Accepted by fingerprint alone: say so, and show which one.
+                    if config_clone.tls_fingerprint.is_some() {
                         if let Some(fingerprint) = peer_fingerprint(&tls_stream) {
                             let _ = event_tx.try_send(IrcEvent::Error {
                                 network: network.clone(),
                                 message: format!(
-                                    "Certificate checked (self-signed allowed, not chained to a public CA). SHA-256: {fingerprint}. Pin it in the network's TLS fingerprint to refuse any other certificate."
+                                    "Certificate accepted by its pinned fingerprint, not by a public certificate authority. SHA-256: {fingerprint}"
                                 ),
                             });
                         }
@@ -969,6 +993,12 @@ impl IrcClient {
                     .await;
                 }
                 Established::Plain(tcp_stream) => {
+                    if config_clone.password.is_some() || config_clone.sasl.is_some() {
+                        let _ = event_tx.try_send(IrcEvent::Error {
+                            network: network.clone(),
+                            message: "Warning: TLS is off for this server, so your password is sent unencrypted.".into(),
+                        });
+                    }
                     let (reader, writer) = tokio::io::split(tcp_stream);
                     run_client_loops(
                         reader,
@@ -2193,6 +2223,20 @@ mod tests {
             "{event:?}"
         );
         assert!(tokio::time::timeout(Duration::from_millis(100), listener.accept()).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn a_password_without_tls_is_warned_about() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let (mut client, mut rx) = local_client(listener.local_addr().unwrap().port());
+        client.config.password = Some("secret".into());
+        client.connect().await.unwrap();
+        let event = tokio::time::timeout(Duration::from_secs(5), rx.recv()).await.unwrap().unwrap();
+        assert!(
+            matches!(&event, IrcEvent::Error { message, .. } if message.contains("sent unencrypted")),
+            "{event:?}"
+        );
+        client.shutdown();
     }
 
     #[tokio::test]

@@ -704,6 +704,10 @@ async fn open_connection(
     generation: u64,
 ) -> Result<(), String> {
     config.allow_self_signed = state.allow_self_signed.load(Ordering::Relaxed);
+    if let Err(error) = pin_certificate(&state.paths, &mut config, proxy.as_ref(), proxy_password.as_deref()).await {
+        release_connection(state.as_ref(), &network, conn_token).await;
+        return Err(error);
+    }
     let (event_tx, event_rx) = mpsc::channel::<IrcEvent>(EVENT_QUEUE);
     let mut client = IrcClient::new(config, event_tx);
     client.set_proxy(proxy, proxy_password);
@@ -818,6 +822,7 @@ async fn connect_network(
         ..config
     };
     let proxy = build_proxy(proxy_kind, proxy_host, proxy_port, proxy_username)?;
+    let unpinned = config.clone();
     if let Err(error) = pin_certificate(&state.paths, &mut config, proxy.as_ref(), proxy_password.as_deref().filter(|p| !p.is_empty())).await {
         run_lifecycle_event(state.inner().as_ref(), Some(&app_handle), Some(&network_id), "connectfail", error.clone()).await;
         return Err(error);
@@ -831,7 +836,7 @@ async fn connect_network(
         return Err(format!("Network '{}' is already connected or connecting", network_id));
     };
     let proxy_password = proxy_password.filter(|p| !p.is_empty());
-    let generation = remember_connect(state.inner().as_ref(), &config, proxy.clone(), proxy_password.clone());
+    let generation = remember_connect(state.inner().as_ref(), &unpinned, proxy.clone(), proxy_password.clone());
     let (event_tx, event_rx) = mpsc::channel::<IrcEvent>(EVENT_QUEUE);
 
     let mut client = IrcClient::new(config.clone(), event_tx);
@@ -993,6 +998,7 @@ async fn load_connectd(
                 tokio::time::sleep(tokio::time::Duration::from_millis(idx as u64 * 120)).await;
             }
 
+            let unpinned = config.clone();
             let mut config = config;
             if let Err(e) = pin_certificate(&state_clone.paths, &mut config, proxy_clone.as_ref(), proxy_password_clone.as_deref()).await {
                 if !release_connection(state_clone.as_ref(), &net_id, conn_token).await {
@@ -1011,7 +1017,7 @@ async fn load_connectd(
                 run_lifecycle_event(state_clone.as_ref(), Some(&app_handle_clone), Some(&net_id), "connectfail", msg).await;
                 return;
             }
-            let generation = remember_connect(state_clone.as_ref(), &config, proxy_clone.clone(), proxy_password_clone.clone());
+            let generation = remember_connect(state_clone.as_ref(), &unpinned, proxy_clone.clone(), proxy_password_clone.clone());
             let (event_tx, event_rx) = mpsc::channel::<IrcEvent>(EVENT_QUEUE);
             let mut client = IrcClient::new(config, event_tx);
             client.set_proxy(proxy_clone, proxy_password_clone);
@@ -1507,29 +1513,59 @@ fn tls_pins_path(paths: &AppConfigPaths) -> std::path::PathBuf {
     paths.connectd_mrc.with_file_name("ferric-tls-pins.txt")
 }
 
-/// Trust on first use. The first connect to a server with self-signed certificates allowed reads
-/// the fingerprint of its certificate and saves it in `ferric-tls-pins.txt`; later connects accept
-/// only that certificate, so a changed certificate is refused by the handshake.
+/// Entry in `ferric-tls-pins.txt` for a server with a certificate from a public authority.
+const TLS_PUBLIC_CA: &str = "ca";
+/// Prefix of a pinned fingerprint that was saved after the public authority check failed. A bare
+/// fingerprint comes from a version that pinned without that check and is looked at once more.
+const TLS_SELF_PIN: &str = "self:";
+
+/// What to do with a server, from its entry in the pins file and, when the entry does not decide
+/// it, from a look at its certificate (fingerprint, passes the public authority check). Returns
+/// the fingerprint to require, none for the normal check, and the entry to save.
+fn tls_trust(stored: Option<&str>, probed: Option<(&str, bool)>) -> (Option<String>, Option<String>) {
+    match (stored, probed) {
+        (Some(TLS_PUBLIC_CA), _) => (None, None),
+        (Some(entry), _) if entry.starts_with(TLS_SELF_PIN) => (Some(entry[TLS_SELF_PIN.len()..].to_string()), None),
+        (_, Some((_, true))) => (None, Some(TLS_PUBLIC_CA.to_string())),
+        // An older pin stays as it is, whatever the server shows now.
+        (Some(old), Some(_)) => (Some(old.to_string()), Some(format!("{TLS_SELF_PIN}{old}"))),
+        (Some(old), None) => (Some(old.to_string()), None),
+        (None, Some((new, false))) => (Some(new.to_string()), Some(format!("{TLS_SELF_PIN}{new}"))),
+        (None, None) => (None, None),
+    }
+}
+
+/// Trust on first use, for self-signed certificates only. A server whose certificate passes the
+/// public authority check is remembered as such, and later connects require that check. Any other
+/// certificate is pinned by its fingerprint, so a changed one is refused by the handshake.
 async fn trust_on_first_use(
     paths: &AppConfigPaths,
     host: &str,
     port: u16,
     proxy: Option<&ProxyConfig>,
     proxy_password: Option<&str>,
-) -> Result<String, String> {
+) -> Result<Option<String>, String> {
     let pins_path = tls_pins_path(paths);
     let key = ferric_core::tls_pin_key(host, port);
-    if let Some(pin) = ferric_core::load_tls_pins(&pins_path).get(&key) {
-        return Ok(pin.clone());
+    let pins = ferric_core::load_tls_pins(&pins_path);
+    let stored = pins.get(&key).map(String::as_str);
+    let decided = stored.is_some_and(|entry| entry == TLS_PUBLIC_CA || entry.starts_with(TLS_SELF_PIN));
+    let probed = if decided {
+        None
+    } else {
+        let via = proxy.map(|cfg| (cfg, proxy_password));
+        match ferric_core::connection::client::probe_tls_certificate(host, port, via).await {
+            Ok(seen) => Some(seen),
+            // With an older pin the connect can go on; the handshake checks it.
+            Err(_) if stored.is_some() => None,
+            Err(error) => return Err(error),
+        }
+    };
+    let (pin, entry) = tls_trust(stored, probed.as_ref().map(|(fp, ca)| (fp.as_str(), *ca)));
+    if let Some(entry) = entry {
+        ferric_core::save_tls_pin(&pins_path, &key, &entry)?;
     }
-    let fingerprint = ferric_core::connection::client::probe_tls_fingerprint(
-        host,
-        port,
-        proxy.map(|cfg| (cfg, proxy_password)),
-    )
-    .await?;
-    ferric_core::save_tls_pin(&pins_path, &key, &fingerprint)?;
-    Ok(fingerprint)
+    Ok(pin)
 }
 
 /// Pins the certificate of a TLS connection that has no fingerprint of its own, when self-signed
@@ -1543,7 +1579,11 @@ async fn pin_certificate(
     if !config.use_tls || !config.allow_self_signed || config.tls_fingerprint.is_some() {
         return Ok(());
     }
-    config.tls_fingerprint = Some(trust_on_first_use(paths, &config.host, config.port, proxy, proxy_password).await?);
+    match trust_on_first_use(paths, &config.host, config.port, proxy, proxy_password).await? {
+        Some(pin) => config.tls_fingerprint = Some(pin),
+        // A public certificate: from here on a self-signed one is not enough.
+        None => config.allow_self_signed = false,
+    }
     Ok(())
 }
 
@@ -1775,7 +1815,7 @@ fn dh_pending_take(map: &mut DhPending, key: &(String, String), now: Instant) ->
 }
 
 /// Shows one status line in the nick's query buffer when it is open, else in the status buffer (not logged).
-async fn dh1080_status(state: &AppSharedState, app: &tauri::AppHandle, network: &str, nick: &str, text: String) {
+async fn dh1080_status<R: tauri::Runtime>(state: &AppSharedState, app: &tauri::AppHandle<R>, network: &str, nick: &str, text: String) {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
@@ -1810,9 +1850,9 @@ async fn dh1080_status(state: &AppSharedState, app: &tauri::AppHandle, network: 
 
 /// Handles a private DH1080 line. Returns true when the event is consumed: it then reaches
 /// neither the chat nor the log. Channel lines and everything else return false.
-async fn intercept_dh1080(
+async fn intercept_dh1080<R: tauri::Runtime>(
     state: &AppSharedState,
-    app: &tauri::AppHandle,
+    app: &tauri::AppHandle<R>,
     client: &IrcClient,
     event: &IrcEvent,
 ) -> bool {
@@ -1864,6 +1904,18 @@ async fn intercept_dh1080(
         dh1080_status(state, app, network, sender, line).await;
         return true;
     }
+    // Anyone using this nick can send an offer. It replaces a key only while our own exchange with
+    // the nick is waiting, which the user starts with /keyx.
+    if msg.kind == Dh1080Kind::Init && client.get_fish_key(sender).await.is_some() {
+        let asked = state.dh_pending.lock().is_ok_and(|mut map| {
+            dh_pending_take(&mut map, &dh_key(network, sender), Instant::now()).is_some()
+        });
+        if !asked {
+            let line = format!("*** FiSH: {sender} offered a new key; keeping the one you have. To change it, type /keyx {sender} (only if you are sure it is really them)");
+            dh1080_status(state, app, network, sender, line).await;
+            return true;
+        }
+    }
     let pending = match msg.kind {
         Dh1080Kind::Init => None,
         Dh1080Kind::Finish => {
@@ -1912,7 +1964,7 @@ async fn intercept_dh1080(
     true
 }
 
-async fn fail_dh1080(state: &AppSharedState, app: &tauri::AppHandle, network: &str, nick: &str) -> bool {
+async fn fail_dh1080<R: tauri::Runtime>(state: &AppSharedState, app: &tauri::AppHandle<R>, network: &str, nick: &str) -> bool {
     dh1080_status(state, app, network, nick, format!("*** FiSH: DH1080 key exchange with {nick} failed")).await;
     true
 }
@@ -2360,7 +2412,19 @@ async fn process_event(state: &AppSharedState, app: Option<&tauri::AppHandle>, n
             let client = state.clients.lock().await.get(network).cloned();
             if let Some(client) = client {
                 if let Some(key) = client.get_fish_key(old_nick).await {
-                    let _ = store_fish_key(state, Some(network), new_nick, &key).await;
+                    match client.get_fish_key(new_nick).await {
+                        None => {
+                            let _ = store_fish_key(state, Some(network), new_nick, &key).await;
+                        }
+                        // Someone taking a nick must not replace the key kept for it.
+                        Some(current) if current != key => {
+                            if let Some(app) = app {
+                                let line = format!("*** FiSH: {old_nick} is now {new_nick}; keeping the key you already have for {new_nick}");
+                                dh1080_status(state, app, network, new_nick, line).await;
+                            }
+                        }
+                        Some(_) => {}
+                    }
                 }
             }
         }
@@ -4409,6 +4473,48 @@ mod tests {
         assert!(matches!(next_reconnect_step(&mut specs, "net", 0), ReconnectStep::Stop));
     }
 
+    #[tokio::test]
+    async fn a_strangers_key_offer_or_nick_change_does_not_replace_a_key() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let state = Arc::new(test_shared_state());
+        let (event_tx, _event_rx) = mpsc::channel(256);
+        let mut client = IrcClient::new(ConnectConfig {
+            network: "local".into(), host: "127.0.0.1".into(), port: listener.local_addr().unwrap().port(),
+            use_tls: false, nick: "ferric".into(), username: "ferric".into(), realname: "Ferric Test".into(),
+            password: None, altnick: None, sasl: None, tls_fingerprint: None, allow_self_signed: false,
+        }, event_tx);
+        client.connect().await.unwrap();
+        let client = Arc::new(client);
+        state.clients.lock().await.insert("local".into(), Arc::clone(&client));
+        store_fish_key(&state, Some("local"), "alice", "cbc:oldkey").await.unwrap();
+        let (app, _webview) = ipc_app(Arc::clone(&state));
+        let offer = IrcEvent::Message {
+            network: "local".into(), target: "ferric".into(), sender: "alice".into(),
+            text: Dh1080Keypair::generate().unwrap().init_message(true), spans: Vec::new(),
+            is_notice: true, is_action: false, is_encrypted: false, timestamp: 0,
+            sender_host: None, sender_address: None, is_bot: false, msgid: None, reply_to: None,
+        };
+
+        assert!(intercept_dh1080(&state, app.handle(), &client, &offer).await);
+        assert_eq!(client.get_fish_key("alice").await.as_deref(), Some("cbc:oldkey"));
+
+        // Someone with a key of their own takes the nick.
+        store_fish_key(&state, Some("local"), "mallory", "cbc:other").await.unwrap();
+        state.fish_prefs.lock().unwrap().nick_track = true;
+        let rename = IrcEvent::NickChange {
+            network: "local".into(), old_nick: "mallory".into(), new_nick: "alice".into(), host: None, address: None,
+        };
+        process_event(&state, None, "local", &rename).await;
+        assert_eq!(client.get_fish_key("alice").await.as_deref(), Some("cbc:oldkey"));
+
+        // With our own /keyx waiting, the offer is the answer we asked for.
+        dh_pending_insert(&mut state.dh_pending.lock().unwrap(), dh_key("local", "alice"), Dh1080Keypair::generate().unwrap(), Instant::now());
+        assert!(intercept_dh1080(&state, app.handle(), &client, &offer).await);
+        let key = client.get_fish_key("alice").await.unwrap();
+        assert!(key.starts_with("cbc:") && key != "cbc:oldkey");
+        client.shutdown();
+    }
+
     fn test_shared_state() -> AppSharedState {
         let dir = std::env::temp_dir().join("ferric-event-test");
         AppSharedState {
@@ -5033,6 +5139,21 @@ quit", &nicks, "").await.is_err());
         assert!(!valid_identd_username("bad:name"));
         assert!(!valid_identd_username("nick\r\n"));
         assert!(!valid_identd_username("\u{e9}"));
+    }
+
+    #[test]
+    fn tls_trust_pins_only_certificates_without_a_public_authority() {
+        let own = |s: &str| Some(s.to_string());
+        // New server: a public certificate is not pinned, any other one is.
+        assert_eq!(tls_trust(None, Some(("aa", true))), (None, own("ca")));
+        assert_eq!(tls_trust(None, Some(("aa", false))), (own("aa"), own("self:aa")));
+        // Decided servers stay as they are, whatever they show now.
+        assert_eq!(tls_trust(Some("ca"), Some(("bb", false))), (None, None));
+        assert_eq!(tls_trust(Some("self:aa"), Some(("bb", true))), (own("aa"), None));
+        // A bare pin from an older version: freed for a public certificate, kept otherwise.
+        assert_eq!(tls_trust(Some("aa"), Some(("bb", true))), (None, own("ca")));
+        assert_eq!(tls_trust(Some("aa"), Some(("bb", false))), (own("aa"), own("self:aa")));
+        assert_eq!(tls_trust(Some("aa"), None), (own("aa"), None));
     }
 
     #[test]
