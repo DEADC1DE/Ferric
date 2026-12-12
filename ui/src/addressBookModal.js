@@ -1214,7 +1214,7 @@ function getCachedRegex(pattern, flags = "i") {
   return re;
 }
 
-export function matchNickColor(user, ownNick = "", useThemeRanks = false) {
+export function matchNickColor(user, ownNick = "") {
   if (!state.colors || !state.colors.enabled || !state.colors.rules) return null;
   const nick = user.nick || "";
   const prefix = user.prefix || "";
@@ -1259,9 +1259,6 @@ export function matchNickColor(user, ownNick = "", useThemeRanks = false) {
         continue;
       }
     }
-    if (useThemeRanks && rule.isDefault && prefix && DEFAULT_NICK_COLOR_RULES.some(
-      original => original.id === rule.id && original.color === rule.color && original.mode === rule.mode
-    )) return null;
     return rule.color;
   }
   return null;

@@ -1056,7 +1056,7 @@ dependencies = [
 
 [[package]]
 name = "ferric-app"
-version = "0.2.8"
+version = "0.2.9"
 dependencies = [
  "base64 0.22.1",
  "ferric-core",
@@ -1074,7 +1074,7 @@ dependencies = [
 
 [[package]]
 name = "ferric-core"
-version = "0.2.8"
+version = "0.2.9"
 dependencies = [
  "aes-gcm",
  "argon2",

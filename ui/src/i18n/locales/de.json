@@ -646,6 +646,8 @@
     "opt.showNicklistAvatars": "Avatare in der Nickliste anzeigen",
     "opt.showChatAvatars": "Avatare im Chat anzeigen",
     "opt.showSwitchbar": "Switchbar anzeigen",
+    "opt.showServerBadges": "Ungelesen-Zähler auf Server-Icons anzeigen",
+    "opt.showChannelBadges": "Ungelesen-Zähler in der Channelliste anzeigen",
     "opt.colorSchemes": "Farbschemata",
     "opt.configureColorsForChatMessagesEventsNicknameList": "Farben für Chatnachrichten, Ereignisse, Nickliste, Treebar und Eingabefeld einstellen.",
     "opt.openColorsDialogAltKDots": "Farbendialog öffnen (Alt+K)…",

@@ -21,12 +21,6 @@
   --m-rail: #0e0f17;
   --m-selected: #402c34;
   --m-online: #72dbc1;
-  --m-owner: #ccafff;
-  --m-admin: #ff93a4;
-  --m-op: #ffae82;
-  --m-half: #70dbd3;
-  --m-voice: #a0da92;
-  --m-members: var(--text);
   --m-ink: #21171c;
   --menu-bg: var(--field);
   --dialog: var(--paper);
@@ -49,11 +43,6 @@
   --m-selected: #ffe2d9;
   --m-online: #187665;
   --m-ink: white;
-  --m-owner: #7853b3;
-  --m-admin: #a52752;
-  --m-op: #a33f18;
-  --m-half: #006d71;
-  --m-voice: #336c26;
   --m-rail: #eee9ee;
 }
 :root[data-style="modern-fluent"][data-auto-scheme] #app .messages-log {

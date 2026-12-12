@@ -4,6 +4,19 @@ All notable changes to Ferric are documented in this file.
 
 ## [Unreleased]
 
+## [0.2.9] - 2026-12-12
+
+### Added
+- **Avatars & Monograms**: Replaced pixel robot fallbacks with Discord-style colored initials monograms, added local avatar upload + interactive crop modal, and added independent **Show avatars in nick list** and **Show avatars in chat** toggles in **Options → Display**.
+- **Custom Server Abbreviations**: Right-clicking a server icon without a custom image in the Modern rail lets you set or reset a custom 2–3 character abbreviation.
+- **Optional Unread Counters**: Added **Show unread counter on server icons** and **Show unread counter in channel list** toggles under **Options → Display**.
+
+### Fixed
+- **Server Manager duplicate ZNC handling**: Copying, editing, reordering, or deleting servers that share the same host, port, and ident now keeps each server's individual network name, startup flag, and order intact across UI, SQLite store, and startup entries.
+- **Prefix nick colors in Modern**: Restored configured Address Book / rank prefix colors (`~`, `&`, `@`, `%`, `+`) in Modern nicklists and chat rows.
+- **Disabled active server view**: Turning off the active server in Server Manager now switches cleanly to an enabled server instead of leaving the sidebar stuck in All Networks view.
+- **Modern UI hot-path performance**: Reused `#m-rail` DOM/image nodes across unread ticks, removed per-render layout reads in skyline drawing and unnecessary `JSON.stringify` / `listedBuffers` passes, delegated `.monitor-nick` double-click handling, guarded typing indicator DOM writes, and skipped chat cache clears on metadata avatar updates when chat avatars are off.
+
 ## [0.2.8] - 2026-12-12
 
 ### Performance
