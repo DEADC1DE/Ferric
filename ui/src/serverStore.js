@@ -9,14 +9,18 @@ export async function unlockServers(invoke) {
   const status = await invoke("server_store_status");
   if (!status.locked) return true;
   let question = t("master.unlock");
+  const checkbox = status.login_unlock === "linux" ? t("master.keyring")
+    : status.login_unlock === "windows" ? t("master.remember") : "";
   for (;;) {
-    const master = await askText(question, { secret: true });
-    if (master === null) return false;
+    const answer = await askText(question, { secret: true, checkbox });
+    if (answer === null) return false;
+    const master = checkbox ? answer.value : answer;
+    const remember = checkbox ? answer.checked : false;
     try {
-      await invoke("unlock_server_store", { master });
+      await invoke("unlock_server_store", { master, remember });
       return true;
-    } catch {
-      question = t("master.wrong");
+    } catch (error) {
+      question = t(String(error) === "REMEMBER_FAILED" ? "master.rememberFailed" : "master.wrong");
     }
   }
 }
