@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 use std::collections::hash_map::DefaultHasher;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::hash::{Hash, Hasher};
 use crate::connection::event::IrcEvent;
 use crate::protocol::{IrcMessage, StyledSpan};
@@ -104,8 +104,8 @@ pub struct BufferState {
     pub topic: Option<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub users: BTreeMap<String, ChannelUser>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub messages: Vec<ChatMessage>,
+    #[serde(default, skip_serializing_if = "VecDeque::is_empty")]
+    pub messages: VecDeque<ChatMessage>,
     #[serde(default, skip_serializing_if = "is_zero_u32")]
     pub unread_count: u32,
     #[serde(default, skip_serializing_if = "is_zero_u32")]
@@ -187,7 +187,7 @@ impl BufferState {
     /// Copy for the UI: same fields, only the newest `MAX_UI_MESSAGES` messages, lists included.
     fn ui_copy(&self) -> BufferState {
         let skip = self.messages.len().saturating_sub(MAX_UI_MESSAGES);
-        self.ui_copy_with(self.messages[skip..].to_vec(), "full", true)
+        self.ui_copy_with(self.messages.range(skip..).cloned().collect(), "full", true)
     }
 
     /// Hash of the lists the UI copies. A sync sends the lists only when this changed.
@@ -222,7 +222,7 @@ impl BufferState {
             log_loaded: false,
             topic: self.topic.clone(),
             users: BTreeMap::new(),
-            messages,
+            messages: messages.into(),
             messages_mode: messages_mode.to_string(),
             lists_mode: String::from("same"),
             unread_count: self.unread_count,
@@ -259,11 +259,10 @@ impl BufferState {
 
     /// Appends a message and drops the oldest ones beyond `MAX_BUFFER_MESSAGES`.
     pub fn push_message(&mut self, message: ChatMessage) {
-        self.messages.push(message);
-        let excess = self.messages.len().saturating_sub(MAX_BUFFER_MESSAGES);
-        if excess > 0 {
-            self.messages.drain(..excess);
+        if self.messages.len() == MAX_BUFFER_MESSAGES {
+            self.messages.pop_front();
         }
+        self.messages.push_back(message);
     }
 }
 
@@ -336,7 +335,7 @@ impl NetworkState {
                 .buffers
                 .iter()
                 .filter(|(k, b)| is_query(k, b) && **k != self.active_buffer)
-                .min_by_key(|(_, b)| b.messages.last().map_or(0, |m| m.id))
+                .min_by_key(|(_, b)| b.messages.back().map_or(0, |m| m.id))
                 .map(|(k, _)| k.clone());
             match oldest {
                 Some(key) => {
@@ -669,20 +668,19 @@ impl AppState {
             let mut buffers = BTreeMap::new();
             for (name, buffer) in &net.buffers {
                 let slot = (key.clone(), name.clone());
-                let newest = buffer.messages.last().map(|m| m.id);
+                let newest = buffer.messages.back().map(|m| m.id);
                 let seen = if full { None } else { self.sent_to_ui.get(&slot).copied() };
                 let (mode, messages) = match (seen, newest) {
                     (_, None) => ("full", Vec::new()),
                     (Some(seen_id), Some(newest_id)) if seen_id == newest_id => ("same", Vec::new()),
                     (Some(seen_id), Some(_)) => match buffer.messages.iter().rposition(|m| m.id == seen_id) {
                         Some(pos) => {
-                            let fresh = &buffer.messages[pos + 1..];
-                            let skip = fresh.len().saturating_sub(UI_TAIL_MESSAGES);
-                            ("append", fresh[skip..].to_vec())
+                            let start = (pos + 1).max(buffer.messages.len().saturating_sub(UI_TAIL_MESSAGES));
+                            ("append", buffer.messages.range(start..).cloned().collect())
                         }
-                        None => ("full", buffer.messages[buffer.messages.len().saturating_sub(UI_TAIL_MESSAGES)..].to_vec()),
+                        None => ("full", buffer.messages.range(buffer.messages.len().saturating_sub(UI_TAIL_MESSAGES)..).cloned().collect()),
                     },
-                    (None, Some(_)) => ("full", buffer.messages[buffer.messages.len().saturating_sub(UI_TAIL_MESSAGES)..].to_vec()),
+                    (None, Some(_)) => ("full", buffer.messages.range(buffer.messages.len().saturating_sub(UI_TAIL_MESSAGES)..).cloned().collect()),
                 };
                 // A window's lists go to the UI whenever they change, shown or not, so a window the user
                 // opens never shows stale ones. Each sync compares against the hash last sent.
@@ -747,7 +745,7 @@ impl AppState {
         let Some(net) = self.networks.get(network) else { return Vec::new() };
         let Some(buf) = net.buffers.get(&buffer.to_lowercase()) else { return Vec::new() };
         let keep = limit.min(MAX_BUFFER_MESSAGES);
-        buf.messages[buf.messages.len().saturating_sub(keep)..].to_vec()
+        buf.messages.range(buf.messages.len().saturating_sub(keep)..).cloned().collect()
     }
 
     /// For a window whose log lines are not read back yet: whether it is a channel, and the Unix
@@ -797,10 +795,10 @@ impl AppState {
             return false;
         };
         buf.log_loaded = true;
-        lines.append(&mut buf.messages);
+        lines.extend(buf.messages.drain(..));
         let excess = lines.len().saturating_sub(MAX_BUFFER_MESSAGES);
         lines.drain(..excess);
-        buf.messages = lines;
+        buf.messages = lines.into();
         true
     }
 
@@ -865,7 +863,7 @@ impl AppState {
                 buffer.unread_count.hash(&mut h);
                 buffer.highlight_count.hash(&mut h);
                 buffer.messages.len().hash(&mut h);
-                buffer.messages.last().map(|m| m.id).hash(&mut h);
+                buffer.messages.back().map(|m| m.id).hash(&mut h);
                 // Every window's lists reach the UI when they change, so they move the revision too.
                 buffer.lists_hash().hash(&mut h);
             }
@@ -1953,7 +1951,7 @@ mod tests {
         state.handle_event(&IrcEvent::Disconnected { network: "net".into(), reason: "done".into() });
         let messages = &state.networks["net"].buffers["status"].messages;
         assert!(messages.iter().any(|message| message.text == "script output"));
-        assert!(messages.windows(2).all(|pair| pair[0].id < pair[1].id));
+        assert!(messages.iter().zip(messages.iter().skip(1)).all(|(a, b)| a.id < b.id));
     }
 
     #[test]
@@ -2043,7 +2041,7 @@ mod tests {
     }
 
     fn last_line(state: &AppState) -> &ChatMessage {
-        state.networks["net"].buffers["#chan"].messages.last().expect("a message")
+        state.networks["net"].buffers["#chan"].messages.back().expect("a message")
     }
 
     #[test]
@@ -2308,8 +2306,8 @@ mod tests {
         let snap = state.ui_snapshot();
         let sent = &snap.networks["net"].buffers["#chan"].messages;
         assert_eq!(sent.len(), MAX_UI_MESSAGES);
-        assert_eq!(sent.first().unwrap().text, format!("line {}", MAX_BUFFER_MESSAGES - MAX_UI_MESSAGES));
-        assert_eq!(sent.last().unwrap().text, format!("line {}", MAX_BUFFER_MESSAGES - 1));
+        assert_eq!(sent.front().unwrap().text, format!("line {}", MAX_BUFFER_MESSAGES - MAX_UI_MESSAGES));
+        assert_eq!(sent.back().unwrap().text, format!("line {}", MAX_BUFFER_MESSAGES - 1));
         assert_eq!(state.networks["net"].buffers["#chan"].messages.len(), MAX_BUFFER_MESSAGES);
         assert_eq!(snap.networks["net"].buffers["#chan"].name, "#chan");
     }
@@ -2337,9 +2335,9 @@ mod tests {
         }
         let messages = &state.networks["net"].buffers["#chan"].messages;
         assert_eq!(messages.len(), MAX_BUFFER_MESSAGES);
-        assert_eq!(messages.first().unwrap().text, "line 25");
-        assert_eq!(messages.last().unwrap().text, format!("line {}", total - 1));
-        assert!(messages.windows(2).all(|pair| pair[0].id < pair[1].id));
+        assert_eq!(messages.front().unwrap().text, "line 25");
+        assert_eq!(messages.back().unwrap().text, format!("line {}", total - 1));
+        assert!(messages.iter().zip(messages.iter().skip(1)).all(|(a, b)| a.id < b.id));
     }
 
     #[test]
@@ -2832,7 +2830,7 @@ mod tests {
         assert!(buffer.left);
         assert!(buffer.users.is_empty());
         assert!(buffer.messages.iter().any(|m| m.text == "before the drop"));
-        assert!(buffer.messages.last().unwrap().text.contains("invite only"));
+        assert!(buffer.messages.back().unwrap().text.contains("invite only"));
         // The UI gets the flag, and the revision moves so it redraws the list.
         let snapshot = state.ui_snapshot_delta(false);
         assert!(snapshot.networks["net"].buffers["#chan"].left);
@@ -3081,7 +3079,7 @@ mod tests {
     }
 
     fn last_text(state: &AppState, buffer: &str) -> String {
-        state.networks["net"].buffers[buffer].messages.last().map(|m| m.text.clone()).unwrap_or_default()
+        state.networks["net"].buffers[buffer].messages.back().map(|m| m.text.clone()).unwrap_or_default()
     }
 
     #[test]
@@ -3121,7 +3119,7 @@ mod tests {
         let mut state = in_channel(IrcPrefs { show_active_query: true, ..IrcPrefs::default() });
         private(&mut state, "Bob", "psst", false);
         assert!(!state.networks["net"].buffers.contains_key("bob"));
-        let line = state.networks["net"].buffers["#chan"].messages.last().unwrap();
+        let line = state.networks["net"].buffers["#chan"].messages.back().unwrap();
         assert_eq!((line.sender.as_str(), line.text.as_str()), ("Bob", "psst"));
         assert_eq!(line.event.as_ref().map(|e| e.kind.as_str()), Some("query"));
         // An open query keeps getting its messages.
@@ -3379,7 +3377,7 @@ mod ircv3_tests {
         });
         let buf = &st.networks["net"].buffers["#room"];
         assert!(buf.typing.is_empty());
-        let m = buf.messages.last().unwrap();
+        let m = buf.messages.back().unwrap();
         assert_eq!(m.msgid.as_deref(), Some("msg-1"));
         assert_eq!(m.reply_to.as_deref(), Some("msg-0"));
         assert!(m.is_bot);
@@ -3394,7 +3392,7 @@ mod ircv3_tests {
             timestamp: 25,
         });
         assert_eq!(
-            st.networks["net"].buffers["#room"].messages.last().unwrap().reactions.get("👍"),
+            st.networks["net"].buffers["#room"].messages.back().unwrap().reactions.get("👍"),
             Some(&vec!["Bob".to_string()])
         );
 

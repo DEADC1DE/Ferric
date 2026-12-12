@@ -1,6 +1,6 @@
 :root:not([data-style="modern-fluent"]) [data-menu-action="avatar"] { display:none }
-.f-avatar { width: 1.25em; height: 1.25em; border-radius: 30%; vertical-align: middle; margin-right: .38em; object-fit: cover; image-rendering: pixelated; }
-.f-avatar.photo { image-rendering: auto }
+.f-avatar { width: 1.25em; height: 1.25em; border-radius: 50%; vertical-align: middle; margin-right: .38em; object-fit: cover; }
+.f-avatar.pixel { image-rendering: pixelated }
 .nick-item .f-avatar { width: 24px; height: 24px; flex: none; margin-right: 7px; cursor: pointer; }
 .nick-item .f-avatar:hover { outline: 2px solid var(--accent) }
 .avatar-dialog {
@@ -12,8 +12,10 @@
 .avatar-dialog::backdrop { background: #07091588 }
 .avatar-dialog form { display: grid; gap: 12px }
 .avatar-dialog .av-head, .avatar-dialog .av-url, .avatar-dialog .av-footer { display: flex; align-items: center; gap: 9px }
-.avatar-dialog .av-head img { width: 52px; height: 52px; border-radius: 14px; object-fit: cover; image-rendering: pixelated }
-.avatar-dialog .av-head div { overflow-wrap: anywhere }
+.avatar-dialog .av-head img { width: 52px; height: 52px; border-radius: 50%; object-fit: cover; flex: none }
+.avatar-dialog .av-head img.pixel { image-rendering: pixelated }
+.avatar-dialog .av-head div { overflow-wrap: anywhere; flex: 1; min-width: 0 }
+.avatar-dialog .av-head [data-upload] { flex: none }
 .avatar-dialog p { margin: 4px 0 0; color: var(--muted); font-size: 13px; line-height: 1.4 }
 .avatar-dialog .av-grid { display:grid; grid-template-columns: repeat(10,minmax(0,1fr)); gap: 4px; padding: 4px; overflow-y:auto; max-height:min(38vh, 302px) }
 .avatar-dialog .av-grid button { background: none; border: 0; padding: 2px; cursor: pointer; border-radius: 9px }

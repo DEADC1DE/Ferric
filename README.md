@@ -1,99 +1,93 @@
-<div align="center">
+<p align="center">
+  <img src="assets/screenshots/ferric-skyline.png" width="100%" alt="Ferric — a pixel skyline at sunset">
+</p>
 
-# Ferric
+<h1 align="center">IRC for people who never /quit</h1>
 
-**A fast, native IRC client with a classic feel, a modern look, built-in FiSH encryption and scripting.**
+<p align="center">
+  Ferric brings your networks, FiSH keys and scripts together in one desktop client for <strong>Windows and Linux</strong>.<br>
+  <strong><a href="https://github.com/DEADC1DE/Ferric/releases">Download Ferric</a></strong> &nbsp; · &nbsp;
+  <a href="#quick-start">Quick start</a> &nbsp; · &nbsp;
+  <a href="#build-from-source">Build from source</a> &nbsp; · &nbsp;
+  <a href="CHANGELOG.md">Changelog</a>
+</p>
 
-Rust core · Tauri 2 shell · Windows and Linux
+![Modern Fluent in dark mode with three networks, a channel skyline, unread messages and a nick list grouped by IRC rank](assets/screenshots/workspace.png)
 
-![Rust](https://img.shields.io/badge/Rust-2021%20edition-orange?logo=rust)
-![Tauri](https://img.shields.io/badge/Tauri-2-24C8DB?logo=tauri&logoColor=white)
-![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux-blue)
-![Version](https://img.shields.io/badge/version-0.2.5-8A2BE2)
-![License](https://img.shields.io/badge/license-MIT-green)
-![Status](https://img.shields.io/badge/status-early%20development-yellow)
+**Modern Fluent** · New in [v0.2.8](CHANGELOG.md). Pick a skyline for each channel or switch to compact mode. The screenshots use fictional networks, nicks and conversations.
 
-[Features](#features) · [Scripting](#scripting) · [Quick start](#quick-start) · [Configuration](#configuration) · [Security](#security) · [How it fits together](#how-it-fits-together) · [License](#license)
+## Three networks. One ping with your name on it.
 
-<br>
+You’re halfway up the scrollback in `#pixel-jam` when a friend sends you a private message on another network. The red badge tells you where. Finish reading first. Ferric keeps your place as new lines arrive.
 
-<img src="assets/screenshots/main-dark.png" alt="Ferric in Fluent Dark: server tree, chat with IRC colors, nick list with channel modes, RSS ticker" width="100%">
+- **Jump straight to a conversation.** Type part of a nick or channel name in **Quick switch**, or open **Unread** to see what happened while you were away.
+- **Spot an op at a glance.** The nick list groups people by rank and keeps the familiar `~ & @ % +` prefixes. Double-click a nick to start a query.
+- **Find that one line.** Press **Ctrl+F**, type the fragment you remember and hit **F3** to step through matches.
 
-<table>
-  <tr>
-    <td width="50%"><img src="assets/screenshots/main-light.png" alt="Ferric in Fluent Light"></td>
-    <td width="50%"><img src="assets/screenshots/classic-dark.png" alt="Ferric in Classic Dark"></td>
-  </tr>
-  <tr>
-    <td align="center"><sub><b>Fluent Light</b> · modern and layered</sub></td>
-    <td align="center"><sub><b>Classic Dark</b> · the traditional IRC look</sub></td>
-  </tr>
-</table>
+## Same channel, different moods
 
-<sub>Screenshots use demo data only: fake nicks, demo headlines and the reserved domain <code>example.invalid</code>.</sub>
-
-</div>
-
----
-
-## Why Ferric
-
-- **Your setup, imported once.** Drop your `connectd.mrc` into `Scripts` and keep your `blow.ini`: Ferric moves servers and FiSH keys into its own database, CBC and ECB modes included, and deletes the plain-text files.
-- **Passwords under lock, if you want.** Set a master password and server passwords are stored encrypted; leave it unset and they are stored as they are. Your choice, on Windows and Linux alike.
-- **Encrypted by key.** Messages to a target with a stored FiSH key go out encrypted (ECB or CBC); incoming ones are decrypted. DH1080 key exchange for queries.
-- **Three styles.** Modern Fluent, Fluent and Classic each support dark and light themes or follow the system.
-- **Avatars in Modern Fluent.** Open **Tools → My avatar…** for your network or click a picture in the nick list to customize that nick locally. Choose from 100 pixel avatars or load a public HTTPS PNG or JPEG. **Automatic** clears the local choice. Nicknames can change owners, so pictures are no proof of identity.
-  - Without IRCv3 Metadata, choices stay on this device. On compatible networks you can opt in to sharing your own avatar per network. Ferric sends a small GIF data URL or your chosen HTTPS URL. Other clients may not display embedded images.
-  - External images load only on request in the desktop app. The image host sees your IP. Direct loading is disabled with an IRC proxy. Images must be at most 1 MiB and 2048 × 2048 pixels.
-- **Classic habits.** Right-click menus, nick colors by channel mode, a tree of options, Tab completion for nicks, and the shortcuts you know: **Alt+O** for Options, **Alt+R** for the Scripts Editor.
-- **Scripts that do real work.** `.mrc` scripts with aliases, events, timers, menus, custom `@windows` and text files, or `.py` Python scripts.
-- **Native core.** Connections, IRC parsing, TLS, FiSH, and config handling are plain Rust in the `ferric-core` crate. The interface is a light Vite app, no heavy framework.
+Give each channel its own pixel skyline in **Modern Fluent**. Prefer more lines on screen? Switch to compact mode, or bring back the server tree with **Fluent** or **Classic**.
 
 <table>
-  <tr>
-    <td width="50%"><img src="assets/screenshots/nick-menu.png" alt="Right-click menu on a nick: Infos, Status, Kicks and bans, Ignore, Invite, CTCP, FiSH, Fun"></td>
-    <td width="50%"><img src="assets/screenshots/options.png" alt="Options dialog on the Themes page: Fluent Dark, Fluent Light, Classic Dark, Classic Light"></td>
-  </tr>
-  <tr>
-    <td align="center"><sub>Context menus for nicks, channels, queries and the status window</sub></td>
-    <td align="center"><sub>Options with a category tree and the Theme Switcher (Alt+O)</sub></td>
-  </tr>
-  <tr>
-    <td width="50%"><img src="assets/screenshots/script-editor.png" alt="Scripts Editor with a script list, line numbers, folding and syntax colors"></td>
-    <td width="50%"><img src="assets/screenshots/channel-central.png" alt="Channel Central with the tabs Topic, Channel modes, Bans, Excepts and Invites"></td>
-  </tr>
-  <tr>
-    <td align="center"><sub>Scripts Editor with syntax check, folding and completion (Alt+R)</sub></td>
-    <td align="center"><sub>Channel Central: topic, modes and lists (double-click the topic bar)</sub></td>
-  </tr>
+<tr>
+<td width="50%"><img src="assets/screenshots/fluent-day.png" alt="Fluent Light with a network tree and a white chat background"></td>
+<td width="50%"><img src="assets/screenshots/classic-night.png" alt="Classic Dark with compact IRC lines and a black chat background"></td>
+</tr>
+<tr>
+<td align="center"><b>Fluent Light</b></td>
+<td align="center"><b>Classic Dark</b></td>
+</tr>
 </table>
 
-<div align="center">
-  <img src="assets/screenshots/fish-menu.png" alt="FiSH menubar menu: Show key, Set new key, Set new key (UTF-8), Remove key, plain-prefix, Auto-KeyXchange, Local IP and Misc config" width="85%">
-  <br>
-  <sub><b>FiSH menu</b> · per-target keys, plain-prefix (<code>+p </code>), DH1080 Auto-KeyXchange, Local IP and encryption switches</sub>
-</div>
+Press **Alt+O** and open **Themes** to pick a layout and choose light, dark or system colors. Use **Alt+K** to fine-tune the chat palette.
+
+## Quick start
+
+**Already have servers and FiSH keys?** Back up `connectd.mrc` and `blow.ini` before your first launch. Ferric [imports them automatically](#configuration) and removes the originals after a successful import.
+
+1. **Get Ferric.** Choose the Windows x64 ZIP or Linux x64 tar.gz from [Releases](https://github.com/DEADC1DE/Ferric/releases). Extract it into a writable folder and run `ferric-app.exe` or `./ferric-app`.
+2. **Pick a nick.** Open **Tools → Server manager**, enter the server address, TLS port and your nickname, then check the [certificate settings](#security) before connecting.
+3. **Join your first channel.** Type `/join #channel`, replacing `#channel` with its name. To address someone, type the first few letters of their nick and press **Tab**.
 
 ## Features
 
-| Area | What you get |
-|---|---|
-| **IRC** | Multiple networks, channels, private conversations, nick lists, unread counts, and highlights. IRC color and formatting codes (bold, underline, colors) are rendered; ANSI color sequences are converted to IRC colors, also in decrypted FiSH text. |
-| **Chat input** | **Tab** completes nicks of the active window. **Ctrl+B**, **Ctrl+U**, **Ctrl+I** and **Ctrl+O** insert formatting codes; **Ctrl+K** opens the color index. Selecting chat text copies it right away; hold **Ctrl** to keep the IRC formatting. |
-| **Themes** | **Options → Themes**: Fluent Dark, Fluent Light, Classic Dark, and Classic Light, or follow the system's dark mode. The chat colors follow the theme until you pick a color scheme in **Colors…** (Alt+K). |
-| **Channel Central** | Double-click the topic bar or an empty part of the chat: topic with history, channel modes, and the ban, exception and invite lists. |
-| **TLS** | Options → Connect: **Allow self-signed certificates** (on by default) and **Reject invalid certificates** (off by default; it also refuses self-signed ones). A self-signed certificate is trusted on the first connect and its fingerprint is stored. Later connects are refused if the certificate changed. See [Security](#security). |
-| **FiSH** | ECB by default; keys with a `cbc:` prefix send in CBC. Incoming CBC messages (`+OK *` / `mcps *`) and encrypted channel topics (`TOPIC` / `332`) are decrypted automatically when a key is set. Key exchange via DH1080 for private queries, with optional per-query CBC key exchange. Use the **FiSH** menubar menu, channel/query/nick context menus, **Tools → FiSH key manager…**, or `/fish`, `/keys`, and `/delkey` to manage keys, `+p ` plain-prefix, `Auto-KeyXchange`, `Local IP`, and encryption switches (`Encrypt outgoing`, `NOTICE`, `ACTION`, `TOPIC`, `Process incoming`). The key manager filters by CBC/ECB and imports any `blow.ini` with **Import blow.ini…**. |
-| **Context menus** | Right-click menus for the sidebar, the status window, channels, queries, the nick list, chat senders, and the menu bar. |
-| **Nick colors** | Nick list and chat names follow the channel mode (`~`, `&`, `@`, `%`, `+`), first match wins. |
-| **Queries** | Double-click a nick or use `/query <nick> [message]` to open a private conversation. `/close` or the close button ends it. |
-| **Options** | **Alt+O** opens the Options dialog with a category tree, among them Display, Mouse, Logging, Identd, and Proxy. The Proxy page supports SOCKS4, SOCKS5, and HTTP CONNECT. |
-| **Scripts Editor** | **Alt+R** opens an editor for `.mrc` and `.py` files in the `Scripts` folder: syntax colours, a syntax check that marks the lines (`F8` goes to the next problem), completion, search and replace (`Ctrl+F`), and folding. Saving makes a backup and detects external changes. Scripts you load are loaded again at the next start (listed in `loaded-scripts.txt` in the `Scripts` folder). The `.mrc` interpreter runs a subset of aliases and events; not every command is supported. The `.mrc` check reports what keeps a script from loading; a `.py` script is compiled by the Python that runs it. |
-| **Python scripts** | `.py` scripts run in a Python runtime. Ferric uses a `python` folder next to `ferric-app.exe` if it exists, otherwise the Python found on your `PATH`. |
-| **Server manager** | **Tools → Server manager…** is the one place for your servers: add, edit, reorder, name, enable, disable, or delete them. **Master password…** sets, changes, or removes the master password. A save is refused when the list changed since it was opened. |
-| **RSS ticker** | Optional headline ticker in the toolbar: a fixed set of headlines (default, three at a time) or a scrolling ticker. Feeds go through your proxy settings. |
-| **Languages** | English and German built in; English is the default. **Options → Display → Language** picks a language or **System default**, imports a language file (JSON) after checking it, exports an English template for translators, and removes an imported language. The picker shows how much of each language is translated; missing texts fall back to English. |
-| **Interface** | Per-area fonts (**View → Font…**), an optional nick list, a Switchbar toggle, a virtualized message log with automatic log reload on open, a notes window, and minimize to tray. |
+| What you’re doing | How Ferric helps |
+| --- | --- |
+| Catching up after a disconnect | Ask for the last 50 lines with `/history 50`. If you use a bouncer, replay a buffer or reattach a channel in **Tools → ZNC Control Center**. |
+| Following a fast conversation | Reply directly to a line, react with an emoji or use `/monitor +nick` to see when a friend comes online. |
+| Running a channel | Double-click the topic bar to open **Channel Central**. Revisit old topics, change modes and manage bans, exceptions and invites. |
+| Bringing your FiSH keys along | Import `blow.ini` in **Tools → FiSH key manager**. Keep ECB and CBC keys side by side or exchange a new key over DH1080 in a query. |
+| Shortening a daily routine | Turn a sequence of commands into an alias, add a right-click action or write a Python script in the [Scripts Editor](#scripting). |
+| Administering UnrealIRCd | Open **Tools → UnrealIRCd Admin** to inspect users, channels and server bans with your JSON-RPC endpoint and admin credentials. |
+| Using your own language | Start with English or German. Export a translation template from **Options → Display → Language** to add another language. |
+
+IRCv3 features such as history, replies and reactions depend on support from your network and the clients involved.
+
+<details>
+<summary><b>Avatars and network icons in Modern Fluent</b></summary>
+
+The colored initials in the screenshot come from each nick. They work even on a plain IRC server. Pick your own picture in **Tools → My avatar**, click someone’s initials to choose a local image for them, or right-click a network icon to change it.
+
+On networks that offer IRCv3 Metadata, you can opt in to sharing a preset or a public HTTPS image URL for that network. Local file uploads stay on your device. Other clients decide what to display. A nickname or picture does not establish identity.
+
+Remote pictures load only when you request a preview. The image host sees your IP address. Ferric disables direct previews when an IRC proxy is configured. Remote images must be PNG or JPEG, at most 1 MiB and 2048 × 2048 pixels.
+
+</details>
+
+<details>
+<summary><b>Keyboard shortcuts and everyday tools</b></summary>
+
+| Shortcut | Action |
+| --- | --- |
+| **Alt+O** / **Alt+K** / **Alt+B** | Options / Colors / Address Book |
+| **Alt+M** / **Alt+R** | Toggle the menu bar / Open the Scripts Editor |
+| **Ctrl+B** / **Ctrl+I** / **Ctrl+U** | Bold / italic / underline |
+| **Ctrl+K** / **Ctrl+O** | Pick an IRC color / reset formatting |
+| **Ctrl+F** / **F3** | Search / next match |
+
+Select text to copy it. Hold **Ctrl** while selecting to preserve IRC formatting. **View** controls fonts, the nick list and the switchbar. Options include log reload, an RSS ticker, tray behavior and SOCKS4, SOCKS5 or HTTP CONNECT proxies.
+
+</details>
 
 <details>
 <summary><b>Commands</b></summary>
@@ -113,15 +107,28 @@ Rust core · Tauri 2 shell · Windows and Linux
 | `/fish [target] key` (`/key`, `/keys`, `/blowfish`) | Store a FiSH key. Without arguments, opens the key manager. |
 | `/delkey [target]` | Delete a FiSH key. |
 
-Any other line that starts with `/` is sent to the server as a raw IRC command.
+Unknown slash commands may be forwarded to the server. Keep passwords and keys out of raw commands.
 
 </details>
 
----
-
 ## Scripting
 
-Ferric runs `.mrc` scripts in its own Rust interpreter and `.py` scripts in Python. Load them with **Alt+R** or `/scriptload`; loaded scripts come back at the next start.
+What time was the pixel jam again? Turn the channel topic from the screenshot into a one-word command.
+
+Press **Alt+R** to open the Scripts Editor. Save this as `jam.mrc` in the `Scripts` folder, load it and type `/jam` in a connected window. Only you see the reminder.
+
+```text
+alias jam {
+  echo -a Pixel jam at 20:00 UTC. 64 x 64 pixels. Bring eight colors.
+}
+```
+
+Ferric interprets a subset of `.mrc` in Rust. For `.py` files it looks for Python beside the executable in a `python` folder, then on your `PATH`. The editor includes completion, folding, search and syntax checks. Press **F8** to jump to the next problem.
+
+Only load scripts you trust. They can access files under your account, and loaded scripts can run again at startup. The `-c`, `-s` and `-a` modes of `/play` can execute file contents as commands.
+
+<details>
+<summary><b>Script language reference</b></summary>
 
 | Area | What a `.mrc` script can use |
 |---|---|
@@ -130,24 +137,88 @@ Ferric runs `.mrc` scripts in its own Rust interpreter and `.py` scripts in Pyth
 | **Timers** | `/timer` with names, repetitions, intervals in seconds or milliseconds, and offline timers (`-o`). |
 | **Custom windows** | `/window` (`-c` to close, `-h` hidden), `/aline`, `echo @window`, `/clearall`, `$window`, and `$line`. A shown window appears in the server tree. |
 | **Files** | `/write` (`-c -i -d -a -l -s -w`), `/remove`, `/loadbuf`, `$read` with `$readn`, `$readini`, `$isfile`, and `$envvar`. |
-| **Play text files** | `/play [-aescpbnx q# m# f# rl# t#] [alias] [target|stop] <file> [delay]`. It queues a text file and plays it line by line to a channel or a nick, one request after the other (default delay 1000 ms; a blank line is a pause). `/play` with no parameters, or `/playctrl`, opens **Play Central** with the queue (Pause, Up, Down, Add, Stop, and `+`/`-` for the delay) and the **Add Play** dialog. Switches: `-n` notice, `-c` lines are commands, `-s` commands in the status window (works offline), `-a <alias>` lines go to `alias <target> <line>`, `-e` echo, `-p` priority, `-b` clipboard, `-r` random line, `-l#` only line #, `-f#` from line #, `-t<topic>` lines under `[topic]`, `-x` first line is text; `-q#` and `-m#` are read and ignored. `/play stop` clears the queue. Not supported: `=nick` (DCC chat) and `@windows` as targets. `$pnick` works in command lines. |
-| **Filter** | `/filter` from a window (channel, query, status or `@window`) or a file, to a window, a file, or an alias (`-k`); `-x` excludes matches. |
+| **Play text files** | `/play [-aescpbnx q# m# f# rl# t#] [alias] [target\|stop] <file> [delay]`. It queues a text file and plays it line by line to a channel or a nick, one request after the other (default delay 1000 ms. A blank line is a pause). `/play` with no parameters, or `/playctrl`, opens **Play Central** with the queue (Pause, Up, Down, Add, Stop, and `+`/`-` for the delay) and the **Add Play** dialog. Switches: `-n` notice, `-c` lines are commands, `-s` commands in the status window (works offline), `-a <alias>` lines go to `alias <target> <line>`, `-e` echo, `-p` priority, `-b` clipboard, `-r` random line, `-l#` only line #, `-f#` from line #, `-t<topic>` lines under `[topic]`, `-x` first line is text. `-q#` and `-m#` are read and ignored. `/play stop` clears the queue. Not supported: `=nick` (DCC chat) and `@windows` as targets. `$pnick` works in command lines. |
+| **Filter** | `/filter` from a window (channel, query, status or `@window`) or a file, to a window, a file, or an alias (`-k`). `-x` excludes matches. |
 | **Data** | Hash tables (`hmake`, `hadd`, `$hget`, …), regular expressions (`$regex`, `$regsub`, …), tokens, text, math, and time identifiers. |
 
-Anything the interpreter does not know stops the script with a clear message in the status window, instead of guessing. DLL calls are not supported.
+</details>
 
-> [!NOTE]
-> Like any script host, `/write`, `/remove` and `$read` work on any path your user account can reach. Only load scripts you trust.
-> `/play -c`, `-s` and `-a` run the lines of the file as commands. Play only files you trust.
+## Security
 
----
+- **Connection.** Use TLS before sending credentials. Ferric defaults to trusting the first certificate it sees and pinning its fingerprint. For public servers, enable **Reject invalid certificates** under **Options → Connect** before connecting. For a manually pinned server, verify the SHA-256 fingerprint with its operator through a separate channel.
+- **Messages.** FiSH encrypts messages for targets with a configured key when outgoing encryption is enabled. Check the FiSH indicator and confirm key changes with the other person. By default, `+p` followed by a space sends plaintext. Notices, actions and topics have separate encryption settings. FiSH does not hide channel membership or protect local chat logs.
+- **Local storage.** Set a master password to encrypt saved server passwords and FiSH keys. Without one, Ferric stores them in plaintext. Keep the database, logs, scripts and configuration files private.
+- **Administration.** For remote UnrealIRCd administration, use HTTPS with certificate checking enabled. Keep the option to allow self-signed certificates off for public endpoints.
 
-## Quick start
+## Configuration
 
-> [!TIP]
-> Ready-made builds for Windows (MSI installer, `setup.exe`, and `.zip`) and Linux (`.tar.gz`) are attached to tagged releases, and **File → Check for updates…** checks for newer versions. Build from source as below if you want the latest `main`.
+Ferric normally creates `Scripts/ferric.db` beside the application. This SQLite database holds the server list, connection order, passwords and FiSH keys. **Tools → Server manager → Master password** controls encryption.
+
+**Automatic unlock** is optional. Windows uses DPAPI for your account. Linux uses an unlocked Secret Service keyring. Keep your master password for other devices or a locked keyring. Programs with access to your unlocked account may also be able to unlock the database.
+
+<details>
+<summary><b>Passwords, storage paths and importing an existing setup</b></summary>
+
+An old `blow.ini` is looked up in these places, in this order, and the first match is imported:
+
+1. The folder in the `FERRIC_CONFIG_DIR` environment variable, if set.
+2. The Ferric project folder: the folder of `ferric-app.exe`, or two levels up when the executable runs from `target\release` (the repository root).
+3. Your user account’s app configuration folder.
+
+Ferric never searches the working directory or parent folders. `ferric.db` is created in `Scripts\` of the project folder on the first start.
+
+Imported languages live in the `languages` folder next to `ferric-app.exe`, one `<code>.json` file each.
+
+Next to `ferric.db` Ferric keeps two small files: `ferric-tls-pins.txt` (pinned certificate fingerprints) and `loaded-scripts.txt` (scripts to load at start).
+
+### Passwords, FiSH keys and the master password
+
+| | Without a master password | With a master password |
+|---|---|---|
+| Storage | Server passwords and FiSH keys are stored in `ferric.db` as they are. | Each server password and FiSH key is encrypted with AES-256-GCM. Ferric derives the key with Argon2id. |
+| Start | Nothing to type. | Enter the master password at startup or opt into automatic unlock. |
+| Forgotten | — | **Forgot master password…** in the Server manager removes it together with the stored server passwords and FiSH keys. The servers stay. Enter their passwords and keys again. |
+
+Set, change, or remove it in **Tools → Server manager… → Master password…**. Removing it decrypts the passwords and keys and stores them as they are again.
+
+Choose **Disable automatic unlock** in Server manager to remove the wrapped key for this platform. Changing or resetting the master password clears both platforms’ saved unlock settings.
+
+### Moving from connectd.mrc
+
+Put a `connectd.mrc` into the `Scripts` folder and start Ferric or open the Server manager. Every `server -m` line is imported into `ferric.db`, with the order and names from an old `ferric-servers.txt`. When all lines are in the database, `connectd.mrc` and `ferric-servers.txt` are deleted. Servers that are in the list already are skipped.
+
+### Moving from blow.ini
+
+Ferric's own `blow.ini` (found as described above) is imported on the next start or when the FiSH key manager opens: new keys go into `ferric.db`, and the file is deleted once every key of it is stored. A key marked as CBC, with a `cbc:` prefix or a `cbc=1` line, stays CBC.
+
+To bring in keys from another `blow.ini`, use **Import blow.ini…** in the FiSH key manager. It first shows how many keys are new, already stored, or different, and how many are CBC and ECB. You then choose whether differing keys replace the stored ones and whether the file is deleted afterwards.
+
+> These files can hold passwords and keys. Keep them out of the repository and never share them.
+
+### Example files
+
+The `examples` folder has templates for both files. Copy them to the locations above and remove the `.example` ending. Ferric imports them on the next start.
+
+- `examples\connectd.mrc.example` becomes `Scripts\connectd.mrc`
+- `examples\blow.ini.example` becomes `blow.ini`
+
+Then edit the copies with your own servers and keys.
+
+</details>
+
+## Build from source
+
+Run these commands from the repository root with Rust stable, Node.js and npm installed.
 
 ### Windows
+
+```powershell
+.\build-exe.ps1 -Check
+.\build-exe.ps1 -Run
+```
+
+<details>
+<summary><b>Windows prerequisites and build flags</b></summary>
 
 Prerequisites (check them with `.\build-exe.ps1 -Check`):
 - **Node.js & npm**: `winget install OpenJS.NodeJS.LTS`
@@ -170,10 +241,20 @@ More options:
 .\build-exe.ps1 -Run                 # start Ferric directly after a successful build
 ```
 
+</details>
+
 ### Linux
 
+```bash
+chmod +x build-linux.sh
+./build-linux.sh --run
+```
+
+<details>
+<summary><b>Linux packages and build flags</b></summary>
+
 Prerequisites: **Rust and Cargo**, **Node.js and npm**, and the Tauri development libraries:
-- **Debian/Ubuntu**: `sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev pkg-config build-essential`
+- **Debian/Ubuntu**: `sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev pkg-config build-essential libxdo-dev`
 - **Fedora**: `sudo dnf install -y webkit2gtk4.1-devel libappindicator-gtk3-devel librsvg2-devel openssl-devel`
 - **Arch**: `sudo pacman -S --needed webkit2gtk-4.1 libayatana-appindicator librsvg openssl`
 
@@ -192,12 +273,14 @@ More options:
 ./build-linux.sh --run               # start Ferric directly after a successful build
 ```
 
+</details>
+
 <details>
 <summary><b>Manual build and core tests</b></summary>
 
 ```bash
 cd ui
-npm ci
+npm ci --workspaces=false
 npm run build
 cd ..
 cargo build --release -p ferric-app
@@ -214,11 +297,11 @@ cargo test -p ferric-core
 <details>
 <summary><b>Try the interface without a backend</b></summary>
 
-The interface starts in a demo mode when it runs in a normal browser instead of the app shell. It shows the screenshots' fake conversation and needs no server:
+The interface starts in a demo mode when it runs in a normal browser instead of the app shell. It uses a built-in sample conversation and needs no IRC server.
 
 ```bash
 cd ui
-npm ci
+npm ci --workspaces=false
 npm run dev
 ```
 
@@ -226,77 +309,12 @@ Then open the address Vite prints. Connecting, scripts and the key manager need 
 
 </details>
 
----
-
-## Configuration
-
-Ferric keeps your servers and FiSH keys in one file:
-
-| File | Contents |
-|---|---|
-| `Scripts\ferric.db` | Servers, order, network names, start flags, server passwords, and FiSH keys. A SQLite database, written by the Server manager and the FiSH key manager. |
-
-`ferric.db` sits next to where `connectd.mrc` used to be. An old `blow.ini` is looked up in these places, in this order, and the first match is imported:
-
-1. The folder in the `FERRIC_CONFIG_DIR` environment variable, if set.
-2. The Ferric project folder: the folder of `ferric-app.exe`, or two levels up when the executable runs from `target\release` (the repository root).
-3. The app configuration folder of your Windows user account.
-
-Ferric never searches the working directory or parent folders. `ferric.db` is created in `Scripts\` of the project folder on the first start.
-
-Imported languages live in the `languages` folder next to `ferric-app.exe`, one `<code>.json` file each.
-
-Next to `ferric.db` Ferric keeps two small files: `ferric-tls-pins.txt` (pinned certificate fingerprints) and `loaded-scripts.txt` (scripts to load at start).
-
-### Passwords, FiSH keys and the master password
-
-| | Without a master password | With a master password |
-|---|---|---|
-| Storage | Server passwords and FiSH keys are stored in `ferric.db` as they are. | Each server password and FiSH key is encrypted with AES-256-GCM. The key is derived from your master password with Argon2id and stays in memory unless you opt into automatic unlock. |
-| Start | Nothing to type. | Ferric asks for the master password before it connects or opens the Server manager or the FiSH key manager. |
-| Forgotten | — | **Forgot master password…** in the Server manager removes it together with the stored server passwords and FiSH keys. The servers stay; enter their passwords and keys again. |
-
-Set, change, or remove it in **Tools → Server manager… → Master password…**. Removing it decrypts the passwords and keys and stores them as they are again.
-
-**Automatic unlock** is optional. Tick the checkbox when entering your master password. Windows protects the derived key with user-scoped DPAPI. Linux uses an unlocked Secret Service keyring to protect it. Keep your master password for other devices or a locked or unavailable keyring. Programs with access to your unlocked account and keyring may also unlock the database.
-
-Choose **Disable automatic unlock** in Server manager to remove the wrapped key for this platform. Changing or resetting the master password clears both platforms’ saved unlock settings.
-
-### Moving from connectd.mrc
-
-Put a `connectd.mrc` into the `Scripts` folder and start Ferric or open the Server manager. Every `server -m` line is imported into `ferric.db`, with the order and names from an old `ferric-servers.txt`. When all lines are in the database, `connectd.mrc` and `ferric-servers.txt` are deleted, so no password stays behind in plain text. Servers that are in the list already are skipped.
-
-### Moving from blow.ini
-
-Ferric's own `blow.ini` (found as described above) is imported on the next start or when the FiSH key manager opens: new keys go into `ferric.db`, and the file is deleted once every key of it is stored. A key marked as CBC, with a `cbc:` prefix or a `cbc=1` line, stays CBC.
-
-To bring in keys from another `blow.ini`, use **Import blow.ini…** in the FiSH key manager. It first shows how many keys are new, already stored, or different, and how many are CBC and ECB. You then choose whether differing keys replace the stored ones and whether the file is deleted afterwards.
-
-> [!IMPORTANT]
-> These files can hold passwords and keys. Keep them out of the repository and never share them.
-
-### Example files
-
-The `examples` folder has templates for both files. Copy them to the locations above and remove the `.example` ending; Ferric imports them on the next start:
-
-- `examples\connectd.mrc.example` becomes `Scripts\connectd.mrc`
-- `examples\blow.ini.example` becomes `blow.ini`
-
-Then edit the copies with your own servers and keys.
-
----
-
-## Security
-
-- **Certificates.** With **Allow self-signed certificates** on, a self-signed certificate is trusted on the first connect and its fingerprint is stored in `ferric-tls-pins.txt`. If that certificate changes later, the connect is refused until you remove the old pin. With **Reject invalid certificates** on, self-signed certificates are refused.
-- **Only keyed targets are encrypted.** A message is encrypted only when a FiSH key is stored for its target; everything else is plain IRC text.
-- **A failed encryption sends nothing.** If FiSH encryption fails, Ferric reports `FiSH encryption failed; message was not sent`.
-- **Server passwords and FiSH keys.** With a master password they are encrypted in `ferric.db` (Argon2id and AES-256-GCM); without one they are stored as they are. An imported `connectd.mrc` or `blow.ini` is deleted after the import, so no key stays behind in plain text. See [Configuration](#configuration).
-- **Your files stay private.** `ferric.db` and `ferric-tls-pins.txt` are local to your machine.
-
----
-
 ## How it fits together
+
+Rust handles IRC connections, TLS, FiSH and storage. Tauri 2 connects the desktop app to a JavaScript interface built with Vite.
+
+<details>
+<summary><b>Architecture and crate responsibilities</b></summary>
 
 ```mermaid
 flowchart LR
@@ -325,25 +343,8 @@ flowchart LR
 | `crates/ferric-app` | The Tauri 2 desktop shell: finds the config files, runs the Python scripts, and exposes the core to the UI. |
 | `ui/` | The JavaScript interface, built with Vite. |
 
-### Repository map
-
-- `crates/` — `ferric-app` (Tauri shell) and `ferric-core` (protocol, TLS, parsing, FiSH).
-- `ui/` — Vite and JavaScript interface.
-- `Scripts/` — example scripts; the server list `ferric.db` is created here.
-- `examples/` — templates for the local configuration files.
-- `assets/screenshots/` — the images in this README (demo data only).
-- [`index.md`](index.md) — repository entry point.
-
----
-
-## Project status
-
-**Early development.** Features and behavior may change.
-
-- The Windows build via `build-exe.ps1` and the Linux build via `build-linux.sh` are available.
-- Display, Mouse, Logging, Identd, and Proxy pages in Options are functional.
-- The `.mrc` interpreter covers a large part of the classic script language; see [Scripting](#scripting).
+</details>
 
 ## License
 
-Ferric is released under the [MIT License](LICENSE).
+Ferric is in active development and is available under the [MIT License](LICENSE).
