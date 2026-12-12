@@ -197,8 +197,26 @@ test("Custom server icon can be set and removed via rail context menu", async ({
   await expect(firstServer.locator("svg")).toHaveCount(0);
 
   await firstServer.click({ button: "right" });
+  await expect(page.locator('#context-menu [data-rail-ctx="abbr"]')).toHaveCount(0);
   await page.locator('#context-menu [data-rail-ctx="remove"]').click();
   await expect(firstServer.locator("img.m-network-icon")).toHaveCount(0);
+});
+
+test("Server abbreviation can be set and reset via rail context menu when no icon is set", async ({ page }) => {
+  const firstServer = page.locator("#m-rail button.m-network").first();
+  await expect(firstServer).toContainText("NE");
+  await firstServer.click({ button: "right" });
+  await page.locator('#context-menu [data-rail-ctx="abbr"]').click();
+  const input = page.locator(".text-prompt-input");
+  await expect(input).toBeVisible();
+  await expect(input).toHaveValue("NE");
+  await input.fill("CZ");
+  await page.locator('.text-prompt button[type="submit"]').click();
+  await expect(firstServer).toContainText("CZ");
+
+  await firstServer.click({ button: "right" });
+  await page.locator('#context-menu [data-rail-ctx="abbr-reset"]').click();
+  await expect(firstServer).toContainText("NE");
 });
 
 test("Saving a color scheme in Modern applies chat, listbox, and editbox colors", async ({ page }) => {

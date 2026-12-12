@@ -44,7 +44,7 @@ import {
 } from "./addressBookModal.js";
 
 import { mountModern, rankLabel, rankGroup } from "./modern.js";
-import { avatarHtml, avatarEvent, editAvatar, syncAvatars } from "./avatars.js";
+import { avatarHtml, avatarVersion, avatarEvent, editAvatar, syncAvatars } from "./avatars.js";
 
 // Check if running inside Tauri
 const isTauri = window.__TAURI_INTERNALS__ !== undefined;
@@ -102,6 +102,8 @@ const VIEW_FLAG_KEYS = {
   compact: "ferric-compact",
   doNotDisturb: "ferric-do-not-disturb",
   nickColors: "ferric-nick-colors",
+  showNicklistAvatars: "ferric-nicklist-avatars",
+  showChatAvatars: "ferric-chat-avatars",
 };
 
 function readViewFlag(name, defaultOn) {
@@ -495,6 +497,8 @@ const state = {
   // Stops the attention flashing for queries.
   doNotDisturb: readViewFlag("doNotDisturb", false),
   nickColors: readViewFlag("nickColors", true),
+  showNicklistAvatars: readViewFlag("showNicklistAvatars", true),
+  showChatAvatars: readViewFlag("showChatAvatars", false),
   collapsedNets: {},
   // Query buffers that got a message while not active, keyed by "network/buffer" (lowercased).
   attention: new Set(),
@@ -1120,10 +1124,54 @@ let delegatedHandlersAttached = false;
 let staticHandlersAttached = false;
 let contextMenuInitialized = false;
 
-function refreshAvatars() {
-  rendered.nickSrc = null;
-  clearRowCaches();
-  renderSoon();
+let avatarFrame = 0;
+const changedAvatars = new Set();
+const nickRows = new Map();
+function refreshAvatars(network, nick) {
+  if (activeUiStyle !== "modern-fluent" || network !== state.active_network) return;
+  const net = state.networks[network];
+  if (!net) return;
+  const lower = nick?.toLowerCase();
+  const own = (net.current_nick || net.nick || "").toLowerCase();
+  if (lower && lower !== own && !state.showChatAvatars &&
+      (!state.showNicklistAvatars || !net.buffers[net.active_buffer]?.users?.[lower])) return;
+  // A reset or a long hidden burst needs only one refresh on return.
+  if (!lower || changedAvatars.size >= 128) {
+    changedAvatars.clear();
+    changedAvatars.add(null);
+  } else if (!changedAvatars.has(null)) changedAvatars.add(lower);
+  if (!document.hidden && !avatarFrame) avatarFrame = requestAnimationFrame(flushAvatars);
+}
+
+function flushAvatars() {
+  avatarFrame = 0;
+  if (document.hidden) return;
+  const net = state.networks[state.active_network];
+  if (net && activeUiStyle === "modern-fluent") {
+    const changed = nick => changedAvatars.has(null) || changedAvatars.has(nick?.toLowerCase());
+    if (state.showNicklistAvatars) {
+      const targets = changedAvatars.has(null) ? nickRows.keys() : changedAvatars;
+      for (const nick of targets) {
+        const el = nickRows.get(nick);
+        if (!el) continue;
+        const img = el.querySelector(".f-avatar");
+        if (img) img.outerHTML = avatarHtml(net, el.dataset.nick);
+        // Cached markup no longer describes the DOM. Keep the user-table fast path.
+        rendered.nicklist = "";
+      }
+    }
+    if (state.showChatAvatars && !state.compact) {
+      const messages = net.buffers[net.active_buffer]?.messages;
+      for (const row of logWin.rows) {
+        const sender = messages?.[row.idx]?.sender;
+        if (!sender || !changed(sender)) continue;
+        const img = row.el.querySelector(".f-avatar");
+        if (img) img.outerHTML = avatarHtml(net, sender);
+      }
+    }
+    if (changed(net.current_nick || net.nick)) renderSoon();
+  }
+  changedAvatars.clear();
 }
 
 function showAvatar(nick) {
@@ -1132,7 +1180,7 @@ function showAvatar(nick) {
   editAvatar(net, nick || net.current_nick || net.nick, invoke, () => {
     const current = state.networks[net.id];
     if (current && isTauri) syncAvatars(current, invoke);
-    refreshAvatars();
+    refreshAvatars(net.id, nick || net.current_nick || net.nick);
   }, isTauri && !proxySettings.enabled);
 }
 
@@ -1242,6 +1290,16 @@ function attachDelegatedHandlers() {
       selectNickFromClick(e);
       const input = document.getElementById("chat-input");
       if (input && !input.disabled) input.focus({ preventScroll: true });
+    });
+  }
+
+  const monitorUsers = document.getElementById("monitor-users");
+  if (monitorUsers) {
+    monitorUsers.addEventListener("dblclick", (e) => {
+      const el = e.target.closest(".monitor-nick");
+      if (!el?.dataset.nick) return;
+      const netId = el.dataset.net || state.active_network;
+      if (netId) void openQuery(netId, el.dataset.nick);
     });
   }
 }
@@ -3378,8 +3436,15 @@ function syncRowEstimate(log) {
   }
 }
 
+// Appending or scrolling reuses most message objects. The signature fields are immutable.
+const rowSignatures = new WeakMap();
 function rowSig(msg) {
-  return `${msg.id}|${msg.timestamp}|${msg.sender}|${msg.text}`;
+  let sig = rowSignatures.get(msg);
+  if (sig === undefined) {
+    sig = `${msg.id}|${msg.timestamp}|${msg.sender}|${msg.text}`;
+    rowSignatures.set(msg, sig);
+  }
+  return sig;
 }
 
 function selectedRangeTextIn(container, selRange) {
@@ -3677,23 +3742,30 @@ function updateTypingIndicator(activeBuf, ownNick) {
   if (!el) return;
   const typing = activeBuf?.typing;
   if (!typing) {
-    el.textContent = "";
+    setText(el, "");
     return;
   }
-  const now = Date.now();
-  const ownLower = (ownNick || "").toLowerCase();
-  const activeNicks = Object.entries(typing)
-    .filter(([nick, exp]) => exp > now && nick.toLowerCase() !== ownLower)
-    .map(([nick]) => nick);
-  if (activeNicks.length === 0) {
-    el.textContent = "";
-  } else if (activeNicks.length === 1) {
-    el.textContent = t("ws.typingOne", { nick: activeNicks[0] });
-  } else if (activeNicks.length === 2) {
-    el.textContent = t("ws.typingTwo", { a: activeNicks[0], b: activeNicks[1] });
-  } else {
-    el.textContent = t("ws.typingMany");
+  let now = 0;
+  let ownLower = "";
+  const activeNicks = [];
+  for (const [nick, exp] of Object.entries(typing)) {
+    if (!now) {
+      now = Date.now();
+      ownLower = (ownNick || "").toLowerCase();
+    }
+    if (exp > now && nick.toLowerCase() !== ownLower) {
+      activeNicks.push(nick);
+    }
   }
+  let next = "";
+  if (activeNicks.length === 1) {
+    next = t("ws.typingOne", { nick: activeNicks[0] });
+  } else if (activeNicks.length === 2) {
+    next = t("ws.typingTwo", { a: activeNicks[0], b: activeNicks[1] });
+  } else if (activeNicks.length > 2) {
+    next = t("ws.typingMany");
+  }
+  setText(el, next);
 }
 
 async function sendReaction(net, buf, msgid, emoji) {
@@ -3719,7 +3791,9 @@ function renderMessageRow(msg, meta) {
   const modePrefix = meta ? meta.modePrefix : (senderUser(msg.sender)?.prefix || "");
   const fmtKey = typeof appOptions !== "undefined" ? `${appOptions.timestampEvents ? 1 : 0}:${appOptions.timestampFormat}:${appOptions.prefixShowModes ? 1 : 0}:${appOptions.prefixOwnMessages === false ? 0 : 1}:${appOptions.fishMarkOut ? 1 : 0}:${appOptions.fishMarkStyle || 2}` : "";
   const reactKey = msg.reactions ? Object.entries(msg.reactions).map(([k, v]) => `${k}:${v.length}`).join(",") : "";
-  const cacheKey = `${getLanguage()}|${msg.id}|${msg.timestamp}|${msg.from_log ? 1 : 0}|${fmtKey}|${msg.sender}|${msg.is_notice ? 1 : 0}${msg.is_action ? 1 : 0}${msg.is_highlight ? 1 : 0}${msg.is_bot ? 1 : 0}|${msg.msgid || ""}|${msg.reply_to || ""}|${reactKey}|${msg.spans ? msg.spans.length : 0}|${nickColor}|${modePrefix}|${state.nickColors ? 1 : 0}|${state.networks[state.active_network]?.nick || ""}|${state.networks[state.active_network]?.active_buffer || ""}`;
+  const avatarKey = activeUiStyle === "modern-fluent" && !state.compact && state.showChatAvatars
+    ? avatarVersion(state.networks[state.active_network], msg.sender) : 0;
+  const cacheKey = `${avatarKey}|${getLanguage()}|${msg.id}|${msg.timestamp}|${msg.from_log ? 1 : 0}|${fmtKey}|${msg.sender}|${msg.is_notice ? 1 : 0}${msg.is_action ? 1 : 0}${msg.is_highlight ? 1 : 0}${msg.is_bot ? 1 : 0}|${msg.msgid || ""}|${msg.reply_to || ""}|${reactKey}|${msg.spans ? msg.spans.length : 0}|${nickColor}|${modePrefix}|${state.nickColors ? 1 : 0}|${activeUiStyle === "modern-fluent" && !state.compact && state.showChatAvatars ? 1 : 0}|${state.networks[state.active_network]?.nick || ""}|${state.networks[state.active_network]?.active_buffer || ""}`;
   const hit = rowHtmlCache.get(cacheKey);
   if (hit !== undefined) return hit;
   const html = buildMessageRow(msg, nickColor, modePrefix);
@@ -3766,16 +3840,18 @@ function buildMessageRow(msg, nickColor, modePrefix) {
     const finalNickColor = isOwn ? "var(--col-own)" : (state.nickColors ? nickColor : "var(--col-normal)");
     // Options > IRC "Prefix own messages": off, our own lines carry no nick in front.
     const hideOwnPrefix = isOwn && appOptions.prefixOwnMessages === false;
+    const chatAvatar = activeUiStyle === "modern-fluent" && !state.compact && state.showChatAvatars
+      ? avatarHtml(net, msg.sender)
+      : "";
     if (!hideOwnPrefix) {
       const name = escapeHtml(prefix) + escapeHtml(msg.sender);
       const label = activeUiStyle === "modern-fluent" && !state.compact ? name : `(${name})`;
-      lead = `<span class="msg-sender" data-nick="${escapeHtml(msg.sender)}" style="color: ${escapeHtml(finalNickColor)}">${label}</span> `;
+      lead = `${chatAvatar}<span class="msg-sender" data-nick="${escapeHtml(msg.sender)}" style="color: ${escapeHtml(finalNickColor)}">${label}</span> `;
+    } else if (chatAvatar) {
+      lead = chatAvatar;
     }
   }
 
-  if (activeUiStyle === "modern-fluent" && lead && (kind === "chat" || kind === "action")) {
-    lead = avatarHtml(net, msg.sender) + lead;
-  }
   const botBadge = msg.is_bot ? `<span class="msg-bot-badge">${escapeHtml(t("msg.botBadge"))}</span> ` : "";
   const timeSpan = time ? `<span class="msg-time">${parseIrcToHtml(time)}</span> ` : "";
   let replyQuote = "";
@@ -3811,8 +3887,8 @@ function nickItemEls() {
 }
 
 function applyNickSelection() {
-  for (const el of nickItemEls()) {
-    el.classList.toggle("is-selected", nickSelection.nicks.has((el.dataset.nick || "").toLowerCase()));
+  for (const [nick, el] of nickRows) {
+    el.classList.toggle("is-selected", nickSelection.nicks.has(nick));
   }
 }
 
@@ -3868,14 +3944,9 @@ function updateMonitorList(net) {
   sec.classList.remove("hidden");
   setText(countEl, String(online.length));
   const html = online.map((nick) =>
-    `<div class="nick-item monitor-nick" data-nick="${escapeHtml(nick)}" title="${escapeHtml(t("side.nickDblClick", { nick }))}"><span class="monitor-dot">●</span> ${escapeHtml(nick)}</div>`
+    `<div class="nick-item monitor-nick" data-net="${escapeHtml(net?.id || "")}" data-nick="${escapeHtml(nick)}" title="${escapeHtml(t("side.nickDblClick", { nick }))}"><span class="monitor-dot">●</span> ${escapeHtml(nick)}</div>`
   ).join("");
   swapHtml(listEl, "monitor", html);
-  listEl.querySelectorAll(".monitor-nick").forEach((el) => {
-    el.addEventListener("dblclick", () => {
-      if (net?.id && el.dataset.nick) void openQuery(net.id, el.dataset.nick);
-    });
-  });
 }
 
 function updateNicklist(activeBuf) {
@@ -3884,13 +3955,17 @@ function updateNicklist(activeBuf) {
   if (!nickUsersEl || !nickCountEl) return;
 
   const selectionKey = `${state.active_network || ""}/${(activeBuf?.name || "").toLowerCase()}`;
+  if (nickSelection.key === selectionKey && activeBuf?.users &&
+      rendered.nickSrc === activeBuf.users && rendered.nickNet === state.active_network && rendered.nicklist !== null) return;
   if (nickSelection.key !== selectionKey) {
     nickSelection.key = selectionKey;
     nickSelection.nicks = new Set();
     nickSelection.anchor = "";
   }
 
-  if (!activeBuf || !activeBuf.users || Object.keys(activeBuf.users).length === 0) {
+  const usersList = Object.values(activeBuf?.users || {});
+  if (!usersList.length) {
+    nickRows.clear();
     nickSelection.nicks = new Set();
     setText(nickCountEl, "0");
     rendered.nickSrc = null;
@@ -3899,14 +3974,10 @@ function updateNicklist(activeBuf) {
   }
 
   // The user table is replaced as a whole on every backend change, never edited in place.
-  if (rendered.nickSrc === activeBuf.users && rendered.nickNet === state.active_network && rendered.nicklist !== null) {
-    applyNickSelection();
-    return;
-  }
   rendered.nickSrc = activeBuf.users;
   rendered.nickNet = state.active_network;
 
-  const usersList = Object.values(activeBuf.users).sort(compareUsers);
+  usersList.sort(compareUsers);
   setText(nickCountEl, String(usersList.length));
 
   // Nicks that left the channel drop out of the selection.
@@ -3929,12 +4000,15 @@ function updateNicklist(activeBuf) {
       ? rankLabel(user.prefix, groups.get(group)) : "";
     return `${heading}
       <div class="nick-item" style="color: ${escapeHtml(color)}" data-net="${escapeHtml(state.active_network || "")}" data-nick="${escapeHtml(user.nick)}" title="${escapeHtml(t("side.nickDblClick", { nick: user.nick }))}">
-        ${activeUiStyle === "modern-fluent" ? avatarHtml(state.networks[state.active_network], user.nick) : ""}<span class="nick-prefix">${escapeHtml(user.prefix || "")}</span><span class="nick-name">${escapeHtml(user.nick)}</span>
+        ${activeUiStyle === "modern-fluent" && state.showNicklistAvatars ? avatarHtml(state.networks[state.active_network], user.nick) : ""}<span class="nick-prefix">${escapeHtml(user.prefix || "")}</span><span class="nick-name">${escapeHtml(user.nick)}</span>
       </div>
     `;
   }).join("");
 
-  swapHtml(nickUsersEl, "nicklist", html);
+  if (swapHtml(nickUsersEl, "nicklist", html)) {
+    nickRows.clear();
+    for (const el of nickItemEls()) nickRows.set(el.dataset.nick.toLowerCase(), el);
+  }
   applyNickSelection();
 }
 
@@ -7361,6 +7435,8 @@ function renderOptionsPage() {
         <label class="options-toggle"><input id="options-follow-system" type="checkbox" ${followSystemTheme ? "checked" : ""} /> ${t("opt.followWindowsDarkMode")}</label>
         <label class="options-toggle"><input id="options-dark-mode" type="checkbox" ${activeTheme === "dark" ? "checked" : ""} ${followSystemTheme ? "disabled" : ""} /> ${t("opt.darkMode")}</label>
         <label class="options-toggle"><input id="options-show-nicklist" type="checkbox" ${state.showNicklist ? "checked" : ""} /> ${t("opt.showNickList")}</label>
+        <label class="options-toggle"><input id="options-show-nicklist-avatars" type="checkbox" ${state.showNicklistAvatars ? "checked" : ""} /> ${t("opt.showNicklistAvatars")}</label>
+        <label class="options-toggle"><input id="options-show-chat-avatars" type="checkbox" ${state.showChatAvatars ? "checked" : ""} /> ${t("opt.showChatAvatars")}</label>
         <label class="options-toggle"><input id="options-show-switchbar" type="checkbox" ${state.showSwitchbar ? "checked" : ""} /> ${t("opt.showSwitchbar")}</label>
         <label class="options-toggle"><input type="checkbox" data-opt="minimizeToTray" ${p.minimizeToTray ? "checked" : ""} /> ${t("opt.minimizeToTray")}</label>
       </fieldset>
@@ -7791,6 +7867,18 @@ function renderOptionsModal() {
   });
   document.getElementById("options-show-nicklist")?.addEventListener("change", (event) => {
     state.showNicklist = event.target.checked;
+    render();
+  });
+  document.getElementById("options-show-nicklist-avatars")?.addEventListener("change", (event) => {
+    state.showNicklistAvatars = event.target.checked;
+    rendered.nickSrc = null;
+    saveViewFlag("showNicklistAvatars");
+    render();
+  });
+  document.getElementById("options-show-chat-avatars")?.addEventListener("change", (event) => {
+    state.showChatAvatars = event.target.checked;
+    clearRowCaches();
+    saveViewFlag("showChatAvatars");
     render();
   });
   document.getElementById("options-show-switchbar")?.addEventListener("change", (event) => {
@@ -8508,6 +8596,7 @@ async function initTauri() {
         document.addEventListener("visibilitychange", () => {
           noteActivity(document.hidden ? "hidden" : "visible");
           visibilitySyncGate.onVisibilityChange(document.hidden);
+          if (!document.hidden && changedAvatars.size && !avatarFrame) flushAvatars();
         });
       }
       try {
@@ -8515,7 +8604,10 @@ async function initTauri() {
           noteActivity("irc");
           const ircEvent = event.payload;
           const payload = ircEvent?.payload;
-          if (ircEvent && avatarEvent(ircEvent)) refreshAvatars();
+          if (ircEvent && avatarEvent(ircEvent)) {
+            refreshAvatars(payload.network, payload.nick || payload.old_nick);
+            if (payload.new_nick) refreshAvatars(payload.network, payload.new_nick);
+          }
           if (ircEvent?.type === "Avatar") return;
           const net = payload && state.networks[payload.network];
           if (ircEvent?.type === "Message" && typeof payload?.sender === "string" && payload.sender_host) {

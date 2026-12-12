@@ -268,6 +268,7 @@
     border-radius: 50%;
   }
   #m-rail button.m-network {
+    padding: 0 2px;
     background: color-mix(in srgb, hsl(var(--hue) 65% 58%) 23%, var(--m-rail));
     color: color-mix(in srgb, hsl(var(--hue) 80% 60%) 32%, var(--text));
   }
@@ -523,7 +524,6 @@
   }
   .nicklist-users {
     padding: 0 9px 18px;
-    scrollbar-width: thin;
   }
   .m-rank {
     padding-left: 6px;
@@ -546,8 +546,10 @@
   .nick-prefix {
     font-weight: 700;
   }
-  .nick-item.is-selected {
+  .nick-item.is-selected,
+  .nick-item.is-selected:hover {
     background: var(--m-selected);
+    color: var(--text) !important;
     box-shadow: inset 3px 0 var(--accent);
   }
   .m-art {
@@ -643,7 +645,6 @@
     background-color: var(--col-background, var(--paper));
     font: var(--font-chat, var(--font-default, var(--m-chat-size) var(--sans)));
     line-height: 1.48;
-    scrollbar-width: thin;
   }
   .msg-row {
     padding: 2px 7px;
@@ -651,7 +652,10 @@
     border-radius: 6px;
   }
   .msg-row .f-avatar {
-    display: none;
+    width: 18px;
+    height: 18px;
+    vertical-align: -4px;
+    margin-right: 6px;
   }
   .msg-row .msg-time {
     font: 400 11px var(--sans);
@@ -758,8 +762,8 @@
   }
 }
 @keyframes m-dm-pulse {
-  0%, 100% { box-shadow: 0 0 0 0 rgba(242, 63, 66, 0.55), 0 0 0 2px var(--m-rail); }
-  50% { box-shadow: 0 0 0 5px rgba(242, 63, 66, 0), 0 0 0 2px var(--m-rail); }
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.65; }
 }
 
 .crop-modal {

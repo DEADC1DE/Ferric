@@ -4,7 +4,15 @@ All notable changes to Ferric are documented in this file.
 
 ## [Unreleased]
 
+## [0.2.8] - 2026-12-12
+
+### Performance
+- Reuse unchanged nick lists and chat row signatures. Update visible avatars in batches and defer hidden-window avatar work until the window returns.
+- Keep the last 2,000 messages per buffer in a ring so appending a line no longer shifts the entire history.
+
 ### Added
+- **Automatic unlock** for the server database using Windows DPAPI or the Linux Secret Service keyring, with manual master password fallback.
+- **Avatar controls** for chat and nick lists, colored initials, local image uploads and optional sharing of presets or HTTPS URLs on IRCv3 Metadata networks.
 - **Modern Fluent workspace & avatars**: Added the `modern-fluent` workspace layout with server rail (`#m-rail`), skyline banner, nicklist rank groups, avatars (`avatars.js`/`avatar.rs`), custom server icons with interactive crop/zoom/rotate modal (`imageCropModal.js`), Discord-style pulsing red unread badges for queries, and `Modern Dark` / `Modern Light` color schemes in **Colors (`Alt+K`)**.
 
 ### Fixed

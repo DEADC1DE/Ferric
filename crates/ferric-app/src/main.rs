@@ -906,7 +906,7 @@ async fn load_connectd(
                         is_channel: false,
                         topic: Some(format!("Connecting to {}:{}...", s.host, s.port)),
                         users: BTreeMap::new(),
-                        messages: Vec::new(),
+                        messages: Default::default(),
                         unread_count: 0,
                         highlight_count: 0,
                         topic_set_by: None,
