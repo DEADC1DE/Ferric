@@ -1,0 +1,29 @@
+:root:not([data-style="modern-fluent"]) [data-menu-action="avatar"] { display:none }
+.f-avatar { width: 1.25em; height: 1.25em; border-radius: 30%; vertical-align: middle; margin-right: .38em; object-fit: cover; image-rendering: pixelated; }
+.f-avatar.photo { image-rendering: auto }
+.nick-item .f-avatar { width: 24px; height: 24px; flex: none; margin-right: 7px; cursor: pointer; }
+.nick-item .f-avatar:hover { outline: 2px solid var(--accent) }
+.avatar-dialog {
+  margin: auto; width: min(474px, 96vw); max-height: 92vh; padding: 18px; border: 1px solid var(--line);
+  color: var(--text); background: var(--paper); border-radius: 14px; font: 14px var(--sans); color-scheme: dark;
+  box-shadow: 0 15px 64px #0005;
+}
+:root[data-theme="light"] .avatar-dialog { color-scheme: light }
+.avatar-dialog::backdrop { background: #07091588 }
+.avatar-dialog form { display: grid; gap: 12px }
+.avatar-dialog .av-head, .avatar-dialog .av-url, .avatar-dialog .av-footer { display: flex; align-items: center; gap: 9px }
+.avatar-dialog .av-head img { width: 52px; height: 52px; border-radius: 14px; object-fit: cover; image-rendering: pixelated }
+.avatar-dialog .av-head div { overflow-wrap: anywhere }
+.avatar-dialog p { margin: 4px 0 0; color: var(--muted); font-size: 13px; line-height: 1.4 }
+.avatar-dialog .av-grid { display:grid; grid-template-columns: repeat(10,minmax(0,1fr)); gap: 4px; padding: 4px; overflow-y:auto; max-height:min(38vh, 302px) }
+.avatar-dialog .av-grid button { background: none; border: 0; padding: 2px; cursor: pointer; border-radius: 9px }
+.avatar-dialog .av-grid img { display:block; image-rendering: pixelated; width:100%; border-radius: 7px }
+.avatar-dialog .av-grid button:hover, .avatar-dialog .av-grid button:focus-visible { outline: 2px solid var(--muted) }
+.avatar-dialog .av-grid button[aria-pressed=true] { outline: 2px solid var(--accent) }
+.avatar-dialog .av-url input { flex:1; min-width:0; color:var(--text); background:var(--field); border:1px solid var(--line); border-radius:6px; padding:7px }
+.avatar-dialog small { line-height: 1.4; color: var(--muted) }
+.avatar-dialog [role=alert]:empty, .avatar-dialog [hidden] { display:none }
+.avatar-dialog [role=alert] { color:var(--accent) }
+.avatar-dialog [data-auto] { margin-right:auto }
+.avatar-dialog .av-footer { flex-wrap:wrap }
+@media(max-width: 430px) { .avatar-dialog .av-grid { grid-template-columns: repeat(6,minmax(0,1fr)) } }

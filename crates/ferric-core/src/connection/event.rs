@@ -178,6 +178,8 @@ pub enum IrcEvent {
         user: String,
         host: String,
     },
+    /// A subscribed user avatar, removed when the value is absent.
+    Avatar { network: String, nick: String, value: Option<String> },
     /// Active IRCv3 capabilities on the connection.
     Capabilities {
         network: String,
