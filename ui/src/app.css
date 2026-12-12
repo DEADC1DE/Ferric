@@ -203,6 +203,27 @@
   background: var(--line-dark);
 }
 
+/* All chat logs share the same scrollbar, including at the first overflow. */
+.messages-log::-webkit-scrollbar-track,
+:root:is([data-style="fluent"], [data-style="modern-fluent"]) :not(.messages-log)::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.messages-log::-webkit-scrollbar-thumb,
+:root:is([data-style="fluent"], [data-style="modern-fluent"]) :not(.messages-log)::-webkit-scrollbar-thumb {
+  background: var(--line-dark);
+  border-radius: 999px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+
+.messages-log::-webkit-scrollbar-thumb:hover,
+:root:is([data-style="fluent"], [data-style="modern-fluent"]) :not(.messages-log)::-webkit-scrollbar-thumb:hover {
+  background: var(--muted);
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+
 body {
   width: 100vw;
   height: 100vh;
@@ -3387,7 +3408,8 @@ input[type="checkbox"] {
   *::before,
   *::after {
     scroll-behavior: auto !important;
-    transition-duration: 0.01ms !important;
+    /* Even a tiny duration defers virtual log spacer heights to a later frame. */
+    transition: none !important;
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
   }
@@ -5347,39 +5369,6 @@ input[type="checkbox"] {
 :root[data-style="modern-fluent"] .options-toggle input[type="checkbox"]:checked::after {
   transform: translateX(16px);
   background: #ffffff;
-}
-
-:root[data-style="fluent"] ::-webkit-scrollbar,
-:root[data-style="modern-fluent"] ::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
-}
-
-:root[data-style="fluent"] ::-webkit-scrollbar-track,
-:root[data-style="modern-fluent"] ::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-:root[data-style="fluent"] ::-webkit-scrollbar-thumb,
-:root[data-style="modern-fluent"] ::-webkit-scrollbar-thumb {
-  background: var(--line-dark);
-  border-radius: 999px;
-  border: 2px solid transparent;
-  background-clip: padding-box;
-}
-
-:root[data-style="fluent"] ::-webkit-scrollbar-thumb:hover,
-:root[data-style="modern-fluent"] ::-webkit-scrollbar-thumb:hover {
-  background: var(--muted);
-  border: 2px solid transparent;
-  background-clip: padding-box;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  :root[data-style="fluent"] *,
-  :root[data-style="modern-fluent"] * {
-    transition: none !important;
-  }
 }
 
 .theme-switcher-grid {
