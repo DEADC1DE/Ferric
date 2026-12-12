@@ -1283,6 +1283,7 @@ async fn run_client_loops<R, W>(
     // IRCv3 capability negotiation and SASL: what the server offers, what is enabled, and progress.
     let mut cap_offered: std::collections::HashSet<String> = Default::default();
     let mut cap_enabled: std::collections::HashSet<String> = Default::default();
+    let mut avatar_subscribed = false;
     let mut cap_ended = false;
     let mut sasl_active = false;
     // Between 311 and 318: a 301 inside it belongs to the WHOIS, not to a message we sent.
@@ -1313,6 +1314,11 @@ async fn run_client_loops<R, W>(
                 });
             }
             match msg.command.as_str() {
+                "METADATA" | "761" if avatar_subscribed => {
+                    if let Some(event) = avatar_event(&network, &msg) {
+                        let _ = event_tx.try_send(event);
+                    }
+                }
                 "PING" => {
                     let daemon = msg.params.first().cloned().unwrap_or_default();
                     // try_send: waiting for room here could stall the reader behind a full queue.
@@ -2000,6 +2006,15 @@ async fn run_client_loops<R, W>(
                 }
                 _ => {}
             }
+            if matches!(msg.command.as_str(), "CAP" | "001") {
+                let ready = registered && (cap_enabled.contains("draft/metadata")
+                    || (cap_enabled.contains("draft/metadata-2") && cap_enabled.contains("batch")));
+                if ready && !avatar_subscribed {
+                    avatar_subscribed = writer_tx.try_send("METADATA * SUB avatar\r\n".into()).is_ok();
+                } else if !ready {
+                    avatar_subscribed = false;
+                }
+            }
         }
     }
 
@@ -2212,6 +2227,44 @@ mod tests {
         assert!(log.contains(" test timeout at proxy connect | after 0.3s"), "{log:?}");
         for secret in ["s3cret", "proxyuser", "serverpw", "proxypw"] {
             assert!(!log.contains(secret), "{secret} leaked into {log:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn avatar_subscription_only_after_negotiation() {
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+        for supported in [false, true] {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let (mut client, mut rx) = local_client(listener.local_addr().unwrap().port());
+            client.connect().await.unwrap();
+            let (socket, _) = listener.accept().await.unwrap();
+            let (read, mut write) = socket.into_split();
+            let mut lines = BufReader::new(read).lines();
+            let caps = if supported { "batch draft/metadata-2=max-subs=10" } else { "batch" };
+            write.write_all(format!(":s CAP * LS :{caps}\r\n").as_bytes()).await.unwrap();
+            let mut subscribed = false;
+            loop {
+                let line = tokio::time::timeout(Duration::from_secs(5), lines.next_line()).await.unwrap().unwrap().unwrap();
+                if line.starts_with("CAP REQ ") {
+                    assert_eq!(line.contains("metadata"), supported);
+                    let ack = line.replace("CAP REQ", ":s CAP * ACK");
+                    write.write_all(format!("{ack}\r\n").as_bytes()).await.unwrap();
+                } else if line == "CAP END" {
+                    write.write_all(b":s 001 tester :Hi\r\n:s METADATA Alice avatar * :https://example.org/a\r\nPING :end\r\n").await.unwrap();
+                } else if line.starts_with("METADATA") {
+                    assert_eq!(line, "METADATA * SUB avatar");
+                    assert!(!subscribed);
+                    subscribed = true;
+                } else if line.starts_with("PONG") {
+                    break;
+                }
+            }
+            assert_eq!(subscribed, supported);
+            let mut received = false;
+            while let Ok(event) = rx.try_recv() {
+                if matches!(event, IrcEvent::Avatar { .. }) { received = true; }
+            }
+            assert_eq!(received, supported);
         }
     }
 
@@ -2550,6 +2603,18 @@ fn status_notice(network: &str, text: String) -> IrcEvent {
     }
 }
 
+fn avatar_event(network: &str, msg: &IrcMessage) -> Option<IrcEvent> {
+    let fields = msg.params.get(usize::from(msg.command == "761")..)?;
+    let [nick, key, visibility, ..] = fields else { return None };
+    if !key.eq_ignore_ascii_case("avatar") || visibility != "*" || fields.len() > 4
+        || nick.is_empty() || nick.len() > 128 || nick.starts_with(['#', '&', '+', '!', '*', '$']) {
+        return None;
+    }
+    let value = fields.get(3).filter(|v| !v.is_empty());
+    if value.is_some_and(|v| v.len() > 350) { return None; }
+    Some(IrcEvent::Avatar { network: network.into(), nick: nick.clone(), value: value.cloned() })
+}
+
 /// Capabilities this client asks for when the server offers them.
 const WANTED_CAPS: &[&str] = &[
     "multi-prefix",
@@ -2584,9 +2649,15 @@ fn capabilities_to_request(
     enabled: &std::collections::HashSet<String>,
     want_sasl: bool,
 ) -> Vec<&'static str> {
+    let metadata = if offered.contains("draft/metadata-2") && offered.contains("batch") {
+        "draft/metadata-2"
+    } else {
+        "draft/metadata"
+    };
     WANTED_CAPS
         .iter()
         .copied()
+        .chain((!enabled.contains("draft/metadata") && !enabled.contains("draft/metadata-2")).then_some(metadata))
         .chain(want_sasl.then_some("sasl"))
         .filter(|cap| offered.contains(*cap) && !enabled.contains(*cap))
         .collect()
@@ -2767,6 +2838,24 @@ mod cap_tests {
         assert_eq!(parts.len(), 2);
         assert_eq!(parts[0].len(), 400);
         assert_eq!(parts[1], "b");
+    }
+
+    #[test]
+    fn avatars_need_metadata_and_parse_updates_and_removals() {
+        let request = |caps: &[&str]| {
+            capabilities_to_request(&caps.iter().map(|s| s.to_string()).collect(), &Default::default(), false)
+        };
+        assert!(request(&["draft/metadata-2"]).is_empty());
+        assert_eq!(request(&["draft/metadata"]), ["draft/metadata"]);
+        assert_eq!(request(&["draft/metadata", "draft/metadata-2", "batch"]), ["batch", "draft/metadata-2"]);
+        let parse = |s| super::avatar_event("net", &crate::protocol::IrcMessage::parse(s).unwrap());
+        use crate::connection::event::IrcEvent::Avatar;
+        for line in [":s METADATA Ada avatar * :https://example.org/a", ":s 761 me Ada avatar * :https://example.org/a"] {
+            assert!(matches!(parse(line), Some(Avatar {nick, value:Some(v), ..}) if nick=="Ada" && v=="https://example.org/a"));
+        }
+        assert!(matches!(parse(":s METADATA Ada avatar *"), Some(Avatar {value:None,..})));
+        assert!(parse(":s METADATA #room avatar * :test").is_none());
+        assert!(parse(":s METADATA Ada status * :test").is_none());
     }
 
     #[test]
