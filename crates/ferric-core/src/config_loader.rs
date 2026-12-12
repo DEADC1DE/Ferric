@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::fs;
 use std::path::Path;
 
@@ -130,21 +130,39 @@ pub fn save_server_meta<P: AsRef<Path>>(path: P, servers: &[ServerMeta]) -> Resu
 /// Sorts the entries into the saved order and sets each entry's network name. Entries without a
 /// saved place keep their file order after the saved ones.
 pub fn apply_server_meta(entries: &mut [ConfigServerEntry], meta: &[ServerMeta]) {
-    let mut rank: HashMap<String, usize> = HashMap::new();
-    let mut names: HashMap<String, String> = HashMap::new();
-    let mut enabled: HashMap<String, bool> = HashMap::new();
+    let mut buckets: HashMap<String, VecDeque<(usize, String, bool)>> = HashMap::new();
     for (i, m) in meta.iter().enumerate() {
-        let key = server_meta_key(&m.host, m.port, &m.ident);
-        rank.entry(key.clone()).or_insert(i);
-        names.entry(key.clone()).or_insert_with(|| m.name.trim().to_string());
-        enabled.entry(key).or_insert(m.enabled);
+        buckets
+            .entry(server_meta_key(&m.host, m.port, &m.ident))
+            .or_default()
+            .push_back((i, m.name.trim().to_string(), m.enabled));
     }
+    let mut ranked: Vec<usize> = Vec::with_capacity(entries.len());
     for e in entries.iter_mut() {
         let key = server_meta_key(&e.host, e.port, &e.username);
-        e.label = names.get(&key).cloned().unwrap_or_default();
-        e.enabled = enabled.get(&key).copied().unwrap_or(true);
+        if let Some((pos, label, enabled)) = buckets.get_mut(&key).and_then(VecDeque::pop_front) {
+            e.label = label;
+            e.enabled = enabled;
+            ranked.push(pos);
+        } else {
+            e.label.clear();
+            e.enabled = true;
+            ranked.push(usize::MAX);
+        }
     }
-    entries.sort_by_key(|e| rank.get(&server_meta_key(&e.host, e.port, &e.username)).copied().unwrap_or(usize::MAX));
+    let mut order: Vec<usize> = (0..entries.len()).collect();
+    order.sort_by_key(|&i| (ranked[i], i));
+    let mut dest = vec![0; entries.len()];
+    for (new_pos, &old_pos) in order.iter().enumerate() {
+        dest[old_pos] = new_pos;
+    }
+    for i in 0..dest.len() {
+        while dest[i] != i {
+            let target = dest[i];
+            entries.swap(i, target);
+            dest.swap(i, target);
+        }
+    }
 }
 
 pub(crate) fn parse_server_port(s: &str) -> (String, u16, bool) {
@@ -808,6 +826,20 @@ mod server_meta_tests {
         assert!(entries[0].enabled);
         assert!(!entries[1].enabled);
         assert!(entries[2].enabled);
+    }
+
+    #[test]
+    fn duplicate_host_port_ident_apply_distinct_names() {
+        let mut entries = vec![entry("127.0.0.1", "ident"), entry("127.0.0.1", "ident")];
+        let meta = vec![
+            ServerMeta { host: "127.0.0.1".into(), port: 6667, ident: "ident".into(), name: "ZNC-A".into(), enabled: true },
+            ServerMeta { host: "127.0.0.1".into(), port: 6667, ident: "ident".into(), name: "sitenamen-ircd".into(), enabled: false },
+        ];
+        apply_server_meta(&mut entries, &meta);
+        assert_eq!(entries[0].label, "ZNC-A");
+        assert_eq!(entries[1].label, "sitenamen-ircd");
+        assert!(entries[0].enabled);
+        assert!(!entries[1].enabled);
     }
 
     #[test]

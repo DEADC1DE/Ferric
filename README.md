@@ -14,7 +14,7 @@
 
 ![Modern Fluent in dark mode with three networks, a channel skyline, unread messages and a nick list grouped by IRC rank](assets/screenshots/workspace.png)
 
-**Modern Fluent** · New in [v0.2.8](CHANGELOG.md). Pick a skyline for each channel or switch to compact mode. The screenshots use fictional networks, nicks and conversations.
+**Modern Fluent** · New in [v0.2.9](CHANGELOG.md). Pick a skyline for each channel or switch to compact mode. The screenshots use fictional networks, nicks and conversations.
 
 ## Three networks. One ping with your name on it.
 

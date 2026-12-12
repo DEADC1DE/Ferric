@@ -4177,6 +4177,7 @@ async fn save_server_order(
     for server in servers {
         if let Some(net) = app_st.networks.get_mut(&server.network_id) {
             net.enabled = server.enabled;
+            net.label = server.label;
         }
     }
     app_st.mark_dirty();

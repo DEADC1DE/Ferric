@@ -104,6 +104,8 @@ const VIEW_FLAG_KEYS = {
   nickColors: "ferric-nick-colors",
   showNicklistAvatars: "ferric-nicklist-avatars",
   showChatAvatars: "ferric-chat-avatars",
+  showServerBadges: "ferric-server-badges",
+  showChannelBadges: "ferric-channel-badges",
 };
 
 function readViewFlag(name, defaultOn) {
@@ -499,6 +501,8 @@ const state = {
   nickColors: readViewFlag("nickColors", true),
   showNicklistAvatars: readViewFlag("showNicklistAvatars", true),
   showChatAvatars: readViewFlag("showChatAvatars", false),
+  showServerBadges: readViewFlag("showServerBadges", true),
+  showChannelBadges: readViewFlag("showChannelBadges", true),
   collapsedNets: {},
   // Query buffers that got a message while not active, keyed by "network/buffer" (lowercased).
   attention: new Set(),
@@ -2340,12 +2344,18 @@ async function syncOnce() {
       }
     }
 
-    if (networkIds.length === 0) {
+    const enabledIds = networkIds.filter((id) => networks[id]?.enabled !== false);
+    if (enabledIds.length === 0) {
       state.active_network = null;
-    } else if (!networks[state.active_network]) {
-      state.active_network = networks[backendState.active_network]
+    } else if (!networks[state.active_network] || networks[state.active_network].enabled === false) {
+      const fallbackOrder = [...enabledIds].sort((a, b) => {
+        const oa = networks[a].order ?? Number.MAX_SAFE_INTEGER;
+        const ob = networks[b].order ?? Number.MAX_SAFE_INTEGER;
+        return oa - ob || String(a).localeCompare(String(b));
+      });
+      state.active_network = networks[backendState.active_network]?.enabled !== false
         ? backendState.active_network
-        : networkIds[0];
+        : fallbackOrder[0];
     }
 
     for (const net of Object.values(networks)) {
@@ -2739,6 +2749,8 @@ function render() {
   const app = document.getElementById("app");
   if (app) app.classList.toggle("hide-nicklist", !state.showNicklist);
   if (app) app.classList.toggle("hide-switchbar", !state.showSwitchbar);
+  if (app) app.classList.toggle("hide-server-badges", !state.showServerBadges);
+  if (app) app.classList.toggle("hide-channel-badges", !state.showChannelBadges);
   syncViewMenu();
 
   // 1. Stats Counter
@@ -4029,9 +4041,8 @@ function nickColorFor(user) {
   if (!state.nickColors) return "var(--nicklist-text)";
   const net = state.networks[state.active_network];
   const ownNick = net ? (net.current_nick || net.nick) : "";
-  const abColor = matchNickColor(user, ownNick, activeUiStyle === "modern-fluent");
+  const abColor = matchNickColor(user, ownNick);
   if (abColor) return abColor;
-  if (activeUiStyle === "modern-fluent") return `var(--m-${rankGroup(user.prefix)})`;
   return NICK_COLOR_RULES.find((rule) => rule.test(user))?.color || "var(--nicklist-text)";
 }
 
@@ -4049,9 +4060,8 @@ function senderColor(sender) {
   const net = state.networks[state.active_network];
   const ownNick = net ? (net.current_nick || net.nick) : "";
   if (user) {
-    const abColor = matchNickColor(user, ownNick, activeUiStyle === "modern-fluent");
+    const abColor = matchNickColor(user, ownNick);
     if (abColor) return abColor;
-    if (user.prefix && activeUiStyle === "modern-fluent") return `var(--m-${rankGroup(user.prefix)})`;
     if (user.prefix) return NICK_COLOR_RULES.find((rule) => rule.test(user))?.color || "var(--nicklist-text)";
   } else {
     const abColor = matchNickColor({ nick: sender, prefix: "" }, ownNick);
@@ -7438,6 +7448,8 @@ function renderOptionsPage() {
         <label class="options-toggle"><input id="options-show-nicklist-avatars" type="checkbox" ${state.showNicklistAvatars ? "checked" : ""} /> ${t("opt.showNicklistAvatars")}</label>
         <label class="options-toggle"><input id="options-show-chat-avatars" type="checkbox" ${state.showChatAvatars ? "checked" : ""} /> ${t("opt.showChatAvatars")}</label>
         <label class="options-toggle"><input id="options-show-switchbar" type="checkbox" ${state.showSwitchbar ? "checked" : ""} /> ${t("opt.showSwitchbar")}</label>
+        <label class="options-toggle"><input id="options-show-server-badges" type="checkbox" ${state.showServerBadges ? "checked" : ""} /> ${t("opt.showServerBadges")}</label>
+        <label class="options-toggle"><input id="options-show-channel-badges" type="checkbox" ${state.showChannelBadges ? "checked" : ""} /> ${t("opt.showChannelBadges")}</label>
         <label class="options-toggle"><input type="checkbox" data-opt="minimizeToTray" ${p.minimizeToTray ? "checked" : ""} /> ${t("opt.minimizeToTray")}</label>
       </fieldset>
       <fieldset class="options-section">
@@ -7886,6 +7898,16 @@ function renderOptionsModal() {
     try {
       localStorage.setItem(SWITCHBAR_STORAGE_KEY, state.showSwitchbar ? "on" : "off");
     } catch { }
+    render();
+  });
+  document.getElementById("options-show-server-badges")?.addEventListener("change", (event) => {
+    state.showServerBadges = event.target.checked;
+    saveViewFlag("showServerBadges");
+    render();
+  });
+  document.getElementById("options-show-channel-badges")?.addEventListener("change", (event) => {
+    state.showChannelBadges = event.target.checked;
+    saveViewFlag("showChannelBadges");
     render();
   });
 

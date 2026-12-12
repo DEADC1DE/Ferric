@@ -113,9 +113,26 @@ function metaKey(entry) {
   return `${entry.host.toLowerCase()}:${entry.port}:${(entry.ident || "").toLowerCase()}`;
 }
 
-function nameOf(row) {
-  const key = rowKey(row);
-  return view.order.find((entry) => metaKey(entry) === key)?.name ?? "";
+function rowMetaMap() {
+  const queues = new Map();
+  view.order.forEach((entry, rank) => {
+    const k = metaKey(entry);
+    if (!queues.has(k)) queues.set(k, []);
+    queues.get(k).push({ entry, rank });
+  });
+  return view.rows.map((row) => {
+    const q = queues.get(rowKey(row));
+    const hit = q && q.length ? q.shift() : null;
+    return {
+      name: hit?.entry?.name ?? "",
+      enabled: hit?.entry ? hit.entry.enabled !== false : true,
+      rank: hit ? hit.rank : Number.MAX_SAFE_INTEGER,
+    };
+  });
+}
+
+function nameOfIndex(index) {
+  return rowMetaMap()[index]?.name ?? "";
 }
 
 // The network name the backend uses when none is set: the first host label and the ident.
@@ -125,28 +142,20 @@ function defaultNetworkName(row) {
 
 // Rows in startup order: the saved places first, then rows the order does not know, in file order.
 function orderedRows() {
-  const rank = new Map(view.order.map((entry, i) => [metaKey(entry), i]));
-  const place = (item) => rank.get(rowKey(item.row)) ?? Number.MAX_SAFE_INTEGER;
+  const metas = rowMetaMap();
   return view.rows
-    .map((row, index) => ({ row, index }))
-    .sort((a, b) => place(a) - place(b) || a.index - b.index);
+    .map((row, index) => ({ row, index, ...metas[index] }))
+    .sort((a, b) => a.rank - b.rank || a.index - b.index);
 }
 
-// Whether Ferric connects this server at startup. A server the order does not know yet is on.
-function enabledOf(row) {
-  const key = rowKey(row);
-  const entry = view.order.find((item) => metaKey(item) === key);
-  return entry ? entry.enabled !== false : true;
-}
-
-// Saves the full order with its names and start flags. `rows` is the complete list in the wanted order.
-async function saveOrder(rows, names = new Map(), starts = new Map()) {
-  const entries = rows.map((row) => ({
+// Saves the full order with its names and start flags. `items` are ordered `{ row, name, enabled }`.
+async function saveOrder(items) {
+  const entries = items.map(({ row, name = "", enabled = true }) => ({
     host: row.host,
     port: row.port,
     ident: row.username || "",
-    name: names.has(rowKey(row)) ? names.get(rowKey(row)) : nameOf(row),
-    enabled: starts.has(rowKey(row)) ? starts.get(rowKey(row)) : enabledOf(row),
+    name,
+    enabled,
   }));
   await call("save_server_order", { entries });
   view.order = entries;
@@ -154,13 +163,14 @@ async function saveOrder(rows, names = new Map(), starts = new Map()) {
 
 // Switches a server on or off for the next start. Other rows keep their settings.
 async function toggleStart(position) {
-  const rows = orderedRows().map((item) => item.row);
-  const row = rows[position];
-  if (!row) return;
+  const items = orderedRows();
+  const item = items[position];
+  if (!item) return;
+  item.enabled = !item.enabled;
   view.busy = true;
   renderServerManager();
   try {
-    await saveOrder(rows, new Map(), new Map([[rowKey(row), !enabledOf(row)]]));
+    await saveOrder(items);
     view.error = "";
     view.notice = t("sm.startSaved");
   } catch (e) {
@@ -172,14 +182,19 @@ async function toggleStart(position) {
 }
 
 async function moveRow(position, direction) {
-  const rows = orderedRows().map((item) => item.row);
+  const items = orderedRows();
   const target = position + direction;
-  if (target < 0 || target >= rows.length) return;
-  [rows[position], rows[target]] = [rows[target], rows[position]];
+  if (target < 0 || target >= items.length) return;
+  [items[position], items[target]] = [items[target], items[position]];
+  const needsRowReorder = rowKey(items[position].row) === rowKey(items[target].row);
   view.busy = true;
   renderServerManager();
   try {
-    await saveOrder(rows);
+    if (needsRowReorder) {
+      await saveRows(items.map((x) => x.row), t("sm.orderSaved"));
+      if (view.error) return;
+    }
+    await saveOrder(items);
     view.error = "";
     view.notice = t("sm.orderSaved");
   } catch (e) {
@@ -241,29 +256,26 @@ async function submitForm() {
     renderServerManager();
     return;
   }
-  // The typed values stay in the form if the save is refused.
-  const oldRow = form.index !== null ? view.rows[form.index] : null;
-  const oldKey = oldRow ? rowKey(oldRow) : null;
-  const oldEnabled = oldRow ? enabledOf(oldRow) : true;
-  const oldPosition = oldRow ? orderedRows().findIndex((item) => item.index === form.index) : -1;
+  // Snapshot each entry's individual network name/enabled state before saving so duplicate host:port:ident rows do not collide.
+  const nextOrder = orderedRows();
   form.row = row;
   form.network = network;
   const rows = view.rows.slice();
-  if (form.index === null) rows.push(row);
-  else rows[form.index] = row;
+  if (form.index === null) {
+    rows.push(row);
+    nextOrder.push({ row, index: rows.length - 1, name: network, enabled: true });
+  } else {
+    rows[form.index] = row;
+    const edited = nextOrder.find((item) => item.index === form.index);
+    if (edited) {
+      edited.row = row;
+      edited.name = network;
+    }
+  }
   await saveRows(rows, `Saved ${row.host}:${row.port}.`);
   if (view.error) return;
   try {
-    // Preserve startup order and enabled flag when host/port/ident changed on an edited row.
-    const ordered = orderedRows().map((item) => item.row);
-    if (oldKey && oldKey !== rowKey(row) && oldPosition >= 0) {
-      const curPos = ordered.indexOf(view.rows[form.index]);
-      if (curPos >= 0 && curPos !== oldPosition) {
-        const [moved] = ordered.splice(curPos, 1);
-        ordered.splice(oldPosition, 0, moved);
-      }
-    }
-    await saveOrder(ordered, new Map([[rowKey(row), network]]), new Map([[rowKey(row), oldEnabled]]));
+    await saveOrder(nextOrder);
     renderServerManager();
   } catch (e) {
     view.error = translateBackend(e);
@@ -321,7 +333,7 @@ async function onAction(action, index) {
   const row = view.rows[i];
   if (!row) return;
   if (action === "edit" || action === "copy") {
-    view.form = { index: action === "copy" ? null : i, row: { ...row }, network: nameOf(row) };
+    view.form = { index: action === "copy" ? null : i, row: { ...row }, network: nameOfIndex(i) };
     view.error = "";
     view.notice = "";
     renderServerManager();
@@ -330,8 +342,14 @@ async function onAction(action, index) {
   }
   if (action === "delete") {
     if (!window.confirm(t("sm.confirmDelete", { server: `${row.host}:${row.port}`, file: view.file }))) return;
+    const remaining = orderedRows().filter((item) => item.index !== i);
     view.form = null;
-    return saveRows(view.rows.filter((_, k) => k !== i), t("sm.deleted"));
+    await saveRows(view.rows.filter((_, k) => k !== i), t("sm.deleted"));
+    if (!view.error) {
+      await saveOrder(remaining);
+      renderServerManager();
+    }
+    return;
   }
 }
 
@@ -390,8 +408,7 @@ export function renderServerManager() {
   const ordered = orderedRows();
   const rowsHtml = count === 0
     ? `<tr><td colspan="7" class="server-empty">No servers in ${escapeHtml(view.file)} yet.</td></tr>`
-    : ordered.map(({ row, index }, position) => {
-        const name = nameOf(row);
+    : ordered.map(({ row, index, name, enabled }, position) => {
         const netLabel = name || defaultNetworkName(row);
         const networkCell = name
           ? escapeHtml(name)
@@ -404,7 +421,7 @@ export function renderServerManager() {
             <button class="btn-icon-sm" data-move="1" data-position="${position}" title="${escapeHtml(t("sm.down"))}" aria-label="${escapeHtml(t("sm.down"))}" ${disabled || position === count - 1 ? "disabled" : ""}>↓</button>
           </td>
           <td class="server-start">
-            <input type="checkbox" data-start="${position}" title="${escapeHtml(t("sm.connectOnStart"))}" ${enabledOf(row) ? "checked" : ""} ${disabled} />
+            <input type="checkbox" data-start="${position}" title="${escapeHtml(t("sm.connectOnStart"))}" ${enabled ? "checked" : ""} ${disabled} />
           </td>
           <td class="server-host server-cell-cut" title="${escapeHtml(hostText)}">${escapeHtml(hostText)}${row.use_tls ? '<span class="server-tls-pill">TLS</span>' : ""}</td>
           <td class="server-network server-cell-cut" title="${escapeHtml(netLabel)}">${networkCell}</td>

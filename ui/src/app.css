@@ -1367,6 +1367,15 @@ body.is-resizing * {
   display: none;
 }
 
+#app.hide-server-badges #m-rail b {
+  display: none;
+}
+
+#app.hide-channel-badges .channel-item .badge,
+#app.hide-channel-badges .switchbar-unread {
+  display: none;
+}
+
 /* Compact: tighter bars and rows */
 #app.compact .app-menu-bar {
   height: 20px;

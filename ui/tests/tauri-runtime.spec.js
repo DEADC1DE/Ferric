@@ -551,6 +551,33 @@ test("sidebar and switchbar update unread badges in-place while preserving DOM n
   expect(checkInPlace.switchbarSig).toBe("0|0|1|4");
 });
 
+test("Options can hide unread counters on server icons and channel list independently", async ({ page }) => {
+  await openTauriUi(page, { second: true });
+  await page.evaluate(() => {
+    const { state, listeners } = window.__testTauri;
+    state.networks.local.buffers["#other"].unread_count = 7;
+    state.revision += 1;
+    listeners.get("irc-event")?.({ payload: { type: "StateChanged" } });
+  });
+
+  const serverBadge = page.locator("#m-rail button.m-network b");
+  const channelBadge = page.locator('#nav-section .channel-item[data-buf="#other"] .badge');
+  await expect(serverBadge).toHaveText("7");
+  await expect(channelBadge).toHaveText("7");
+
+  await page.getByRole("button", { name: "Options", exact: true }).click();
+  await page.locator('.options-tree [data-page="display"]').click();
+  await page.locator("#options-show-server-badges").uncheck();
+  await expect(serverBadge).toBeHidden();
+  await expect(channelBadge).toBeVisible();
+
+  await page.locator("#options-show-server-badges").check();
+  await page.locator("#options-show-channel-badges").uncheck();
+  await page.locator("#options-ok").click();
+  await expect(serverBadge).toBeVisible();
+  await expect(channelBadge).toBeHidden();
+});
+
 test("a channel the server refused to rejoin leaves the lists and comes back on our own join", async ({ page }) => {
   await page.addInitScript(() => {
     localStorage.setItem("ferric-switchbar", "on");
@@ -940,6 +967,71 @@ test("Server Manager copy button opens a prefilled New server form and saves a d
   await expect(page.locator(".server-table tbody")).toContainText("ZNC-Net2");
 });
 
+test("Server Manager keeps distinct network names when copying or editing ZNC servers sharing host, port, and ident", async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 760 });
+  await openTauriUi(page);
+  await page.locator("summary", { hasText: "Tools" }).click();
+  await page.locator('[data-menu-action="open-server-manager"]').click();
+  await expect(page.locator("#server-modal-backdrop")).toBeVisible();
+
+  await page.locator('.server-actions [data-action="copy"]').first().click();
+  await page.locator("#srv-password").fill("secret2");
+  await page.locator("#srv-network").fill("sitenamen-ircd");
+  await page.locator('#server-form button[type="submit"]').click();
+
+  const rows = page.locator(".server-table tbody tr");
+  await expect(rows).toHaveCount(2);
+  await expect(rows.nth(0).locator(".server-network")).toHaveText("ZNC-Net1");
+  await expect(rows.nth(1).locator(".server-network")).toHaveText("sitenamen-ircd");
+
+  await rows.nth(1).locator('[data-action="edit"]').click();
+  await expect(page.locator("#srv-network")).toHaveValue("sitenamen-ircd");
+  await page.locator("#srv-network").fill("renamed-ircd");
+  await page.locator('#server-form button[type="submit"]').click();
+
+  await expect(rows.nth(0).locator(".server-network")).toHaveText("ZNC-Net1");
+  await expect(rows.nth(1).locator(".server-network")).toHaveText("renamed-ircd");
+});
+
+test("Disabling the active server switches to an enabled one instead of getting stuck in All networks", async ({ page }) => {
+  await openTauriUi(page);
+  await page.evaluate(() => {
+    const { state, listeners } = window.__testTauri;
+    state.networks.backup = {
+      id: "backup",
+      server: "irc.backup.example:6697",
+      nick: "Tester",
+      connected: true,
+      enabled: true,
+      order: 1,
+      active_buffer: "#backup",
+      buffers: {
+        "#backup": { name: "#backup", is_channel: true, topic: "Backup", users: {}, messages: [], unread_count: 0, highlight_count: 0 },
+      },
+    };
+    state.revision += 1;
+    listeners.get("irc-event")?.({ payload: { type: "StateChanged" } });
+  });
+  await expect(page.locator("#sidebar")).toHaveClass(/m-single/);
+
+  await page.evaluate(() => {
+    const { state, listeners } = window.__testTauri;
+    state.networks.local.enabled = false;
+    state.revision += 1;
+    listeners.get("irc-event")?.({ payload: { type: "StateChanged" } });
+  });
+  await expect(page.locator("#sidebar")).toHaveClass(/m-single/);
+  await expect(page.locator('.network-header.is-current')).toHaveAttribute("data-net", "backup");
+
+  await page.locator('#m-rail [data-rail="all"]').click();
+  await expect(page.locator("#sidebar")).not.toHaveClass(/m-single/);
+  await expect(page.locator('#m-rail [data-rail="all"]')).toHaveAttribute("aria-pressed", "true");
+
+  await page.locator('#m-rail [data-rail="all"]').click();
+  await expect(page.locator("#sidebar")).toHaveClass(/m-single/);
+  await expect(page.locator('#m-rail [data-rail="all"]')).toHaveAttribute("aria-pressed", "false");
+});
+
 test("scrolled-up chat keeps visible rows locked without subpixel shift on incoming messages", async ({ page }) => {
   await openTauriUi(page, { history: 150 });
   await page.addStyleTag({ content: ".messages-log { font-size: 13px; }" });
@@ -1205,6 +1297,7 @@ test("Modern avatars work locally without metadata and keep ranks", async ({ pag
   await openTauriUi(page);
   const own = page.locator('.nick-item[data-nick="Tester"]');
   await expect(own.locator(".nick-prefix")).toHaveText("@");
+  await expect(own).toHaveCSS("color", "rgb(255, 0, 0)");
   await page.locator("summary", { hasText: "Tools" }).click();
   await page.locator('[data-menu-action="avatar"]').click();
   const dialog = page.locator(".avatar-dialog");

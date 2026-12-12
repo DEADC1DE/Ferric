@@ -167,7 +167,15 @@ export function mountModern({ state, networks, activate, find, profile, connect,
     const btn = target.closest("#m-rail > button");
     if (!btn) return false;
     if (btn.dataset.rail === "all") {
-      all = !all;
+      if (sidebar.classList.contains("m-single")) {
+        all = true;
+      } else {
+        all = false;
+        const list = networks();
+        if (list.length && !list.some((n) => n.id === state.active_network)) {
+          activate(list[0].id, list[0].active_buffer || "status");
+        }
+      }
       refresh();
       return true;
     }
@@ -400,6 +408,7 @@ export function mountModern({ state, networks, activate, find, profile, connect,
       addBtn.dataset.rail = "connect";
       rail.replaceChildren(railOverview, ...railNetBtns.map((entry) => entry.btn), addBtn);
     }
+    const isSingle = !all && nets.some((n) => n.id === net?.id);
     if (railStateKey !== stateKey) {
       railStateKey = stateKey;
       const totalStr = total ? String(total) : "";
@@ -411,7 +420,7 @@ export function mountModern({ state, networks, activate, find, profile, connect,
         railAnyDm = anyDm;
         unread.classList.toggle("m-has-dm", anyDm);
       }
-      railOverview?.setAttribute("aria-pressed", String(all));
+      railOverview?.setAttribute("aria-pressed", String(!isSingle && nets.length > 0));
       for (let i = 0; i < railNetBtns.length; i++) {
         const entry = railNetBtns[i];
         const hasDm = dmCounts[i] > 0;
@@ -436,7 +445,7 @@ export function mountModern({ state, networks, activate, find, profile, connect,
         }
       }
     }
-    sidebar.classList.toggle("m-single", !all && nets.some((n) => n.id === net?.id));
+    sidebar.classList.toggle("m-single", isSingle);
     const nick = net?.current_nick || net?.nick;
     const version = avatarVersion(net, nick);
     const statusLabel = t(net?.connected ? "status.connected" : "status.disconnected");
