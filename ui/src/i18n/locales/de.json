@@ -681,7 +681,7 @@
     "opt.sslConfiguration": "SSL-Konfiguration",
     "opt.rejectInvalidCertificates": "Ungültige Zertifikate ablehnen",
     "opt.allowSelfSignedCertificates": "Selbstsignierte Zertifikate erlauben",
-    "opt.onTheCertificateIsStillCheckedValidityPeriodHost": "Ein: Das Zertifikat wird weiterhin geprüft (Gültigkeitszeitraum, Hostname, Struktur), ein selbstsigniertes wird aber akzeptiert, statt eine öffentliche Zertifizierungsstelle zu verlangen. Sein SHA-256 wird im Status-Fenster angezeigt; hinterlege den Fingerabdruck im Verbinden-Dialog, um jedes andere Zertifikat abzulehnen. Abgelaufene Zertifikate werden weiterhin abgelehnt. Aus: Es wird nur ein hinterlegter Fingerabdruck oder ein Zertifikat einer öffentlichen Zertifizierungsstelle akzeptiert.",
+    "opt.onTheCertificateIsStillCheckedValidityPeriodHost": "Ein: Besteht ein Server beim ersten Verbinden die Prüfung durch eine öffentliche Zertifizierungsstelle, wird sie dort künftig immer verlangt. Sonst (selbstsigniert) speichert Ferric den SHA-256-Fingerabdruck ungeprüft, zeigt ihn im Status-Fenster an und lehnt jedes andere Zertifikat ab. Servername und Gültigkeit werden bei gespeicherten Fingerabdrücken nicht geprüft. Aus: Es wird nur ein im Verbinden-Dialog hinterlegter Fingerabdruck oder ein Zertifikat einer öffentlichen Zertifizierungsstelle akzeptiert.",
     "opt.portConfiguration": "Port-Konfiguration",
     "opt.standardPorts6667PlainText6697SSL": "Standard-Ports: 6667 (Klartext), 6697 (SSL).",
     "opt.ircEvents": "IRC-Ereignisse",

@@ -681,7 +681,7 @@
     "opt.sslConfiguration": "SSL Configuration",
     "opt.rejectInvalidCertificates": "Reject invalid certificates",
     "opt.allowSelfSignedCertificates": "Allow self-signed certificates",
-    "opt.onTheCertificateIsStillCheckedValidityPeriodHost": "On: the certificate is still checked (validity period, host name, structure), but a self-signed one is accepted instead of requiring a public authority. Its SHA-256 is shown in the status window; pin the fingerprint in the connect dialog to refuse any other certificate. Expired certificates are still refused. Off: only a pinned fingerprint is accepted, or a certificate from a public authority.",
+    "opt.onTheCertificateIsStillCheckedValidityPeriodHost": "On: if a server passes the public certificate authority check on the first connect, it is required there from then on. Otherwise (self-signed) Ferric saves the SHA-256 fingerprint unchecked, shows it in the status window and refuses any other certificate. Host name and validity are not checked for saved fingerprints. Off: only a fingerprint entered in the connect dialog is accepted, or a certificate from a public authority.",
     "opt.portConfiguration": "Port Configuration",
     "opt.standardPorts6667PlainText6697SSL": "Standard ports: 6667 (plain text), 6697 (SSL).",
     "opt.ircEvents": "IRC Events",
