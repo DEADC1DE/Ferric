@@ -144,3 +144,69 @@ test("double-clicking empty chat space opens Channel Central while double-clicki
   await expect(page.getByRole("dialog")).toContainText("#lounge");
 });
 
+
+test("Modern workspace switches networks, channels, artwork and density", async ({ page }) => {
+  const title = page.locator("#topic-title");
+  const rail = page.locator("#m-rail .m-network");
+  await expect(rail).toHaveCount(2);
+  await rail.nth(1).click();
+  await expect(page.locator('.network-header.is-current')).toHaveAttribute("data-net", "testnet");
+  await page.locator(".m-nav button").first().click();
+  await page.locator(".m-picker input").fill("#Demo");
+  await page.locator(".m-picker input").press("Enter");
+  await expect(title).toHaveText("#Demo");
+  await page.locator(".topic-actions [data-i18n-title='modern.picture']").click();
+  await page.getByRole("button", { name: "No artwork" }).click();
+  await expect(page.locator(".m-art")).toBeHidden();
+  await page.locator('.channel-item[data-buf="#dev"]').click();
+  await expect(page.locator(".m-art")).toBeVisible();
+  const compact = page.locator(".topic-actions [data-i18n-title='menu.compact']");
+  await compact.click();
+  await expect(page.locator(".m-art")).toBeHidden();
+  await compact.click();
+  await expect(page.locator(".m-art")).toBeVisible();
+  await page.reload();
+  await expect(page.locator(".m-art")).toBeHidden();
+});
+
+test("Modern network plus opens a connection dialog and the composer sends", async ({ page }) => {
+  await page.locator("#chat-input").fill("modern test message");
+  await page.locator("#m-send").click();
+  await expect(page.locator("#messages-log")).toContainText("modern test message");
+  await page.locator("#m-rail button").last().click();
+  await expect(page.locator("#modal-container input").first()).toBeVisible();
+});
+
+test("Custom server icon can be set and removed via rail context menu", async ({ page }) => {
+  const firstServer = page.locator("#m-rail button.m-network").first();
+  await firstServer.click({ button: "right" });
+  const fileChooserPromise = page.waitForEvent("filechooser");
+  await page.locator('#context-menu [data-rail-ctx="set"]').click();
+  const fileChooser = await fileChooserPromise;
+  // 1x1 valid transparent PNG
+  const png = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=",
+    "base64",
+  );
+  await fileChooser.setFiles({ name: "icon.png", mimeType: "image/png", buffer: png });
+  await expect(page.locator("#image-crop-backdrop")).toBeVisible();
+  await page.locator("#crop-rotate").click();
+  await page.locator("#crop-apply").click();
+
+  await expect(firstServer.locator("img.m-network-icon")).toBeVisible();
+  await expect(firstServer.locator("svg")).toHaveCount(0);
+
+  await firstServer.click({ button: "right" });
+  await page.locator('#context-menu [data-rail-ctx="remove"]').click();
+  await expect(firstServer.locator("img.m-network-icon")).toHaveCount(0);
+});
+
+test("Saving a color scheme in Modern applies chat, listbox, and editbox colors", async ({ page }) => {
+  await page.getByRole("button", { name: "Colors", exact: true }).click();
+  await expect(page.locator("#colors-scheme-select option[value='Modern Dark']")).toHaveCount(1);
+  await page.locator("#colors-scheme-select").selectOption("4400");
+  await page.locator("#btn-colors-ok").click();
+  await expect(page.locator("#messages-log")).toHaveCSS("background-color", "rgb(0, 0, 0)");
+  await expect(page.locator("#nicklist")).toHaveCSS("background-color", "rgb(0, 0, 0)");
+  await expect(page.locator(".input-row")).toHaveCSS("background-color", "rgb(0, 0, 0)");
+});

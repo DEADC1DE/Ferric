@@ -680,18 +680,28 @@ test("/PERF reports the timing of the last channel switch", async ({ page }) => 
   await expect(page.locator("#messages-log")).toContainText("12. [Log resize]");
 });
 
-test("nicks without a mode prefix start at the left edge, prefixed nicks shift right", async ({ page }) => {
-  await openTauriUi(page);
-  const alice = page.locator('.nick-item[data-nick="Alice"]');
-  const tester = page.locator('.nick-item[data-nick="Tester"]');
-  const aliceRow = await alice.boundingBox();
-  const aliceName = await alice.locator(".nick-name").boundingBox();
-  const testerName = await tester.locator(".nick-name").boundingBox();
-  // Only the row padding sits in front of a nick without a prefix.
-  expect(aliceName.x - aliceRow.x).toBeLessThan(8);
-  // A prefixed nick starts after its prefix column.
-  expect(testerName.x).toBeGreaterThan(aliceName.x + 5);
-});
+for (const style of ["modern-fluent", "classic", "fluent"]) {
+  test(`${style} reserves a prefix column only for ranked nicks`, async ({ page }) => {
+    await page.addInitScript(s => localStorage.setItem("ferric-ui-style", s), style);
+    await openTauriUi(page);
+    const alice = page.locator('.nick-item[data-nick="Alice"]');
+    const tester = page.locator('.nick-item[data-nick="Tester"]');
+    const aliceRow = await alice.boundingBox();
+    const aliceName = await alice.locator(".nick-name").boundingBox();
+    const testerName = await tester.locator(".nick-name").boundingBox();
+    // Modern has an avatar before the text. Other styles keep the original left edge.
+    let start = aliceRow.x;
+    if (style === "modern-fluent") {
+      const avatar = await alice.locator(".f-avatar").boundingBox();
+      expect(avatar.x - start).toBeLessThan(8);
+      start = avatar.x + avatar.width;
+    }
+    expect(aliceName.x - start).toBeGreaterThanOrEqual(0);
+    expect(aliceName.x - start).toBeLessThan(8);
+    // A prefixed nick starts after its prefix column.
+    expect(testerName.x).toBeGreaterThan(aliceName.x + 5);
+  });
+}
 
 test("log find reaches a line far above the rows in the DOM and brings it into view", async ({ page }) => {
   await openTauriUi(page, { history: 1500 });
@@ -816,7 +826,7 @@ test("Prefix own messages: our own line carries the nick in front, unless the op
   await input.fill("with prefix");
   await input.press("Enter");
   await expect(page.locator("#messages-log")).toContainText("with prefix");
-  await expect(page.locator(".msg-row", { hasText: "with prefix" }).locator(".msg-sender")).toHaveText("(@Tester)");
+  await expect(page.locator(".msg-row", { hasText: "with prefix" }).locator(".msg-sender")).toHaveText("@Tester");
 });
 
 test("Prefix own messages off: our own line shows no nick in front", async ({ page }) => {
@@ -1189,4 +1199,78 @@ test("UnrealIRCd 6 extras: Monitor list, /setname, multiline batch, and Tools > 
   await page.locator("summary", { hasText: "Tools" }).click();
   await page.locator('[data-menu-action="open-unreal-admin"]').click();
   await expect(page.locator("#unreal-modal-backdrop")).toBeVisible();
+});
+
+test("Modern avatars work locally without metadata and keep ranks", async ({ page }) => {
+  await openTauriUi(page);
+  const own = page.locator('.nick-item[data-nick="Tester"]');
+  await expect(own.locator(".nick-prefix")).toHaveText("@");
+  await page.locator("summary", { hasText: "Tools" }).click();
+  await page.locator('[data-menu-action="avatar"]').click();
+  const dialog = page.locator(".avatar-dialog");
+  await expect(dialog.locator("p")).toContainText("Local only");
+  await expect(dialog.locator("label")).toBeHidden();
+  const icons = dialog.locator(".av-grid img");
+  await expect(icons).toHaveCount(100);
+  expect(await icons.evaluateAll(async imgs => {
+    await Promise.all(imgs.map(img => img.decode()));
+    return new Set(imgs.filter(i => i.naturalWidth === 12 && i.src.length <= 350).map(i => i.src)).size;
+  })).toBe(100);
+  const chosen = await icons.nth(34).getAttribute("src");
+  await icons.nth(34).click();
+  await dialog.locator('[type="submit"]').click();
+  await expect(own.locator("img")).toHaveAttribute("src", chosen);
+  await page.reload();
+  await expect(own.locator("img")).toHaveAttribute("src", chosen);
+  const alice = page.locator('.nick-item[data-nick="Alice"] img');
+  await alice.click();
+  await icons.nth(34).click();
+  await dialog.locator('[type="submit"]').click();
+  await expect(alice).toHaveAttribute("src", chosen);
+  expect(await page.evaluate(() => window.__testTauri.calls.some(c => c.args.raw?.includes("METADATA")))).toBe(false);
+  for (const style of ["classic", "fluent"]) {
+    await page.evaluate(s => localStorage.setItem("ferric-ui-style", s), style);
+    await page.reload();
+    await expect(own.locator(".nick-prefix")).toHaveText("@");
+    await expect(page.locator(".f-avatar")).toHaveCount(0);
+  }
+});
+
+test("IRCv3 avatar sharing is opt-in and external images never load automatically", async ({ page }) => {
+  await openTauriUi(page);
+  await page.evaluate(() => {
+    const { state, listeners } = window.__testTauri;
+    state.networks.local.caps = ["batch", "draft/metadata-2"];
+    state.revision++;
+    listeners.get("irc-event")({payload:{type:"Capabilities",payload:{network:"local", caps:state.networks.local.caps}}});
+  });
+  const own = page.locator('.nick-item[data-nick="Tester"] img');
+  const dialog = page.locator(".avatar-dialog");
+  await expect(async () => {
+    await own.click();
+    if (!(await dialog.locator("label").isVisible())) await page.keyboard.press("Escape");
+    await expect(dialog.locator("label")).toBeVisible({timeout:300});
+  }).toPass({timeout:6000});
+  const icon = dialog.locator(".av-grid img").nth(11);
+  const url = await icon.getAttribute("src");
+  await icon.click();
+  await expect(dialog.locator('[type="checkbox"]')).not.toBeChecked();
+  await dialog.locator('[type="checkbox"]').check();
+  await dialog.locator('[type="submit"]').click();
+  const sent = () => page.evaluate(() => window.__testTauri.calls.filter(c=>c.args.raw?.startsWith("METADATA")).map(c=>c.args.raw));
+  await expect.poll(sent).toEqual(["METADATA * SET avatar :" + url]);
+  const incoming = value => page.evaluate(v => window.__testTauri.listeners.get("irc-event")({payload:{
+    type:"Avatar",payload:{network:"local",nick:"Alice",value:v}
+  }}), value);
+  const alice = page.locator('.nick-item[data-nick="Alice"] img');
+  await incoming(url);
+  await expect(alice).toHaveAttribute("src",url);
+  await incoming("https://example.invalid/avatar.png");
+  await expect(alice).not.toHaveAttribute("src",url);
+  await expect(alice).toHaveAttribute("src",/^data:image\/gif/);
+  expect(await page.evaluate(() => window.__testTauri.calls.some(c => c.cmd === "fetch_avatar"))).toBe(false);
+  await own.click();
+  await dialog.locator("[data-auto]").click();
+  await dialog.locator('[type="submit"]').click();
+  await expect.poll(sent).toEqual(["METADATA * SET avatar :" + url, "METADATA * SET avatar"]);
 });

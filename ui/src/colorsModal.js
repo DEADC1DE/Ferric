@@ -94,6 +94,86 @@ export const DEFAULT_SCHEME_DARK = {
   }
 };
 
+export const DEFAULT_SCHEME_MODERN_DARK = {
+  name: "Modern Dark",
+  colors: {
+    ...DEFAULT_SCHEME_4400.colors,
+    action: "#ff93a4",
+    ctcp: "#70dbd3",
+    highlight: "#ff9e84",
+    info: "#b0b0c6",
+    info2: "#9698ae",
+    invite: "#ccafff",
+    join: "#72dbc1",
+    kick: "#ff7b8a",
+    mode: "#70dbd3",
+    nickname: "#ffae82",
+    normal: "#f2f1f8",
+    notice: "#ccafff",
+    notify: "#b0b0c6",
+    other: "#f2f1f8",
+    own: "#f2f1f8",
+    part: "#9698ae",
+    quit: "#ff7b8a",
+    topic: "#ffae82",
+    wallops: "#b0b0c6",
+    whois: "#70dbd3",
+    listbox: "#f2f1f8",
+    listbox_bg: "#14151f",
+    gray: "#9698ae",
+    title: "#f2f1f8",
+    treebar: "#b0b0c6",
+    treebar_bg: "#14151f",
+    mdi: "#f2f1f8",
+    mdi_bg: "#11121b",
+    editbox: "#f2f1f8",
+    editbox_bg: "#212331",
+    inactive: "#9698ae",
+    inactive_bg: "#14151f",
+    background: "#191a25",
+  }
+};
+
+export const DEFAULT_SCHEME_MODERN_LIGHT = {
+  name: "Modern Light",
+  colors: {
+    ...DEFAULT_SCHEME_CLASSIC.colors,
+    action: "#a52752",
+    ctcp: "#006d71",
+    highlight: "#aa4029",
+    info: "#696377",
+    info2: "#716b7d",
+    invite: "#7853b3",
+    join: "#187665",
+    kick: "#a52752",
+    mode: "#006d71",
+    nickname: "#a33f18",
+    normal: "#242333",
+    notice: "#7853b3",
+    notify: "#696377",
+    other: "#242333",
+    own: "#242333",
+    part: "#716b7d",
+    quit: "#a52752",
+    topic: "#a33f18",
+    wallops: "#696377",
+    whois: "#006d71",
+    listbox: "#242333",
+    listbox_bg: "#f6f3f5",
+    gray: "#716b7d",
+    title: "#242333",
+    treebar: "#696377",
+    treebar_bg: "#f6f3f5",
+    mdi: "#242333",
+    mdi_bg: "#faf8f8",
+    editbox: "#242333",
+    editbox_bg: "#f2eef1",
+    inactive: "#716b7d",
+    inactive_bg: "#f6f3f5",
+    background: "#fffdfe",
+  }
+};
+
 const STANDARD_16_COLORS = [
   "#ffffff", "#000000", "#00007f", "#009300", "#ff0000", "#7f0000", "#9c009c", "#fc7f00",
   "#ffff00", "#00fc00", "#009393", "#00ffff", "#0000fc", "#ff00ff", "#7f7f7f", "#d2d2d2"
@@ -161,7 +241,12 @@ export function initColorSchemes() {
       "4400": { ...DEFAULT_SCHEME_4400 },
       "Classic": { ...DEFAULT_SCHEME_CLASSIC },
       "Dark": { ...DEFAULT_SCHEME_DARK },
+      "Modern Dark": { ...DEFAULT_SCHEME_MODERN_DARK },
+      "Modern Light": { ...DEFAULT_SCHEME_MODERN_LIGHT },
     };
+  } else {
+    if (!colorSchemes["Modern Dark"]) colorSchemes["Modern Dark"] = { ...DEFAULT_SCHEME_MODERN_DARK };
+    if (!colorSchemes["Modern Light"]) colorSchemes["Modern Light"] = { ...DEFAULT_SCHEME_MODERN_LIGHT };
   }
 
   try {
@@ -181,7 +266,8 @@ export function followThemeScheme(theme) {
   try {
     if (localStorage.getItem(STORAGE_ACTIVE_SCHEME_KEY)) return;
   } catch { }
-  const name = theme === "light" ? "Classic" : "4400";
+  const isModern = typeof document !== "undefined" && document.documentElement?.dataset?.style === "modern-fluent";
+  const name = theme === "light" ? "Classic" : (isModern ? "Modern Dark" : "4400");
   if (!colorSchemes[name] || activeSchemeName === name) return;
   activeSchemeName = name;
   applyActiveColorScheme();
@@ -199,6 +285,10 @@ export function applyActiveColorScheme() {
   const scheme = getActiveColorScheme();
   if (!scheme || !scheme.colors) return;
   const root = document.documentElement;
+  // Modern supplies its own chat surface until a scheme is explicitly saved.
+  try {
+    root.toggleAttribute("data-auto-scheme", !localStorage.getItem(STORAGE_ACTIVE_SCHEME_KEY));
+  } catch { }
   for (const [key, val] of Object.entries(scheme.colors)) {
     root.style.setProperty(`--col-${key.replace(/_/g, "-")}`, val);
   }

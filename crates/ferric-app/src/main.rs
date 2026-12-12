@@ -32,6 +32,7 @@ use python_runtime::{DialogOp, PythonRuntime};
 mod script_irc;
 use script_irc::{send_effects, SendBudget};
 mod perf;
+mod avatar;
 use perf::{spawn_perf_logger, BackendPerfReport, PerfTelemetry};
 
 #[derive(Clone)]
@@ -4002,6 +4003,7 @@ async fn main() {
             load_connectd,
             send_message,
             send_raw,
+            avatar::fetch_avatar,
             set_fish_key,
             tls_fingerprint,
             set_allow_self_signed,

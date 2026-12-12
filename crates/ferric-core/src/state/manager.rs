@@ -956,6 +956,8 @@ impl AppState {
     }
 
     pub fn handle_event(&mut self, event: &IrcEvent) {
+        // Avatar notifications are transient UI state, not part of every chat snapshot.
+        if matches!(event, IrcEvent::Avatar { .. }) { return; }
         self.mark_dirty();
         match event {
             IrcEvent::Raw { network, raw } => {
@@ -1031,6 +1033,7 @@ impl AppState {
                 let prefs = self.irc_prefs;
                 let net = self.ensure_network(network);
                 net.connected = false;
+                net.caps.clear();
                 // The user lists are stale now; NAMES after the next connect rebuilds them.
                 // Without this, nicks that left while offline would stay for good.
                 for buf in net.buffers.values_mut() {
@@ -1803,7 +1806,7 @@ impl AppState {
                         .retain(|n| !targets.iter().any(|t| t.eq_ignore_ascii_case(n)));
                 }
             }
-            IrcEvent::StandardReply { .. } => {}
+            IrcEvent::Avatar { .. } | IrcEvent::StandardReply { .. } => {}
         }
     }
 }

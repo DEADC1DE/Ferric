@@ -6,6 +6,8 @@ authors = ["DEADC0DE"]
 description = "Ferric Desktop Application"
 
 [dependencies]
+base64 = "0.22"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 ferric-core = { path = "../ferric-core" }
 tokio = { version = "1.43", features = ["full"] }
 serde = { version = "1.0", features = ["derive"] }

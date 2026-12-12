@@ -43,6 +43,9 @@ import {
   setWhoisInfo
 } from "./addressBookModal.js";
 
+import { mountModern, rankLabel, rankGroup } from "./modern.js";
+import { avatarHtml, avatarEvent, editAvatar, syncAvatars } from "./avatars.js";
+
 // Check if running inside Tauri
 const isTauri = window.__TAURI_INTERNALS__ !== undefined;
 let invoke = async () => { };
@@ -426,6 +429,8 @@ function applyUiStyle(style, persist = true) {
     } catch { }
   }
   applyWorkspaceWidths();
+  rendered.nickSrc = null;
+  clearRowCaches();
   rendered.sidebarStructure = null;
   render();
 }
@@ -588,13 +593,15 @@ function formatFishCommandKey(key) {
 }
 
 // Initial DOM Shell Mount (runs once)
+let updateModern;
 function mountAppShell() {
   const app = document.getElementById("app");
   if (!app) return;
 
   app.innerHTML = `
+    <div class="m-top">
     <header class="app-menu-bar" role="menubar" aria-label="Application menu" data-i18n-aria-label="menu.aria">
-      <div class="app-brand">FERRIC</div>
+      <div class="app-brand"><svg class="modern-only" viewBox="0 0 32 32" width="28" height="28" aria-hidden="true"><path fill="currentColor" d="M2 28 12 4h19l-3 7H17l-1.6 4H26l-3 7H12.5L10 28Z"/></svg>Ferric</div>
       <details class="menu-dropdown">
         <summary role="menuitem" data-i18n="menu.file">File</summary>
         <div class="menu-popover" role="menu">
@@ -634,6 +641,7 @@ function mountAppShell() {
           <button type="button" role="menuitem" class="has-key" data-menu-action="open-options"><span data-i18n="menu.options">Options…</span><kbd class="menu-key">Alt+O</kbd></button>
           <div class="menu-separator" role="separator"></div>
           <button type="button" role="menuitem" class="has-key" data-menu-action="open-script-editor"><span data-i18n="menu.scriptEditor">Scripts Editor…</span><kbd class="menu-key">Alt+R</kbd></button>
+          <button type="button" role="menuitem" data-menu-action="avatar" data-i18n="avatar.menu">My avatar…</button>
           <button type="button" role="menuitem" data-menu-action="open-server-manager" data-i18n="menu.serverManager">Server manager…</button>
           <button type="button" role="menuitem" data-menu-action="open-znc-control" data-i18n="menu.zncControl">ZNC Control Center…</button>
           <button type="button" role="menuitem" data-menu-action="open-unreal-admin" data-i18n="menu.unrealAdmin">UnrealIRCd Admin…</button>
@@ -678,6 +686,7 @@ function mountAppShell() {
       <span class="toolbar-product"><span>Ferric</span></span>
     </div>
 
+    </div>
     <div class="workspace">
       <aside class="sidebar" id="sidebar" aria-label="Servers and channels" data-i18n-aria-label="ws.sidebarAria">
         <div class="sidebar-heading">
@@ -775,6 +784,10 @@ function mountAppShell() {
     <div id="context-menu" class="context-menu" style="display:none;"></div>
   `;
 
+  updateModern = mountModern({
+    state, networks: sortedNetworks, activate: activateBuffer, find: openLogFind,
+    profile: showAvatar, connect: openConnectDialog, refresh: renderSoon,
+  });
   applyI18n(app);
   applyTheme(activeTheme, false);
   initColorSchemes();
@@ -990,7 +1003,7 @@ const SIDEBAR_WIDTH_KEY = "ferric-sidebar-width";
 const NICKLIST_WIDTH_KEY = "ferric-nicklist-width";
 const DEFAULT_SIDEBAR_WIDTH = 176;
 const DEFAULT_NICKLIST_WIDTH = 148;
-const MODERN_SIDEBAR_WIDTH = 240;
+const MODERN_SIDEBAR_WIDTH = 218;
 const MODERN_NICKLIST_WIDTH = 200;
 const MIN_SIDEBAR_WIDTH = 100;
 const MIN_NICKLIST_WIDTH = 80;
@@ -1003,9 +1016,13 @@ function defaultNicklistWidth() {
   return activeUiStyle === "modern-fluent" ? MODERN_NICKLIST_WIDTH : DEFAULT_NICKLIST_WIDTH;
 }
 
+function widthKey(key) {
+  return activeUiStyle === "modern-fluent" ? key + "-modern" : key;
+}
+
 function readSavedWidth(key, fallback) {
   try {
-    const val = parseInt(localStorage.getItem(key), 10);
+    const val = parseInt(localStorage.getItem(widthKey(key)), 10);
     if (!isNaN(val) && val >= 50 && val <= 1200) return val;
   } catch { }
   return fallback;
@@ -1060,7 +1077,7 @@ function initWorkspaceResizers() {
 
       const currentWidth = Math.round(targetEl.getBoundingClientRect().width);
       try {
-        localStorage.setItem(storageKey, String(currentWidth));
+        localStorage.setItem(widthKey(storageKey), String(currentWidth));
       } catch { }
     };
 
@@ -1073,7 +1090,7 @@ function initWorkspaceResizers() {
       const defaultWidth = typeof defaultWidthFn === "function" ? defaultWidthFn() : defaultWidthFn;
       const cssVar = side === "left" ? "--sidebar-width" : "--nicklist-width";
       document.documentElement.style.setProperty(cssVar, `${defaultWidth}px`);
-      try { localStorage.removeItem(storageKey); } catch { }
+      try { localStorage.removeItem(widthKey(storageKey)); } catch { }
     });
 
     resizer.addEventListener("keydown", (e) => {
@@ -1084,7 +1101,7 @@ function initWorkspaceResizers() {
         const newWidth = Math.max(minWidth, Math.min(maxW, currentWidth + step));
         const cssVar = side === "left" ? "--sidebar-width" : "--nicklist-width";
         document.documentElement.style.setProperty(cssVar, `${newWidth}px`);
-        try { localStorage.setItem(storageKey, String(newWidth)); } catch { }
+        try { localStorage.setItem(widthKey(storageKey), String(newWidth)); } catch { }
         e.preventDefault();
       }
     });
@@ -1102,6 +1119,22 @@ const MAX_COMMAND_HISTORY = 200;
 let delegatedHandlersAttached = false;
 let staticHandlersAttached = false;
 let contextMenuInitialized = false;
+
+function refreshAvatars() {
+  rendered.nickSrc = null;
+  clearRowCaches();
+  renderSoon();
+}
+
+function showAvatar(nick) {
+  const net = state.networks[state.active_network];
+  if (!net || activeUiStyle !== "modern-fluent") return;
+  editAvatar(net, nick || net.current_nick || net.nick, invoke, () => {
+    const current = state.networks[net.id];
+    if (current && isTauri) syncAvatars(current, invoke);
+    refreshAvatars();
+  }, isTauri && !proxySettings.enabled);
+}
 
 function attachDelegatedHandlers() {
   if (delegatedHandlersAttached) return;
@@ -1188,6 +1221,9 @@ function attachDelegatedHandlers() {
   }
 
   if (nicks) {
+    nicks.addEventListener("click", (e) => {
+      if (e.target.closest(".f-avatar")) showAvatar(e.target.closest(".nick-item")?.dataset.nick);
+    });
     nicks.addEventListener("mousedown", (e) => {
       if (e.button === 0 || e.button === 2) e.preventDefault();
     });
@@ -1208,6 +1244,15 @@ function attachDelegatedHandlers() {
       if (input && !input.disabled) input.focus({ preventScroll: true });
     });
   }
+}
+
+function openConnectDialog() {
+  dismissSlotDialogs();
+  state.showConnectModal = true;
+  state.showFishModal = false;
+  state.showOptionsModal = false;
+  state.showNotesModal = false;
+  renderModal();
 }
 
 function attachStaticHandlers() {
@@ -1323,6 +1368,9 @@ function attachStaticHandlers() {
         case "open-script-editor":
           scriptEditor.open();
           break;
+        case "avatar":
+          showAvatar();
+          break;
         case "open-server-manager":
           openServerManagerDialog();
           break;
@@ -1368,6 +1416,7 @@ function attachStaticHandlers() {
           const wantCompact = item.dataset.menuAction === "set-compact";
           if (state.compact !== wantCompact && !(wantCompact && state.fullscreen)) {
             state.compact = wantCompact;
+            if (activeUiStyle === "modern-fluent") clearRowCaches();
             saveViewFlag("compact");
             render();
           }
@@ -1446,12 +1495,7 @@ function attachStaticHandlers() {
           return;
         }
       }
-      dismissSlotDialogs();
-      state.showConnectModal = true;
-      state.showFishModal = false;
-      state.showOptionsModal = false;
-      state.showNotesModal = false;
-      renderModal();
+      openConnectDialog();
     });
   }
 
@@ -1657,6 +1701,7 @@ function syncViewMenu() {
   const disabled = {
     "toggle-fullscreen": state.compact || !isTauri,
     "set-compact": state.fullscreen,
+    "avatar": !state.networks[state.active_network],
     "toggle-ontop": !isTauri,
   };
   for (const [action, value] of Object.entries(disabled)) {
@@ -2312,6 +2357,7 @@ async function syncOnce() {
     }
 
     state.networks = networks;
+    for (const net of Object.values(networks)) syncAvatars(net, invoke);
     state.networkPrefix = backendState.network_prefix && typeof backendState.network_prefix === "object" ? backendState.network_prefix : {};
 
     // WHOIS answers arrive as server notices (sender "*"), in the status window or, with "show whois
@@ -2684,7 +2730,7 @@ function render() {
   const input = document.getElementById("chat-input");
   if (input) {
     const placeholder = activeBuf
-      ? t("ws.inputBuffer", { name: activeBuf.name })
+      ? t(activeUiStyle === "modern-fluent" ? "modern.message" : "ws.inputBuffer", { name: activeBuf.name })
       : t("ws.inputIdle");
     if (input.placeholder !== placeholder) input.placeholder = placeholder;
     if (input.disabled) input.disabled = false;
@@ -2805,6 +2851,8 @@ function updateSidebar() {
   if (!navSection) return;
 
   const networks = sortedNetworks();
+  const active = state.networks[state.active_network];
+  updateModern?.(networks, active, active?.buffers?.[active.active_buffer]);
   const structureKey = `${activeUiStyle}|` + networks.map((net) => {
     const isCollapsed = Boolean(state.collapsedNets[net.id]);
     const bufs = listedBuffers(net).map((buf) => `${buf.name}:${buf.is_channel ? 1 : 0}`).join(",");
@@ -2840,7 +2888,9 @@ function updateSidebar() {
     const isCurNet = state.active_network === net.id;
     const isCollapsed = Boolean(state.collapsedNets[net.id]);
     // The network's status window is the network entry itself (as in the classic client), so it gets no row of its own.
-    const rows = listedBuffers(net).filter((buf) => buf.name.toLowerCase() !== "status").map(buf => {
+    const entries = listedBuffers(net).filter((buf) => buf.name.toLowerCase() !== "status");
+    if (activeUiStyle === "modern-fluent") entries.sort((a,b) => Number(b.is_channel) - Number(a.is_channel));
+    const rows = entries.map((buf, index) => {
       const isActive = isCurNet && net.active_buffer === buf.name.toLowerCase();
       const isQuery = !buf.is_channel && buf.name.toLowerCase() !== "status";
       const iconClass = buf.is_channel ? "icon-chan" : (isQuery ? "icon-query" : "icon-status");
@@ -2848,7 +2898,9 @@ function updateSidebar() {
       const activity = buf.highlight_count > 0 ? "act-highlight" : (buf.unread_count > 0 ? "act-unread" : "act-idle");
       const attention = state.attention.has(`${net.id}/${buf.name.toLowerCase()}`);
 
-      return `
+      const section = activeUiStyle === "modern-fluent" && (!index || entries[index-1].is_channel !== buf.is_channel)
+        ? `<div class="m-section" data-i18n="${buf.is_channel ? "modern.channels" : "modern.direct"}">${t(buf.is_channel ? "modern.channels" : "modern.direct")}</div>` : "";
+      return `${section}
           <div class="channel-item ${activity} ${isActive ? "active" : ""} ${attention ? "is-attention" : ""}" tabindex="0" data-net="${escapeHtml(net.id)}" data-buf="${escapeHtml(buf.name)}">
             <span class="chan-label"><span class="chan-icon ${iconClass}" aria-hidden="true"></span><span class="chan-name">${escapeHtml(displayName)}</span></span>
             <div class="channel-right">
@@ -3310,7 +3362,7 @@ function keepLogPinned(log, frames = 4) {
 
 // The estimate is the height of a one-line row in the current font: the smallest of the newest rows.
 function syncRowEstimate(log) {
-  const fontKey = `${appOptions.fontFamily || ""}|${appOptions.fontSize || ""}`;
+  const fontKey = `${activeUiStyle}|${state.compact}|${appOptions.fontFamily || ""}|${appOptions.fontSize || ""}`;
   if (log._rowEstimate > 0 && log._rowEstimateFont === fontKey) return;
   let h = 0;
   const rows = logWin.rows;
@@ -3715,10 +3767,15 @@ function buildMessageRow(msg, nickColor, modePrefix) {
     // Options > IRC "Prefix own messages": off, our own lines carry no nick in front.
     const hideOwnPrefix = isOwn && appOptions.prefixOwnMessages === false;
     if (!hideOwnPrefix) {
-      lead = `<span class="msg-sender" data-nick="${escapeHtml(msg.sender)}" style="color: ${escapeHtml(finalNickColor)}">(${escapeHtml(prefix)}${escapeHtml(msg.sender)})</span> `;
+      const name = escapeHtml(prefix) + escapeHtml(msg.sender);
+      const label = activeUiStyle === "modern-fluent" && !state.compact ? name : `(${name})`;
+      lead = `<span class="msg-sender" data-nick="${escapeHtml(msg.sender)}" style="color: ${escapeHtml(finalNickColor)}">${label}</span> `;
     }
   }
 
+  if (activeUiStyle === "modern-fluent" && lead && (kind === "chat" || kind === "action")) {
+    lead = avatarHtml(net, msg.sender) + lead;
+  }
   const botBadge = msg.is_bot ? `<span class="msg-bot-badge">${escapeHtml(t("msg.botBadge"))}</span> ` : "";
   const timeSpan = time ? `<span class="msg-time">${parseIrcToHtml(time)}</span> ` : "";
   let replyQuote = "";
@@ -3858,11 +3915,21 @@ function updateNicklist(activeBuf) {
     nickSelection.nicks = new Set([...nickSelection.nicks].filter((nick) => present.has(nick)));
   }
 
-  const html = usersList.map((user) => {
+  const groups = new Map();
+  if (activeUiStyle === "modern-fluent") {
+    for (const user of usersList) {
+      const group = rankGroup(user.prefix);
+      groups.set(group, (groups.get(group) || 0) + 1);
+    }
+  }
+  const html = usersList.map((user, i) => {
     const color = nickColorFor(user);
-    return `
+    const group = rankGroup(user.prefix);
+    const heading = groups.size && (!i || rankGroup(usersList[i-1].prefix) !== group)
+      ? rankLabel(user.prefix, groups.get(group)) : "";
+    return `${heading}
       <div class="nick-item" style="color: ${escapeHtml(color)}" data-net="${escapeHtml(state.active_network || "")}" data-nick="${escapeHtml(user.nick)}" title="${escapeHtml(t("side.nickDblClick", { nick: user.nick }))}">
-        <span class="nick-prefix">${escapeHtml(user.prefix || "")}</span><span class="nick-name">${escapeHtml(user.nick)}</span>
+        ${activeUiStyle === "modern-fluent" ? avatarHtml(state.networks[state.active_network], user.nick) : ""}<span class="nick-prefix">${escapeHtml(user.prefix || "")}</span><span class="nick-name">${escapeHtml(user.nick)}</span>
       </div>
     `;
   }).join("");
@@ -3888,8 +3955,9 @@ function nickColorFor(user) {
   if (!state.nickColors) return "var(--nicklist-text)";
   const net = state.networks[state.active_network];
   const ownNick = net ? (net.current_nick || net.nick) : "";
-  const abColor = matchNickColor(user, ownNick);
+  const abColor = matchNickColor(user, ownNick, activeUiStyle === "modern-fluent");
   if (abColor) return abColor;
+  if (activeUiStyle === "modern-fluent") return `var(--m-${rankGroup(user.prefix)})`;
   return NICK_COLOR_RULES.find((rule) => rule.test(user))?.color || "var(--nicklist-text)";
 }
 
@@ -3907,8 +3975,9 @@ function senderColor(sender) {
   const net = state.networks[state.active_network];
   const ownNick = net ? (net.current_nick || net.nick) : "";
   if (user) {
-    const abColor = matchNickColor(user, ownNick);
+    const abColor = matchNickColor(user, ownNick, activeUiStyle === "modern-fluent");
     if (abColor) return abColor;
+    if (user.prefix && activeUiStyle === "modern-fluent") return `var(--m-${rankGroup(user.prefix)})`;
     if (user.prefix) return NICK_COLOR_RULES.find((rule) => rule.test(user))?.color || "var(--nicklist-text)";
   } else {
     const abColor = matchNickColor({ nick: sender, prefix: "" }, ownNick);
@@ -4758,6 +4827,11 @@ async function handleUserInput(text) {
         invalidateLog();
         render();
       }
+    } else if (buf && activeUiStyle === "modern-fluent") {
+      // The offline demo has no backend to echo messages.
+      buf.messages.push({ id: nextLocalId(), local: true, sender: net.nick, text, spans: [], timestamp: Date.now() });
+      invalidateLog();
+      render();
     }
   }
 }
@@ -7236,8 +7310,8 @@ function renderOptionsPage() {
   }
   if (state.optionsPage === "themes") {
     const presets = [
-      { id: "modern-fluent-dark", style: "modern-fluent", theme: "dark", bg: "linear-gradient(135deg, #0b0c0d 55%, #38bdf8 55%)" },
-      { id: "modern-fluent-light", style: "modern-fluent", theme: "light", bg: "linear-gradient(135deg, #f3f5f8 55%, #0067c0 55%)" },
+      { id: "modern-fluent-dark", style: "modern-fluent", theme: "dark", bg: "linear-gradient(135deg, #191a25 55%, #ff9e84 55%)" },
+      { id: "modern-fluent-light", style: "modern-fluent", theme: "light", bg: "linear-gradient(135deg, #fffdfe 55%, #aa4029 55%)" },
       { id: "fluent-dark", style: "fluent", theme: "dark", bg: "linear-gradient(135deg, #1c1f24 55%, #0078d4 55%)" },
       { id: "fluent-light", style: "fluent", theme: "light", bg: "linear-gradient(135deg, #f3f5f8 55%, #0067c0 55%)" },
       { id: "classic-dark", style: "classic", theme: "dark", bg: "linear-gradient(135deg, #000000 55%, #1f78d1 55%)" },
@@ -8441,6 +8515,8 @@ async function initTauri() {
           noteActivity("irc");
           const ircEvent = event.payload;
           const payload = ircEvent?.payload;
+          if (ircEvent && avatarEvent(ircEvent)) refreshAvatars();
+          if (ircEvent?.type === "Avatar") return;
           const net = payload && state.networks[payload.network];
           if (ircEvent?.type === "Message" && typeof payload?.sender === "string" && payload.sender_host) {
             rememberSenderHost(payload.sender, payload.sender_host);

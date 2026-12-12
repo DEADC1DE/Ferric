@@ -41,7 +41,10 @@ Rust core · Tauri 2 shell · Windows and Linux
 - **Your setup, imported once.** Drop your `connectd.mrc` into `Scripts` and keep your `blow.ini`: Ferric moves servers and FiSH keys into its own database, CBC and ECB modes included, and deletes the plain-text files.
 - **Passwords under lock, if you want.** Set a master password and server passwords are stored encrypted; leave it unset and they are stored as they are. Your choice, on Windows and Linux alike.
 - **Encrypted by key.** Messages to a target with a stored FiSH key go out encrypted (ECB or CBC); incoming ones are decrypted. DH1080 key exchange for queries.
-- **Four looks, one switch.** Fluent Dark, Fluent Light, Classic Dark and Classic Light, or follow the system's dark mode.
+- **Three styles.** Modern Fluent, Fluent and Classic each support dark and light themes or follow the system.
+- **Avatars in Modern Fluent.** Open **Tools → My avatar…** for your network or click a picture in the nick list to customize that nick locally. Choose from 100 pixel avatars or load a public HTTPS PNG or JPEG. **Automatic** clears the local choice. Nicknames can change owners, so pictures are no proof of identity.
+  - Without IRCv3 Metadata, choices stay on this device. On compatible networks you can opt in to sharing your own avatar per network. Ferric sends a small GIF data URL or your chosen HTTPS URL. Other clients may not display embedded images.
+  - External images load only on request in the desktop app. The image host sees your IP. Direct loading is disabled with an IRC proxy. Images must be at most 1 MiB and 2048 × 2048 pixels.
 - **Classic habits.** Right-click menus, nick colors by channel mode, a tree of options, Tab completion for nicks, and the shortcuts you know: **Alt+O** for Options, **Alt+R** for the Scripts Editor.
 - **Scripts that do real work.** `.mrc` scripts with aliases, events, timers, menus, custom `@windows` and text files, or `.py` Python scripts.
 - **Native core.** Connections, IRC parsing, TLS, FiSH, and config handling are plain Rust in the `ferric-core` crate. The interface is a light Vite app, no heavy framework.

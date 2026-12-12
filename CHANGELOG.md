@@ -4,7 +4,11 @@ All notable changes to Ferric are documented in this file.
 
 ## [Unreleased]
 
+### Added
+- **Modern Fluent workspace & avatars**: Added the `modern-fluent` workspace layout with server rail (`#m-rail`), skyline banner, nicklist rank groups, avatars (`avatars.js`/`avatar.rs`), custom server icons with interactive crop/zoom/rotate modal (`imageCropModal.js`), Discord-style pulsing red unread badges for queries, and `Modern Dark` / `Modern Light` color schemes in **Colors (`Alt+K`)**.
+
 ### Fixed
+- Kept single-line compact IRC chat formatting in Modern **Normal** mode, fixed `#m-rail` click reliability during rapid unread updates via `mousedown` delegation, kept RSS ticker on the single top toolbar row, and ensured Colors (`Alt+K`) variables apply cleanly in Modern style.
 - Queries routed into the active window (`event.kind === "query"`) now keep the sender nickname visible instead of rendering as nickless info lines.
 - `log_incoming` now also logs `JOIN`, `PART`, `KICK`, `MODE`, `TOPIC`, `QUIT`, `NICK`, and `Error` events in addition to `PRIVMSG`/`NOTICE`/`ACTION`.
 
