@@ -9,7 +9,7 @@
 //! A `connectd.mrc` found next to the database is imported once and then deleted, together with
 //! the old order file, so the passwords do not stay on disk in plain text.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -301,20 +301,24 @@ impl ServerStore {
         for row in rows {
             check_row(row).map_err(StoreError::Other)?;
         }
-        let kept: HashMap<String, ServerMeta> =
-            self.order()?.into_iter().map(|m| (server_meta_key(&m.host, m.port, &m.ident), m)).collect();
+        let mut kept: HashMap<String, VecDeque<ServerMeta>> = HashMap::new();
+        for m in self.order()? {
+            kept.entry(server_meta_key(&m.host, m.port, &m.ident)).or_default().push_back(m);
+        }
         let sealed = rows.iter().map(|r| self.seal(r.password.as_deref())).collect::<R<Vec<_>>>()?;
         self.conn.execute_batch("BEGIN")?;
         let result = (|| {
             self.conn.execute("DELETE FROM servers", [])?;
             for (i, (row, password)) in rows.iter().zip(sealed).enumerate() {
-                let meta = kept.get(&server_meta_key(&row.host, row.port, &row.username));
+                let meta = kept
+                    .get_mut(&server_meta_key(&row.host, row.port, &row.username))
+                    .and_then(VecDeque::pop_front);
                 self.conn.execute(
                     "INSERT INTO servers (position, host, port, use_tls, password, nick, altnick, username, realname, name, enabled)
                      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
                     params![
                         i as i64, row.host, row.port, row.use_tls, password, row.nick, row.altnick, row.username,
-                        row.realname, meta.map_or("", |m| m.name.as_str()), meta.is_none_or(|m| m.enabled)
+                        row.realname, meta.as_ref().map_or("", |m| m.name.as_str()), meta.as_ref().is_none_or(|m| m.enabled)
                     ],
                 )?;
             }
@@ -328,22 +332,26 @@ impl ServerStore {
     /// not named keep their place after the named ones.
     pub fn save_order(&mut self, entries: &[ServerMeta]) -> R<()> {
         let current = self.order()?;
-        let mut position: HashMap<String, usize> = HashMap::new();
+        let mut buckets: HashMap<String, VecDeque<usize>> = HashMap::new();
         for (i, e) in entries.iter().enumerate() {
-            position.entry(server_meta_key(&e.host, e.port, &e.ident)).or_insert(i);
+            buckets.entry(server_meta_key(&e.host, e.port, &e.ident)).or_default().push_back(i);
         }
-        let mut ranked: Vec<(usize, usize)> = current
-            .iter()
-            .enumerate()
-            .map(|(i, m)| (position.get(&server_meta_key(&m.host, m.port, &m.ident)).copied().unwrap_or(entries.len() + i), i))
-            .collect();
+        let mut assigned: Vec<Option<usize>> = Vec::with_capacity(current.len());
+        let mut ranked: Vec<(usize, usize)> = Vec::with_capacity(current.len());
+        for (i, m) in current.iter().enumerate() {
+            let matched = buckets
+                .get_mut(&server_meta_key(&m.host, m.port, &m.ident))
+                .and_then(VecDeque::pop_front);
+            assigned.push(matched);
+            ranked.push((matched.unwrap_or(entries.len() + i), i));
+        }
         ranked.sort();
         self.conn.execute_batch("BEGIN")?;
         let result = (|| {
             self.conn.execute("UPDATE servers SET position = position + 1000000", [])?;
             for (new_pos, (_, old_pos)) in ranked.iter().enumerate() {
                 let m = &current[*old_pos];
-                let wanted = entries.iter().find(|e| server_meta_key(&e.host, e.port, &e.ident) == server_meta_key(&m.host, m.port, &m.ident));
+                let wanted = assigned[*old_pos].map(|idx| &entries[idx]);
                 let (name, enabled) = wanted.map_or((m.name.as_str(), m.enabled), |e| (e.name.trim(), e.enabled));
                 self.conn.execute(
                     "UPDATE servers SET position = ?1, name = ?2, enabled = ?3 WHERE position = ?4",
@@ -713,6 +721,37 @@ mod tests {
         let rows = s.rows().unwrap();
         s.save_rows(&rows, Some(s.revision().unwrap())).unwrap();
         assert_eq!(s.order().unwrap()[0].name, "Bee");
+    }
+
+    #[test]
+    fn duplicate_host_port_ident_keeps_individual_names_and_flags() {
+        let dir = temp_dir("dup_znc");
+        let mut s = ServerStore::open(&dir.join("ferric.db")).unwrap();
+        let mut first = row("127.0.0.1", Some("user/one:pw"));
+        first.port = 5000;
+        let mut second = row("127.0.0.1", Some("user/two:pw"));
+        second.port = 5000;
+        let rev = s.save_rows(&[first.clone(), second.clone()], None).unwrap();
+        let mut order = s.order().unwrap();
+        order[0].name = "SiteA".into();
+        order[1].name = "sitenamen-ircd".into();
+        order[1].enabled = false;
+        s.save_order(&order).unwrap();
+        let entries = s.entries().unwrap();
+        assert_eq!(
+            entries.iter().map(|e| (e.label.as_str(), e.enabled)).collect::<Vec<_>>(),
+            [("SiteA", true), ("sitenamen-ircd", false)]
+        );
+        // Updating rows preserves each duplicate's individual name and enabled flag.
+        let mut third = row("127.0.0.1", Some("user/three:pw"));
+        third.port = 5000;
+        s.save_rows(&[first, second, third], Some(s.revision().unwrap())).unwrap();
+        let saved_order = s.order().unwrap();
+        assert_eq!(
+            saved_order.iter().map(|m| (m.name.as_str(), m.enabled)).collect::<Vec<_>>(),
+            [("SiteA", true), ("sitenamen-ircd", false), ("", true)]
+        );
+        assert!(rev < s.revision().unwrap());
     }
 
     #[test]

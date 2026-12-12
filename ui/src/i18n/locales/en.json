@@ -646,6 +646,8 @@
     "opt.showNicklistAvatars": "Show avatars in nick list",
     "opt.showChatAvatars": "Show avatars in chat",
     "opt.showSwitchbar": "Show switchbar",
+    "opt.showServerBadges": "Show unread counter on server icons",
+    "opt.showChannelBadges": "Show unread counter in channel list",
     "opt.colorSchemes": "Color Schemes",
     "opt.configureColorsForChatMessagesEventsNicknameList": "Configure colors for chat messages, events, nickname list, treebar, and editbox.",
     "opt.openColorsDialogAltKDots": "Open Colors Dialog (Alt+K)…",
