@@ -7728,6 +7728,11 @@ function renderOptionsModal() {
   const container = document.getElementById("modal-container");
   if (!container) return;
 
+  // Every click redraws the dialog; tree and page stay where they were scrolled to.
+  const treeTop = container.querySelector(".options-tree")?.scrollTop || 0;
+  const oldPage = container.querySelector(".options-page");
+  const pageTop = oldPage?.dataset.shown === state.optionsPage ? oldPage.scrollTop : 0;
+
   container.innerHTML = `
     <div class="modal-overlay" id="options-modal-backdrop">
       <div class="modal-card options-dialog" role="dialog" aria-modal="true" aria-labelledby="options-title">
@@ -7737,7 +7742,7 @@ function renderOptionsModal() {
             <div class="options-tree-heading">${t("opt.categoryColon")}</div>
             <nav class="options-tree" aria-label="${escapeHtml(t("opt.optionCategories"))}">${renderOptionsTree()}</nav>
           </aside>
-          <div class="options-page">${renderOptionsPage()}</div>
+          <div class="options-page" data-shown="${state.optionsPage}">${renderOptionsPage()}</div>
         </div>
         <div class="options-dialog-actions">
           <button id="options-ok" class="btn btn-primary" type="button">${t("common.ok")}</button>
@@ -7748,6 +7753,8 @@ function renderOptionsModal() {
       ${renderOptionsSubmodal()}
     </div>
   `;
+  container.querySelector(".options-tree").scrollTop = treeTop;
+  container.querySelector(".options-page").scrollTop = pageTop;
 
   // Bind subdialog buttons
   container.querySelectorAll("[data-subdialog]").forEach((btn) => {

@@ -351,3 +351,17 @@ test("a query with unread messages is listed above the channel list until opened
   await expect(row).toHaveCount(0);
   await expect(page.locator(".m-nav")).toBeHidden();
 });
+
+test("choosing a category at the bottom keeps the options tree scrolled", async ({ page }) => {
+  await page.setViewportSize({ width: 1000, height: 380 });
+  await page.keyboard.press("Alt+o");
+  const tree = page.locator(".options-tree");
+  await tree.locator('[data-page="themes"]').scrollIntoViewIfNeeded();
+  const top = await tree.evaluate((el) => el.scrollTop);
+  expect(top).toBeGreaterThan(0);
+  for (const id of ["display-rss", "themes"]) {
+    await tree.locator(`[data-page="${id}"]`).click();
+    await expect(tree.locator(`[data-page="${id}"]`)).toHaveClass(/is-selected/);
+    expect(await tree.evaluate((el) => el.scrollTop)).toBe(top);
+  }
+});
