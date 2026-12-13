@@ -238,7 +238,7 @@ export function mountModern({ state, networks, activate, find, profile, connect,
         row.onclick = () => activate(net.id, buf.name);
         queryRows.set(key, row);
       }
-      [buf.name, networkTitle(net), String(buf.unread_count)].forEach((text, i) => {
+      [buf.name, networkTitle(net), buf.unread_count > 0 ? String(buf.unread_count) : ""].forEach((text, i) => {
         if (row.children[i].textContent !== text) row.children[i].textContent = text;
       });
       return row;
@@ -340,12 +340,11 @@ export function mountModern({ state, networks, activate, find, profile, connect,
         for (const b of Object.values(n.buffers)) {
           if (b.left) continue;
           const u = b.unread_count || 0;
-          if (u > 0) {
-            c += u;
-            if (!b.is_channel && b.name.toLowerCase() !== "status") {
-              dm += u;
-              pending.push({ net: n, buf: b });
-            }
+          c += u;
+          if (!b.is_channel && b.name.toLowerCase() !== "status") {
+            dm += u;
+            // A blinking query is listed too, even when the backend has not counted its lines.
+            if (u > 0 || state.attention.has(`${n.id}/${b.name.toLowerCase()}`)) pending.push({ net: n, buf: b });
           }
         }
       }

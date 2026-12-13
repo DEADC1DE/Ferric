@@ -329,6 +329,9 @@
   .m-nav b {
     margin-left: auto;
   }
+  .m-nav b:empty {
+    display: none;
+  }
   .m-nav {
     flex: none;
     max-height: 35%;
