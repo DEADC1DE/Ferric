@@ -14,7 +14,7 @@
 
 ![Modern Fluent in dark mode with three networks, a channel skyline, unread messages and a nick list grouped by IRC rank](assets/screenshots/workspace.png)
 
-**[Ferric v0.3.0](CHANGELOG.md)** fixes Classic chat flicker and keeps your place as messages arrive. In Modern Fluent, pick a skyline for each channel or switch to compact mode. The screenshots use fictional networks, nicks and conversations.
+**[Ferric v0.3.1](CHANGELOG.md)** lists unread queries at the top of the sidebar and hardens TLS and FiSH. In Modern Fluent, pick a skyline for each channel or switch to compact mode. The screenshots use fictional networks, nicks and conversations.
 
 ## Three networks. One ping with your name on it.
 

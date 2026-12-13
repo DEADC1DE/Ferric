@@ -4,6 +4,33 @@ All notable changes to Ferric are documented in this file.
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-13
+
+### Added
+- The color dialog offers the theme default again. **Default** selects it and drops your saved scheme.
+- **View → Server list** hides the server icons in Modern Fluent. The channel list then shows all networks.
+- Modern Fluent lists queries with unread messages at the top of the sidebar.
+- **Page Up** and **Page Down** scroll the chat while you type.
+
+### Changed
+- An unread query blinks until you open it.
+- Compact channel rows in Modern Fluent sit closer together.
+- Windows close by their buttons or **Escape**, no longer by a click beside them.
+- Quick switch and the Unread button are gone from the Modern sidebar.
+- Updated to Tauri 2.13.1 and refreshed other dependencies.
+
+### Security
+- A certificate that passes the public authority check is required again on later connects. Only other certificates are pinned by fingerprint.
+- An incoming FiSH key offer replaces an existing key only while your own `/keyx` with that nick is waiting.
+- Ferric warns when a server password or SASL login is sent without TLS.
+- Turning off typing notifications now stops them on every path.
+
+### Fixed
+- Encrypted replies and multiline messages reach FiSH partners readable.
+- A rejected multiline message stays in the input line so you can send it again.
+- Reaction changes update older messages without reloading or losing history.
+- Saved color schemes paint Fluent surfaces and reach the channel list and nick list.
+
 ## [0.3.0] - 2026-12-12
 
 ### Fixed
