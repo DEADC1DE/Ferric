@@ -69,9 +69,6 @@ export function openUnrealAdmin() {
   modalEl = document.createElement("div");
   modalEl.id = "unreal-modal-backdrop";
   modalEl.className = "modal-overlay";
-  modalEl.addEventListener("click", (e) => {
-    if (e.target === modalEl) closeUnrealAdmin();
-  });
   modalEl.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
       e.preventDefault();

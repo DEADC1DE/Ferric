@@ -7,7 +7,6 @@ import { t } from "./i18n/index.js";
 const BACKDROP_ID = "script-dialog-backdrop";
 let activeDialog = null; // { id, title, spec, drafts: {}, activeTab: string, network: string, channel: string, lastSig: string }
 let listenersAttached = false;
-let pressStartedOnBackdrop = false;
 let isTauri = typeof window !== "undefined" && Boolean(window.__TAURI_INTERNALS__);
 let dialogOptions = {};
 
@@ -521,18 +520,6 @@ function renderControl(ctrl) {
 }
 
 function bindDomEvents(container) {
-  // Backdrop click with mousedown check
-  const backdrop = container.querySelector("#" + BACKDROP_ID);
-  backdrop?.addEventListener("mousedown", (e) => {
-    pressStartedOnBackdrop = e.target === backdrop;
-  });
-  backdrop?.addEventListener("click", (e) => {
-    if (pressStartedOnBackdrop && e.target === backdrop) {
-      closeOpenScriptDialog(true);
-    }
-    pressStartedOnBackdrop = false;
-  });
-
   // Close X button
   container.querySelector(".script-dlg-close-x")?.addEventListener("click", () => {
     closeOpenScriptDialog(true);

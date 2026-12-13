@@ -461,9 +461,6 @@ export function renderServerManager() {
 
 function attachServerManagerHandlers(container) {
   document.getElementById("btn-server-close")?.addEventListener("click", closeServerManager);
-  document.getElementById("server-modal-backdrop")?.addEventListener("click", (e) => {
-    if (e.target.id === "server-modal-backdrop") closeServerManager();
-  });
   container.querySelectorAll("[data-action]").forEach((button) => {
     button.addEventListener("click", () => onAction(button.dataset.action, button.dataset.index));
   });

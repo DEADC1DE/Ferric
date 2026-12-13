@@ -228,3 +228,60 @@ test("Saving a color scheme in Modern applies chat, listbox, and editbox colors"
   await expect(page.locator("#nicklist")).toHaveCSS("background-color", "rgb(0, 0, 0)");
   await expect(page.locator(".input-row")).toHaveCSS("background-color", "rgb(0, 0, 0)");
 });
+
+for (const style of ["classic", "fluent", "modern-fluent"]) {
+  test(`a saved color scheme paints the surfaces in the ${style} style`, async ({ page }) => {
+    await page.addInitScript((style) => {
+      const colors = { background: "#010101", listbox_bg: "#030303", listbox: "#040404",
+        treebar_bg: "#050505", treebar: "#060606", editbox_bg: "#070707", editbox: "#080808" };
+      localStorage.setItem("ferric-ui-style", style);
+      localStorage.setItem("ferric-theme", "dark");
+      localStorage.setItem("ferric-color-schemes", JSON.stringify({ Probe: { name: "Probe", colors } }));
+      localStorage.setItem("ferric-active-color-scheme", "Probe");
+    }, style);
+    await page.goto("/");
+    await expect(page.locator(".messages-log")).toHaveCSS("background-color", "rgb(1, 1, 1)");
+    await expect(page.locator(".nicklist")).toHaveCSS("background-color", "rgb(3, 3, 3)");
+    await expect(page.locator(".nicklist")).toHaveCSS("color", "rgb(4, 4, 4)");
+    await expect(page.locator(".sidebar")).toHaveCSS("background-color", "rgb(5, 5, 5)");
+    await expect(page.locator(".sidebar")).toHaveCSS("color", "rgb(6, 6, 6)");
+    await expect(page.locator(".chat-input")).toHaveCSS("color", "rgb(8, 8, 8)");
+  });
+}
+
+test("a click or a drag beside a window does not close it", async ({ page }) => {
+  for (const [keys, backdrop, close] of [["Alt+KeyK", "#colors-modal-backdrop", "#btn-colors-close"], ["Alt+KeyO", "#options-modal-backdrop", null]]) {
+    await page.keyboard.press(keys);
+    const window = page.locator(backdrop);
+    await expect(window).toBeVisible();
+    await window.click({ position: { x: 5, y: 5 } });
+    const card = await window.locator(".modal-card").first().boundingBox();
+    await page.mouse.move(card.x + card.width / 2, card.y + 12);
+    await page.mouse.down();
+    await page.mouse.move(5, 5);
+    await page.mouse.up();
+    await expect(window).toBeVisible();
+    if (close) await page.locator(close).click();
+    else await page.keyboard.press("Escape");
+    await expect(window).toHaveCount(0);
+  }
+});
+
+test("Page Up and Page Down scroll the chat from the input line", async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 320 });
+  const input = page.locator("#chat-input");
+  for (let i = 0; i < 30; i++) {
+    await input.fill(`line ${i}`);
+    await input.press("Enter");
+  }
+  const log = page.locator("#messages-log");
+  const top = () => log.evaluate((el) => el.scrollTop);
+  await expect.poll(top).toBeGreaterThan(200);
+  const bottom = await top();
+  await input.press("PageUp");
+  await expect.poll(top).toBeLessThan(bottom - 20);
+  const up = await top();
+  await input.press("PageDown");
+  await expect.poll(top).toBeGreaterThan(up + 20);
+  await expect(input).toBeFocused();
+});

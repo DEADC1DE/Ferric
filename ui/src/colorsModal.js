@@ -449,9 +449,6 @@ export function renderColorsModal() {
 function attachModalEvents(container) {
   // Close / Backdrop
   const backdrop = container.querySelector("#colors-modal-backdrop");
-  backdrop?.addEventListener("click", (e) => {
-    if (e.target === backdrop) closeColorsModal();
-  });
   container.querySelector("#btn-colors-close")?.addEventListener("click", closeColorsModal);
   container.querySelector("#btn-colors-cancel")?.addEventListener("click", closeColorsModal);
 

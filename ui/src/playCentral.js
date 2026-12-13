@@ -66,9 +66,6 @@ export function openPlayCentral(environment) {
     </div>`;
   document.body.appendChild(backdrop);
 
-  backdrop.addEventListener("mousedown", (e) => {
-    if (e.target === backdrop) closePlayCentral();
-  });
   backdrop.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && !document.getElementById(ADD_ID)) {
       e.stopPropagation();
@@ -309,9 +306,6 @@ function openAddPlay() {
     drawRecent();
   });
   backdrop.querySelector("[data-cancel]").addEventListener("click", closeAddPlay);
-  backdrop.addEventListener("mousedown", (e) => {
-    if (e.target === backdrop) closeAddPlay();
-  });
   backdrop.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
       e.stopPropagation();

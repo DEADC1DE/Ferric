@@ -56,7 +56,6 @@ let drafts = {};
 // What the dialog currently shows, to skip redraws that would change nothing.
 let renderedSignature = "";
 let listenersAttached = false;
-let pressStartedOnBackdrop = false;
 
 export function isChannelCentralOpen() {
   return isOpen;
@@ -277,9 +276,6 @@ function attachListeners() {
   const container = document.getElementById("modal-container");
   if (!container) return;
   listenersAttached = true;
-  container.addEventListener("mousedown", (e) => {
-    pressStartedOnBackdrop = isOpen && e.target.id === BACKDROP_ID;
-  });
   container.addEventListener("click", onClick);
   container.addEventListener("input", onInput);
   container.addEventListener("change", onInput);
@@ -349,11 +345,6 @@ function captureModesDraft() {
 
 function onClick(e) {
   if (!inDialog(e.target)) return;
-  // A click only closes when the press also started on the backdrop (not on a drag out of the text).
-  if (e.target.id === BACKDROP_ID) {
-    if (pressStartedOnBackdrop) closeChannelCentral();
-    return;
-  }
   const el = e.target.closest("button");
   if (!el) return;
   if (el.id === "cc-close") return closeChannelCentral();

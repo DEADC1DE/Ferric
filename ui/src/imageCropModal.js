@@ -153,7 +153,6 @@ export function openImageCropModal(img, { onApply, parent } = {}) {
 
   backdrop.querySelector("#crop-cancel")?.addEventListener("click", close);
   backdrop.querySelector("#crop-close")?.addEventListener("click", close);
-  backdrop.addEventListener("click", (e) => { if (e.target === backdrop) close(); });
   backdrop.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
       e.preventDefault();
