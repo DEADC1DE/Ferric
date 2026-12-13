@@ -1228,6 +1228,7 @@ impl AppState {
                         query_in_active = true;
                     }
                 }
+                let network_shown = self.active_network.as_deref().is_none_or(|n| n == network);
                 let net = self.ensure_network(network);
                 // Our own lines never highlight, and a nick only highlights as a whole word.
                 let is_highlight = !sender.eq_ignore_ascii_case(&net.nick) && mentions_nick(text, &net.nick);
@@ -1269,7 +1270,10 @@ impl AppState {
                     net.active_buffer = buf_key.clone();
                 }
 
-                if net.active_buffer != buf_key {
+                // A network keeps its last window while another one is on screen: that window is unread
+                // then. Status lines of such a network stay uncounted as before.
+                let on_screen = net.active_buffer == buf_key && (switch_to_query || network_shown || buf_key == "status");
+                if !on_screen {
                     buffer.unread_count += 1;
                     if is_highlight {
                         buffer.highlight_count += 1;
@@ -3374,6 +3378,27 @@ mod query_focus_tests {
         st.handle_event(&msg("n1", "Bob", "Me", "hi"));
         assert_eq!(st.networks["n1"].active_buffer, "status");
         assert_eq!(st.networks["n1"].buffers["bob"].unread_count, 1);
+    }
+
+    #[test]
+    fn last_window_of_a_network_that_is_not_shown_counts_unread() {
+        let mut st = AppState::default();
+        st.ensure_network("n1").nick = "Me".into();
+        st.ensure_network("n2").nick = "Me".into();
+        st.active_network = Some("n2".into());
+        st.handle_event(&msg("n2", "Alice", "Me", "hi"));
+        assert_eq!(st.networks["n2"].active_buffer, "alice");
+
+        // The user looks at the other network; n2 still remembers the query.
+        st.active_network = Some("n1".into());
+        st.handle_event(&msg("n2", "Alice", "Me", "Me: still there?"));
+        let buf = &st.networks["n2"].buffers["alice"];
+        assert_eq!((buf.unread_count, buf.highlight_count), (1, 1));
+
+        // Back on n2 the query is the shown window, so nothing more is counted.
+        st.active_network = Some("n2".into());
+        st.handle_event(&msg("n2", "Alice", "Me", "again"));
+        assert_eq!(st.networks["n2"].buffers["alice"].unread_count, 1);
     }
 }
 

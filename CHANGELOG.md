@@ -4,6 +4,9 @@ All notable changes to Ferric are documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+- A message in the window you last used on another network counts as unread again. It gets its badge and, for a query, its entry at the top of the sidebar.
+
 ## [0.3.1] - 2026-12-13
 
 ### Added
