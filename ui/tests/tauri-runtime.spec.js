@@ -691,8 +691,20 @@ test("the toolbar plug asks for a server when the network has no settings to con
 
 test("/PERF reports the timing of the last channel switch", async ({ page }) => {
   await openTauriUi(page, { second: true });
-  // A 120 ms script, so the long-frame list has something to show where the WebView supports it.
-  await page.evaluate(() => { const end = performance.now() + 120; while (performance.now() < end); });
+  // A 120 ms frame for the long-frame list. It runs in a drawn frame and is waited for: a busy
+  // script outside one is not always reported, which left the list empty on a CI runner.
+  await page.evaluate(() => new Promise((done) => {
+    new PerformanceObserver((list, observer) => {
+      if (!list.getEntries().some((entry) => entry.duration >= 100)) return;
+      observer.disconnect();
+      setTimeout(done);
+    }).observe({ type: "long-animation-frame" });
+    requestAnimationFrame(() => {
+      const end = performance.now() + 120;
+      while (performance.now() < end);
+      document.body.append(" ");
+    });
+  }));
   await page.locator('.channel-item[data-buf="#other"]').click();
   await expect(page.locator("#topic-title")).toHaveText("#other");
   const input = page.locator("#chat-input");
