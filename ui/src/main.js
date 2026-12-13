@@ -99,6 +99,7 @@ const VIEW_FLAG_KEYS = {
   showMenubar: "ferric-menubar",
   showToolbar: "ferric-toolbar",
   showTreebar: "ferric-treebar",
+  showServerList: "ferric-server-list",
   compact: "ferric-compact",
   doNotDisturb: "ferric-do-not-disturb",
   nickColors: "ferric-nick-colors",
@@ -420,7 +421,7 @@ function applyTheme(theme, persist = true) {
       localStorage.setItem(THEME_STORAGE_KEY, activeTheme);
     } catch { }
   }
-  followThemeScheme(activeTheme);
+  followThemeScheme();
   syncViewMenu();
 }
 
@@ -434,6 +435,7 @@ function applyUiStyle(style, persist = true) {
     } catch { }
   }
   applyWorkspaceWidths();
+  followThemeScheme();
   rendered.nickSrc = null;
   clearRowCaches();
   rendered.sidebarStructure = null;
@@ -492,6 +494,7 @@ const state = {
   showMenubar: readViewFlag("showMenubar", true),
   showToolbar: readViewFlag("showToolbar", true),
   showTreebar: readViewFlag("showTreebar", true),
+  showServerList: readViewFlag("showServerList", true),
   compact: readViewFlag("compact", false),
   // Window state is not persisted: the window always starts normal.
   fullscreen: false,
@@ -628,6 +631,7 @@ function mountAppShell() {
           <button type="button" role="menuitemcheckbox" aria-checked="true" data-menu-action="toggle-toolbar" data-i18n="menu.toolbar">Toolbar</button>
           <button type="button" role="menuitemcheckbox" aria-checked="false" data-menu-action="toggle-switchbar" data-i18n="menu.switchbar">Switchbar</button>
           <button type="button" role="menuitemcheckbox" aria-checked="true" data-menu-action="toggle-treebar" data-i18n="menu.treebar">Treebar</button>
+          <button type="button" role="menuitemcheckbox" aria-checked="true" data-menu-action="toggle-serverlist" data-i18n="menu.serverList">Server list</button>
           <div class="menu-separator" role="separator"></div>
           <button type="button" role="menuitemradio" aria-checked="true" data-menu-action="set-normal" data-i18n="menu.normal">Normal</button>
           <button type="button" role="menuitemradio" aria-checked="false" data-menu-action="set-compact" data-i18n="menu.compact">Compact</button>
@@ -800,7 +804,6 @@ function mountAppShell() {
   applyTheme(activeTheme, false);
   initColorSchemes();
   void loadLanguageFiles();
-  followThemeScheme(activeTheme);
   initAddressBook();
   setAddressBookCallbacks(
     (cmd) => {
@@ -1480,6 +1483,9 @@ function attachStaticHandlers() {
         case "toggle-treebar":
           toggleViewFlag("showTreebar");
           break;
+        case "toggle-serverlist":
+          toggleViewFlag("showServerList");
+          break;
         case "toggle-dnd":
           toggleViewFlag("doNotDisturb");
           if (state.doNotDisturb) {
@@ -1754,6 +1760,7 @@ let viewMenuSig = null;
 function syncViewMenu() {
   const sig = [
     state.showMenubar, state.showToolbar, state.showTreebar, state.showSwitchbar, state.compact,
+    state.showServerList, activeUiStyle,
     state.fullscreen, state.onTop, state.doNotDisturb, isTauri,
     Boolean(state.networks[state.active_network]),
   ].join("|");
@@ -1765,12 +1772,14 @@ function syncViewMenu() {
     app.classList.toggle("hide-menubar", !state.showMenubar);
     app.classList.toggle("hide-toolbar", !state.showToolbar);
     app.classList.toggle("hide-treebar", !state.showTreebar);
+    app.classList.toggle("hide-rail", !state.showServerList);
     app.classList.toggle("compact", state.compact);
   }
   const checks = {
     "toggle-menubar": state.showMenubar,
     "toggle-toolbar": state.showToolbar,
     "toggle-treebar": state.showTreebar,
+    "toggle-serverlist": state.showServerList,
     "set-normal": !state.compact,
     "set-compact": state.compact,
     "toggle-fullscreen": state.fullscreen,
@@ -1782,6 +1791,8 @@ function syncViewMenu() {
   }
   // Full Screen and Compact disable each other. The window items need the Tauri backend.
   const disabled = {
+    // The server list is the icon strip of the Modern style.
+    "toggle-serverlist": activeUiStyle !== "modern-fluent",
     "toggle-fullscreen": state.compact || !isTauri,
     "set-compact": state.fullscreen,
     "avatar": !state.networks[state.active_network],

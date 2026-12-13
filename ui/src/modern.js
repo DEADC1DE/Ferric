@@ -1,5 +1,5 @@
 import { t } from "./i18n/index.js";
-import { listedBuffers, networkTitle } from "./utils/logReconcile.js";
+import { networkTitle } from "./utils/logReconcile.js";
 import { avatarHtml, avatarVersion } from "./avatars.js";
 import { paintSkyline } from "./skyline.js";
 import { pickAndCropImage } from "./imageCropModal.js";
@@ -8,7 +8,6 @@ import "./modern.css";
 
 const paths = {
   search: "M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0M15 15l6 6",
-  mail: "M3 5h18v14H3z M3 6l9 7 9-7",
   all: "M4 4h6v6H4z M14 4h6v6h-6z M4 14h6v6H4z M14 14h6v6h-6z",
   photo: "M3 4h18v16H3z M3 16l5-5 4 4 3-3 6 6M15 8h.1",
   users: "M15 20v-1a6 5 0 0 0-12 0v1M13 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0M16 4q6 3 0 7M18 14q4 1 4 6",
@@ -67,45 +66,6 @@ function picker(title) {
   };
   document.body.append(dialog);
   return dialog;
-}
-
-function jumpList(networks, activate, unread) {
-  const dialog = picker(t(unread ? "modern.unread" : "modern.jump"));
-  const list = dialog.querySelector("section");
-  const input = document.createElement("input");
-  input.type = "search";
-  input.placeholder = t("modern.filter");
-  input.setAttribute("aria-label", input.placeholder);
-  list.before(input);
-  const fill = () => {
-    list.replaceChildren();
-    for (const net of networks) {
-      for (const buf of listedBuffers(net)) {
-        const name = networkTitle(net);
-        if (unread && !buf.unread_count && !buf.highlight_count) continue;
-        if (!(name + " " + buf.name).toLowerCase().includes(input.value.toLowerCase())) continue;
-        const row = document.createElement("button");
-        row.textContent = buf.name;
-        const detail = document.createElement("small");
-        detail.textContent = name + (buf.unread_count ? " · " + buf.unread_count : "");
-        row.append(detail);
-        row.onclick = () => {
-          dialog.close();
-          activate(net.id, buf.name);
-        };
-        list.append(row);
-      }
-    }
-    if (!list.children.length) list.textContent = t("modern.empty");
-  };
-  input.oninput = fill;
-  input.onkeydown = (e) => {
-    if (e.key === "Enter") list.querySelector("button")?.click();
-    if (e.key === "ArrowDown") list.querySelector("button")?.focus();
-  };
-  fill();
-  dialog.showModal();
-  input.focus();
 }
 
 const looks = ["auto", "sunset", "ice", "rose", "sea", "dusk", "off"];
@@ -264,11 +224,29 @@ export function mountModern({ state, networks, activate, find, profile, connect,
   });
   const nav = document.createElement("div");
   nav.className = "modern-only m-nav";
-  const jump = button("search", "modern.jump", () => jumpList(networks(), activate, false));
-  const unread = button("mail", "modern.unread", () => jumpList(networks(), activate, true));
-  jump.insertAdjacentHTML("beforeend", '<span data-i18n="modern.jump"></span>');
-  unread.insertAdjacentHTML("beforeend", '<span data-i18n="modern.unread"></span><b></b>');
-  nav.append(jump, unread);
+  // Queries with unread messages stand here, above the part of the sidebar that scrolls.
+  const queryRows = new Map();
+  const showQueries = (list) => {
+    const rows = list.map(({ net, buf }) => {
+      const key = `${net.id}\0${buf.name.toLowerCase()}`;
+      let row = queryRows.get(key);
+      if (!row) {
+        row = document.createElement("button");
+        row.type = "button";
+        row.className = "m-button m-query";
+        row.innerHTML = "<span></span><small></small><b></b>";
+        row.onclick = () => activate(net.id, buf.name);
+        queryRows.set(key, row);
+      }
+      [buf.name, networkTitle(net), String(buf.unread_count)].forEach((text, i) => {
+        if (row.children[i].textContent !== text) row.children[i].textContent = text;
+      });
+      return row;
+    });
+    for (const [key, row] of queryRows) if (!rows.includes(row)) queryRows.delete(key);
+    // Rows stay in place while nothing changes, so the blinking does not restart.
+    if (rows.length !== nav.children.length || rows.some((row, i) => nav.children[i] !== row)) nav.replaceChildren(...rows);
+  };
   sidebar.prepend(nav);
   const me = button("users", "avatar.menu", () => profile());
   me.id = "m-me";
@@ -299,8 +277,6 @@ export function mountModern({ state, networks, activate, find, profile, connect,
     railStateKey = "",
     railOverview = null,
     railNetBtns = [],
-    railTotalUnread = "",
-    railAnyDm = false,
     accountKey = "";
   const photo = button("photo", "modern.picture", () =>
     chooseScene(sceneKey, () => {
@@ -351,8 +327,7 @@ export function mountModern({ state, networks, activate, find, profile, connect,
       topic.classList.toggle("m-sky", !!buf && !state.compact && look !== "off");
     }
     draw();
-    let total = 0;
-    let anyDm = false;
+    const pending = [];
     const counts = new Array(nets.length);
     const dmCounts = new Array(nets.length);
     let structKey = `${serverIconsVersion}|${t("modern.all")}`;
@@ -367,17 +342,19 @@ export function mountModern({ state, networks, activate, find, profile, connect,
           const u = b.unread_count || 0;
           if (u > 0) {
             c += u;
-            if (!b.is_channel && b.name.toLowerCase() !== "status") dm += u;
+            if (!b.is_channel && b.name.toLowerCase() !== "status") {
+              dm += u;
+              pending.push({ net: n, buf: b });
+            }
           }
         }
       }
       counts[i] = c;
       dmCounts[i] = dm;
-      total += c;
-      if (dm > 0) anyDm = true;
       structKey += `\n${n.id}\0${networkTitle(n)}`;
       stateKey += `\n${c}|${dm}`;
     }
+    showQueries(pending);
     if (railStructKey !== structKey) {
       railStructKey = structKey;
       railStateKey = "";
@@ -411,15 +388,6 @@ export function mountModern({ state, networks, activate, find, profile, connect,
     const isSingle = !all && nets.some((n) => n.id === net?.id);
     if (railStateKey !== stateKey) {
       railStateKey = stateKey;
-      const totalStr = total ? String(total) : "";
-      if (railTotalUnread !== totalStr) {
-        railTotalUnread = totalStr;
-        unread.querySelector("b").textContent = totalStr;
-      }
-      if (railAnyDm !== anyDm) {
-        railAnyDm = anyDm;
-        unread.classList.toggle("m-has-dm", anyDm);
-      }
       railOverview?.setAttribute("aria-pressed", String(!isSingle && nets.length > 0));
       for (let i = 0; i < railNetBtns.length; i++) {
         const entry = railNetBtns[i];

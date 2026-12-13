@@ -151,9 +151,8 @@ test("Modern workspace switches networks, channels, artwork and density", async 
   await expect(rail).toHaveCount(2);
   await rail.nth(1).click();
   await expect(page.locator('.network-header.is-current')).toHaveAttribute("data-net", "testnet");
-  await page.locator(".m-nav button").first().click();
-  await page.locator(".m-picker input").fill("#Demo");
-  await page.locator(".m-picker input").press("Enter");
+  await rail.nth(0).click();
+  await page.locator('.channel-item[data-buf="#Demo"]').click();
   await expect(title).toHaveText("#Demo");
   await page.locator(".topic-actions [data-i18n-title='modern.picture']").click();
   await page.getByRole("button", { name: "No artwork" }).click();
@@ -284,4 +283,71 @@ test("Page Up and Page Down scroll the chat from the input line", async ({ page 
   await input.press("PageDown");
   await expect.poll(top).toBeGreaterThan(up + 20);
   await expect(input).toBeFocused();
+});
+
+for (const style of ["classic", "fluent", "modern-fluent"]) {
+  test(`Default brings back the colors of the ${style} style`, async ({ page }) => {
+    await page.evaluate((style) => localStorage.setItem("ferric-ui-style", style), style);
+    await page.reload();
+    const log = page.locator("#messages-log");
+    const background = () => log.evaluate((el) => getComputedStyle(el).backgroundColor);
+    const original = await background();
+    await page.keyboard.press("Alt+KeyK");
+    await page.locator("#colors-scheme-select").selectOption("Classic");
+    await page.locator("#btn-colors-ok").click();
+    await expect(log).toHaveCSS("background-color", "rgb(255, 255, 255)");
+
+    await page.keyboard.press("Alt+KeyK");
+    await page.locator("#btn-colors-default").click();
+    await expect(page.locator("#colors-scheme-select")).toHaveValue("");
+    await page.locator("#btn-colors-ok").click();
+    await expect(log).toHaveCSS("background-color", original);
+    await page.reload();
+    await expect(log).toHaveCSS("background-color", original);
+  });
+}
+
+test("the server list can be hidden and the channel list then shows every network", async ({ page }) => {
+  const rail = page.locator("#m-rail");
+  const toggle = page.locator('[data-menu-action="toggle-serverlist"]');
+  const headers = page.locator(".sidebar .network-header:visible");
+  await expect(rail).toBeVisible();
+  await page.locator("#m-rail > button.m-network").first().click();
+  await expect(headers).toHaveCount(1);
+  await page.locator('summary[data-i18n="menu.view"]').click();
+  await toggle.click();
+  await expect(rail).toBeHidden();
+  await expect(headers).toHaveCount(2);
+  await page.reload();
+  await expect(rail).toBeHidden();
+});
+
+test("compact keeps channel rows close together", async ({ page }) => {
+  await page.evaluate(() => localStorage.setItem("ferric-compact", "on"));
+  await page.reload();
+  const tops = await page.locator(".channel-item").evaluateAll((rows) => rows.slice(0, 2).map((row) => row.getBoundingClientRect().top));
+  expect(tops[1] - tops[0]).toBeLessThanOrEqual(17);
+});
+
+for (const motion of ["no-preference", "reduce"]) {
+  test(`a query keeps blinking until it is opened (motion: ${motion})`, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: motion });
+    const query = page.locator(".channel-item", { hasText: "NightOwl" });
+    await query.evaluate((el) => el.classList.add("is-attention"));
+    const runs = await query.evaluate((el) => el.getAnimations().map((a) => a.effect.getTiming().iterations));
+    expect(runs).toEqual([Infinity]);
+  });
+}
+
+test("a query with unread messages is listed above the channel list until opened", async ({ page }) => {
+  const row = page.locator(".m-nav .m-query");
+  await expect(row).toHaveCount(1);
+  await expect(row).toContainText("NightOwl");
+  await expect(row).toContainText("net-one");
+  expect(await row.evaluate((el) => el.getAnimations().map((a) => a.effect.getTiming().iterations))).toContain(Infinity);
+  await expect(page.locator(".m-nav button")).toHaveCount(1);
+  await row.click();
+  await expect(page.locator("#topic-title")).toHaveText("NightOwl");
+  await expect(row).toHaveCount(0);
+  await expect(page.locator(".m-nav")).toBeHidden();
 });

@@ -217,10 +217,12 @@ let colorSchemes = {};
 // The schemes as they were when the dialog opened. Cancel, Escape and closing put them back.
 let snapshotSchemes = null;
 let snapshotActiveScheme = null;
-let activeSchemeName = "4400";
+// "" means no saved choice: the colors are the default of the current theme and style.
+let activeSchemeName = "";
 let selectedTarget = "action";
 let draftColors = {};
 let snapshotColors = {};
+let snapshotColorsScheme = "";
 let isOpen = false;
 let onColorsChangedCallback = null;
 
@@ -261,24 +263,25 @@ export function initColorSchemes() {
   applyActiveColorScheme();
 }
 
-/** Until the user saves a scheme, the light theme uses Classic (dark text) and the dark theme 4400. */
-export function followThemeScheme(theme) {
-  try {
-    if (localStorage.getItem(STORAGE_ACTIVE_SCHEME_KEY)) return;
-  } catch { }
-  const isModern = typeof document !== "undefined" && document.documentElement?.dataset?.style === "modern-fluent";
-  const name = theme === "light" ? "Classic" : (isModern ? "Modern Dark" : "4400");
-  if (!colorSchemes[name] || activeSchemeName === name) return;
-  activeSchemeName = name;
+/** The built-in colors of a theme and style, untouched by edits to the saved schemes. */
+function themeScheme() {
+  const { theme, style } = document.documentElement.dataset;
+  if (theme === "light") return DEFAULT_SCHEME_CLASSIC;
+  return style === "modern-fluent" ? DEFAULT_SCHEME_MODERN_DARK : DEFAULT_SCHEME_4400;
+}
+
+/** Call after the theme or style changed: without a saved scheme the colors follow them. */
+export function followThemeScheme() {
+  if (activeSchemeName || !Object.keys(colorSchemes).length) return;
   applyActiveColorScheme();
 }
 
 export function getActiveSchemeName() {
-  return activeSchemeName;
+  return activeSchemeName || t("colors.themeDefault");
 }
 
 export function getActiveColorScheme() {
-  return colorSchemes[activeSchemeName] || DEFAULT_SCHEME_4400;
+  return activeSchemeName ? colorSchemes[activeSchemeName] || DEFAULT_SCHEME_4400 : themeScheme();
 }
 
 export function applyActiveColorScheme() {
@@ -286,9 +289,7 @@ export function applyActiveColorScheme() {
   if (!scheme || !scheme.colors) return;
   const root = document.documentElement;
   // Modern supplies its own chat surface until a scheme is explicitly saved.
-  try {
-    root.toggleAttribute("data-auto-scheme", !localStorage.getItem(STORAGE_ACTIVE_SCHEME_KEY));
-  } catch { }
+  root.toggleAttribute("data-auto-scheme", !activeSchemeName);
   for (const [key, val] of Object.entries(scheme.colors)) {
     root.style.setProperty(`--col-${key.replace(/_/g, "-")}`, val);
   }
@@ -307,6 +308,7 @@ export function openColorsModal() {
   const current = getActiveColorScheme();
   draftColors = { ...current.colors };
   snapshotColors = { ...current.colors };
+  snapshotColorsScheme = activeSchemeName;
   renderColorsModal();
 }
 
@@ -326,7 +328,8 @@ export function renderColorsModal() {
   const container = document.getElementById("modal-container");
   if (!container || !isOpen) return;
 
-  const schemeOptions = Object.keys(colorSchemes).map((name) => {
+  const themeOption = `<option value="" ${activeSchemeName ? "" : "selected"}>${escapeHtml(t("colors.themeDefault"))}</option>`;
+  const schemeOptions = themeOption + Object.keys(colorSchemes).map((name) => {
     const sel = name === activeSchemeName ? "selected" : "";
     return `<option value="${escapeHtml(name)}" ${sel}>${escapeHtml(name)}</option>`;
   }).join("");
@@ -353,7 +356,7 @@ export function renderColorsModal() {
           </div>
           <div class="colors-scheme-buttons">
             <button type="button" class="btn btn-secondary" id="btn-color-scheme-add">${t("colors.addDots")}</button>
-            <button type="button" class="btn btn-secondary" id="btn-color-scheme-delete" ${Object.keys(colorSchemes).length <= 1 ? "disabled" : ""}>${t("colors.delete")}</button>
+            <button type="button" class="btn btn-secondary" id="btn-color-scheme-delete" ${!activeSchemeName || Object.keys(colorSchemes).length <= 1 ? "disabled" : ""}>${t("colors.delete")}</button>
           </div>
         </div>
 
@@ -474,6 +477,8 @@ function attachModalEvents(container) {
     el.addEventListener("click", () => {
       const color = el.dataset.color;
       if (selectedTarget && color) {
+        // Changing a theme default saves the result as the scheme it came from.
+        if (!activeSchemeName) activeSchemeName = themeScheme().name;
         draftColors[selectedTarget] = color;
         // If clicking MDI or Listbox or Editbox, also set appropriate matching text/bg if desired
         renderColorsModal();
@@ -485,11 +490,12 @@ function attachModalEvents(container) {
   const schemeSelect = container.querySelector("#colors-scheme-select");
   schemeSelect?.addEventListener("change", (e) => {
     const name = e.target.value;
-    if (colorSchemes[name]) {
+    if (!name || colorSchemes[name]) {
       activeSchemeName = name;
-      draftColors = { ...colorSchemes[name].colors };
+      draftColors = { ...getActiveColorScheme().colors };
       // Undo returns to the colors the scheme had when it was chosen, not those of the previous one.
       snapshotColors = { ...draftColors };
+      snapshotColorsScheme = name;
       renderColorsModal();
     }
   });
@@ -513,34 +519,37 @@ function attachModalEvents(container) {
     if (Object.keys(colorSchemes).length <= 1) return;
     if (window.confirm(t("colors.confirmDelete", { name: activeSchemeName }))) {
       delete colorSchemes[activeSchemeName];
-      activeSchemeName = Object.keys(colorSchemes)[0] || "4400";
-      draftColors = { ...colorSchemes[activeSchemeName].colors };
+      activeSchemeName = "";
+      draftColors = { ...themeScheme().colors };
       snapshotColors = { ...draftColors };
+      snapshotColorsScheme = "";
       renderColorsModal();
     }
   });
 
   // Default button
   container.querySelector("#btn-colors-default")?.addEventListener("click", () => {
-    draftColors = { ...DEFAULT_SCHEME_4400.colors };
+    activeSchemeName = "";
+    draftColors = { ...themeScheme().colors };
     renderColorsModal();
   });
 
   // Undo button
   container.querySelector("#btn-colors-undo")?.addEventListener("click", () => {
+    activeSchemeName = snapshotColorsScheme;
     draftColors = { ...snapshotColors };
     renderColorsModal();
   });
 
   // OK button
   container.querySelector("#btn-colors-ok")?.addEventListener("click", () => {
-    if (!colorSchemes[activeSchemeName]) {
-      colorSchemes[activeSchemeName] = { name: activeSchemeName, colors: {} };
+    if (activeSchemeName) {
+      colorSchemes[activeSchemeName] = { name: activeSchemeName, colors: { ...draftColors } };
     }
-    colorSchemes[activeSchemeName].colors = { ...draftColors };
     try {
       localStorage.setItem(STORAGE_SCHEMES_KEY, JSON.stringify(colorSchemes));
-      localStorage.setItem(STORAGE_ACTIVE_SCHEME_KEY, activeSchemeName);
+      if (activeSchemeName) localStorage.setItem(STORAGE_ACTIVE_SCHEME_KEY, activeSchemeName);
+      else localStorage.removeItem(STORAGE_ACTIVE_SCHEME_KEY);
     } catch { }
 
     applyActiveColorScheme();
