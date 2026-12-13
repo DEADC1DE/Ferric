@@ -20,7 +20,7 @@
 
 You’re halfway up the scrollback in `#pixel-jam` when a friend sends you a private message on another network. The red badge tells you where. Finish reading first. Ferric keeps your place as new lines arrive.
 
-- **Jump straight to a conversation.** Type part of a nick or channel name in **Quick switch**, or open **Unread** to see what happened while you were away.
+- **Jump straight to a conversation.** Queries with unread messages are listed at the top of the sidebar until you open them.
 - **Spot an op at a glance.** The nick list groups people by rank and keeps the familiar `~ & @ % +` prefixes. Double-click a nick to start a query.
 - **Find that one line.** Press **Ctrl+F**, type the fragment you remember and hit **F3** to step through matches.
 

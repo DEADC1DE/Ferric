@@ -863,7 +863,7 @@ summary:focus-visible,
 .channel-item.is-attention {
   --attn-normal: var(--tree-unread);
   color: var(--attn-normal);
-  animation: attention-pulse 1.2s ease-in-out 3;
+  animation: attention-pulse 1.2s ease-in-out infinite;
 }
 
 .channel-item.act-highlight.is-attention {
@@ -1551,7 +1551,7 @@ body.is-resizing * {
 .switchbar-tab.is-attention {
   --attn-normal: var(--muted);
   color: var(--attn-normal);
-  animation: attention-pulse 1.2s ease-in-out 3;
+  animation: attention-pulse 1.2s ease-in-out infinite;
 }
 
 .switchbar-state {
@@ -3416,8 +3416,9 @@ input[type="checkbox"] {
 
   /* A query with unread messages keeps blinking until it is opened, even when Windows animation effects are off. */
   .channel-item.is-attention,
-  .switchbar-tab.is-attention {
-    animation: attention-pulse 1.2s ease-in-out 3 !important;
+  .switchbar-tab.is-attention,
+  .m-query {
+    animation: attention-pulse 1.2s ease-in-out infinite !important;
   }
 
   /* The scrolling ticker is an explicit choice in the options, so it keeps running. */
@@ -5486,6 +5487,7 @@ input[type="checkbox"] {
 
 :root[data-remote-gui="on"] .channel-item.is-attention,
 :root[data-remote-gui="on"] .switchbar-tab.is-attention,
+:root[data-remote-gui="on"] #app .m-nav .m-query,
 :root[data-remote-gui="on"] .rss-ticker-track.is-scrolling {
   animation: none !important;
 }
