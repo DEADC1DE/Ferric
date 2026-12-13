@@ -4901,6 +4901,41 @@ input[type="checkbox"] {
   box-shadow: inset 0 -2px 0 var(--focus);
 }
 
+/* A saved color scheme wins over the Fluent surfaces, as it does in the other styles. */
+:root[data-style="fluent"]:not([data-auto-scheme]) .chat-container,
+:root[data-style="fluent"]:not([data-auto-scheme]) .messages-log {
+  background-color: var(--col-background, var(--paper));
+}
+
+:root[data-style="fluent"]:not([data-auto-scheme]) .sidebar {
+  background: var(--col-treebar-bg, var(--sidebar));
+}
+
+:root[data-style="fluent"]:not([data-auto-scheme]) .nicklist {
+  background: var(--col-listbox-bg, var(--sidebar));
+}
+
+:root[data-style="fluent"]:not([data-auto-scheme]) .input-area {
+  background: var(--col-editbox-bg, var(--field));
+}
+
+:root[data-style="fluent"]:not([data-auto-scheme]) .chat-input {
+  color: var(--col-editbox, var(--text));
+}
+
+/* The list rows read these variables, so a saved scheme's list text colors reach them.
+   Unread, highlight and selection colors have their own rules and stay. */
+:root:not([data-auto-scheme]) .sidebar {
+  --text: var(--col-treebar);
+  color: var(--col-treebar);
+}
+
+:root:not([data-auto-scheme]) .nicklist {
+  --text: var(--col-listbox);
+  --nicklist-text: var(--col-listbox);
+  color: var(--col-listbox);
+}
+
 /* ==========================================================================
    Modern Fluent Design Theme (Variation 4 - Modern Workspace)
    ========================================================================== */

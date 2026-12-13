@@ -318,9 +318,6 @@ function syncInputs(container) {
 }
 
 function attachEvents(container, hasNet) {
-  container.querySelector("#znc-modal-backdrop")?.addEventListener("click", (e) => {
-    if (e.target.id === "znc-modal-backdrop") closeZncControl();
-  });
   container.querySelector("#znc-close")?.addEventListener("click", closeZncControl);
   container.querySelector("#znc-net-select")?.addEventListener("change", (e) => {
     syncInputs(container);
