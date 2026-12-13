@@ -15,7 +15,7 @@
   "devDependencies": {
     "@codemirror/streamparser": "^6.0.0",
     "@playwright/test": "^1.65.1",
-    "@tauri-apps/cli": "2.12.6",
+    "@tauri-apps/cli": "2.13.1",
     "unicode-emoji-json": "^0.9.0",
     "vite": "^6.1.0"
   },
