@@ -1713,3 +1713,26 @@ test("channel switches reuse the FiSH mode without fetching key material", async
   expect(commands.filter(c => c === "get_buffer_fish_mode")).toHaveLength(2);
   expect(commands).not.toContain("get_buffer_fish_key");
 });
+
+test("a blinking query is listed at the top even without a count", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("ferric-ui-style", "modern-fluent"));
+  await openTauriUi(page);
+  await page.evaluate(() => {
+    const { state, listeners } = window.__testTauri;
+    state.networks.local.buffers.bob = { name: "Bob", is_channel: false, topic: "Private", users: {}, messages: [], unread_count: 0, highlight_count: 0 };
+    state.revision++;
+    listeners.get("irc-event")({ event: "irc-event", id: 4, payload: { type: "Topic", payload: { network: "local", channel: "#room", topic: "Loopback room" } } });
+  });
+  await expect(page.locator('.channel-item[data-buf="Bob"]')).toHaveCount(1);
+  await page.evaluate(() => {
+    const { listeners } = window.__testTauri;
+    listeners.get("irc-event")({ event: "irc-event", id: 5, payload: { type: "Message", payload: { network: "local", target: "Tester", sender: "Bob", text: "hi", is_notice: false } } });
+  });
+  const row = page.locator(".m-nav .m-query");
+  await expect(row).toHaveCount(1);
+  await expect(row).toContainText("Bob");
+  await expect(row.locator("b")).toBeHidden();
+  await row.click();
+  await expect(page.locator("#topic-title")).toHaveText("Bob");
+  await expect(row).toHaveCount(0);
+});
