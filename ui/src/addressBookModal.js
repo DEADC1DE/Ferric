@@ -664,9 +664,6 @@ function renderSubdialog() {
 function attachAddressBookEvents(container) {
   // Close / Backdrop
   const backdrop = container.querySelector("#abook-modal-backdrop");
-  backdrop?.addEventListener("click", (e) => {
-    if (e.target === backdrop) closeAddressBookModal();
-  });
   container.querySelector("#btn-abook-close")?.addEventListener("click", closeAddressBookModal);
   container.querySelector("#btn-abook-cancel")?.addEventListener("click", closeAddressBookModal);
 

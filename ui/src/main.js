@@ -394,9 +394,6 @@ function openFontDialog() {
     render({ pinLog });
   });
   $("font-cancel").addEventListener("click", closeFontDialog);
-  $("font-modal-backdrop").addEventListener("click", (event) => {
-    if (event.target === event.currentTarget) closeFontDialog();
-  });
 
   sync();
   $("font-area").focus();
@@ -1349,6 +1346,15 @@ function attachStaticHandlers() {
   });
 
   document.addEventListener("keydown", (event) => {
+    // Page keys scroll the chat while the cursor stays in the input line.
+    if ((event.key === "PageUp" || event.key === "PageDown") && !event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey) {
+      const field = event.target.closest?.("input, textarea, select, [contenteditable]");
+      const log = document.getElementById("messages-log");
+      if (!log || (field && !field.classList.contains("chat-input")) || document.querySelector(".modal-overlay, dialog[open]")) return;
+      event.preventDefault();
+      log.scrollBy({ top: (event.key === "PageUp" ? -0.9 : 0.9) * log.clientHeight, behavior: "instant" });
+      return;
+    }
     if (event.key === "Escape") {
       if (closeLogFind()) return;
       document.querySelectorAll(".menu-dropdown[open]").forEach((menu) => { menu.open = false; });
@@ -6779,9 +6785,6 @@ function renderNotesModal() {
   textarea.value = modal.text;
   textarea.addEventListener("input", () => { modal.text = textarea.value; });
   document.getElementById("notes-cancel").addEventListener("click", closeNotesModal);
-  document.getElementById("notes-modal-backdrop").addEventListener("click", (event) => {
-    if (event.target === event.currentTarget) closeNotesModal();
-  });
   document.getElementById("notes-save").addEventListener("click", async () => {
     modal.text = textarea.value;
     modal.saving = true;
@@ -7744,15 +7747,6 @@ function renderOptionsModal() {
   });
 
   // Bind submodal actions
-  const subBackdrop = document.getElementById("options-submodal-backdrop");
-  if (subBackdrop) {
-    subBackdrop.addEventListener("click", (e) => {
-      if (e.target === subBackdrop) {
-        optionsSubdialog = null;
-        renderOptionsModal();
-      }
-    });
-  }
   document.getElementById("submodal-cancel")?.addEventListener("click", () => {
     optionsSubdialog = null;
     renderOptionsModal();
@@ -7983,14 +7977,6 @@ function renderOptionsModal() {
       renderOptionsModal();
     });
   });
-
-  // Backdrop click to close
-  document.getElementById("options-modal-backdrop")?.addEventListener("click", (event) => {
-    if (event.target === event.currentTarget && !optionsSubdialog) {
-      pendingOptions = { ...appOptions };
-      closeOptionsModal();
-    }
-  });
 }
 
 // "CBC" for a key with the cbc: prefix, else "ECB".
@@ -8191,13 +8177,6 @@ function attachFishModalHandlers() {
   // Close handlers
   const btnClose = document.getElementById("btn-fish-close");
   if (btnClose) btnClose.addEventListener("click", closeFishModal);
-
-  const backdrop = document.getElementById("fish-modal-backdrop");
-  if (backdrop) {
-    backdrop.addEventListener("click", (e) => {
-      if (e.target === backdrop) closeFishModal();
-    });
-  }
 
   // Quick inputs
   const targetInput = document.getElementById("quick-target-input");
