@@ -18,7 +18,7 @@ pub use config_loader::{
     parse_blow_ini, parse_connectd_mrc, save_blow_ini_key, save_server_meta, save_tls_pin, server_meta_key,
     tls_pin_key, BlowEntry, ConfigServerEntry, ServerMeta,
 };
-pub use connection::{ConnectConfig, FishPrefs, IrcClient, IrcEvent};
+pub use connection::{ConnectConfig, FishPrefs, HistoryItem, IrcClient, IrcEvent};
 pub use crypto::fish::{decrypt_ini_key, encrypt_ini_key, FishCipher};
 pub use mrc::{Inventory as MrcInventory, Script as MrcScript};
 pub use protocol::{colors::irc_color_to_hex, parse_irc_formatting, IrcMessage, StyledSpan};

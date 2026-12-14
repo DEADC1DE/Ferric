@@ -1,10 +1,22 @@
-//! Only explicit preview clicks call this command. Never follow a redirect or
-//! give the WebView a remote image URL. Decode and resize before returning a PNG.
+//! Only explicit preview clicks or user-approved host fetches call these commands.
+//! Never follow a redirect or give the WebView an unverified remote media URL.
 use base64::{engine::general_purpose::STANDARD, Engine};
 use image::{ImageFormat, ImageReader, Limits};
 use std::{io::Cursor, net::SocketAddr, time::Duration};
 
-const MAX_BYTES: usize = 1024 * 1024;
+const MAX_AVATAR_BYTES: usize = 1024 * 1024;
+const MAX_PREVIEW_BYTES: usize = 2 * 1024 * 1024;
+const MAX_HTML_BYTES: usize = 256 * 1024;
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct LinkPreview {
+    pub url: String,
+    pub kind: String,
+    pub title: Option<String>,
+    pub description: Option<String>,
+    pub site_name: Option<String>,
+    pub thumbnail_data: Option<String>,
+}
 
 fn public_address(addr: &SocketAddr) -> bool {
     let std::net::IpAddr::V4(ip) = addr.ip() else {
@@ -18,7 +30,7 @@ fn public_address(addr: &SocketAddr) -> bool {
         && !matches!((a, b, c), (192, 0, 0) | (192, 88, 99) | (198, 18..=19, _))
 }
 
-fn thumbnail(data: Vec<u8>) -> Option<String> {
+fn thumbnail_sized(data: Vec<u8>, max_w: u32, max_h: u32) -> Option<String> {
     let mut reader = ImageReader::new(Cursor::new(data))
         .with_guessed_format()
         .ok()?;
@@ -30,7 +42,7 @@ fn thumbnail(data: Vec<u8>) -> Option<String> {
     limits.max_image_height = Some(2048);
     limits.max_alloc = Some(32 * 1024 * 1024);
     reader.limits(limits);
-    let image = reader.decode().ok()?.thumbnail(96, 96);
+    let image = reader.decode().ok()?.thumbnail(max_w, max_h);
     let mut out = Cursor::new(Vec::new());
     image.write_to(&mut out, ImageFormat::Png).ok()?;
     Some(format!(
@@ -39,16 +51,20 @@ fn thumbnail(data: Vec<u8>) -> Option<String> {
     ))
 }
 
-async fn download(url: String) -> Option<Vec<u8>> {
-    if url.len() > 350 {
+fn thumbnail(data: Vec<u8>) -> Option<String> {
+    thumbnail_sized(data, 96, 96)
+}
+
+async fn download_limited(url: &str, max_bytes: usize, max_url_len: usize) -> Option<(String, Vec<u8>)> {
+    if url.len() > max_url_len {
         return None;
     }
-    let url = reqwest::Url::parse(&url).ok()?;
-    let host = url.domain()?;
-    if url.scheme() != "https"
-        || url.port().is_some()
-        || !url.username().is_empty()
-        || url.password().is_some()
+    let parsed = reqwest::Url::parse(url).ok()?;
+    let host = parsed.domain()?;
+    if parsed.scheme() != "https"
+        || parsed.port().is_some()
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
         || !host.contains('.')
         || super::is_local_host(host)
     {
@@ -69,27 +85,41 @@ async fn download(url: String) -> Option<Vec<u8>> {
         .resolve_to_addrs(host, &addresses)
         .build()
         .ok()?;
-    let mut response = client.get(url).send().await.ok()?;
-    if !response.status().is_success()
-        || response
-            .content_length()
-            .is_some_and(|s| s > MAX_BYTES as u64)
-    {
+    let mut response = client.get(parsed).send().await.ok()?;
+    if !response.status().is_success() {
         return None;
+    }
+    let ctype = response
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let cap = if ctype.starts_with("text/") { max_bytes.min(MAX_HTML_BYTES) } else { max_bytes };
+    if response.content_length().is_some_and(|s| s > cap as u64) {
+        return None;
+    }
+    if ctype.starts_with("video/") || ctype.starts_with("audio/") {
+        return Some((ctype, Vec::new()));
     }
     let mut bytes = Vec::new();
     while let Some(chunk) = response.chunk().await.ok()? {
-        if bytes.len() + chunk.len() > MAX_BYTES {
+        if bytes.len() + chunk.len() > cap {
+            if ctype.starts_with("text/") {
+                let take = cap.saturating_sub(bytes.len());
+                bytes.extend_from_slice(&chunk[..take]);
+                break;
+            }
             return None;
         }
         bytes.extend_from_slice(&chunk);
     }
-    Some(bytes)
+    Some((ctype, bytes))
 }
 
 #[tauri::command]
 pub async fn fetch_avatar(url: String) -> Result<String, ()> {
-    let bytes = tokio::time::timeout(Duration::from_secs(8), download(url))
+    let (_, bytes) = tokio::time::timeout(Duration::from_secs(8), download_limited(&url, MAX_AVATAR_BYTES, 350))
         .await
         .map_err(|_| ())?
         .ok_or(())?;
@@ -97,6 +127,174 @@ pub async fn fetch_avatar(url: String) -> Result<String, ()> {
         .await
         .map_err(|_| ())?
         .ok_or(())
+}
+
+fn youtube_video_id(raw_url: &str) -> Option<String> {
+    let parsed = reqwest::Url::parse(raw_url).ok()?;
+    let host = parsed.domain()?.to_ascii_lowercase();
+    let id = if host == "youtu.be" || host.ends_with(".youtu.be") {
+        parsed.path_segments()?.next()?.to_string()
+    } else if host == "youtube.com" || host == "www.youtube.com" || host == "m.youtube.com" {
+        if let Some(v) = parsed.query_pairs().find(|(k, _)| k == "v").map(|(_, v)| v.into_owned()) {
+            v
+        } else {
+            let mut segs = parsed.path_segments()?;
+            let first = segs.next()?;
+            if first == "shorts" || first == "embed" || first == "live" {
+                segs.next()?.to_string()
+            } else {
+                return None;
+            }
+        }
+    } else {
+        return None;
+    };
+    if !id.is_empty() && id.len() <= 24 && id.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_')) {
+        Some(id)
+    } else {
+        None
+    }
+}
+
+fn decode_entities(s: &str) -> String {
+    s.replace("&amp;", "&")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&#x27;", "'")
+        .trim()
+        .to_string()
+}
+
+fn extract_meta(html: &str, key: &str) -> Option<String> {
+    let lower = html.to_ascii_lowercase();
+    let mut pos = 0usize;
+    while let Some(rel) = lower[pos..].find("<meta") {
+        let start = pos + rel;
+        let end = html[start..].find('>').map(|e| start + e + 1)?;
+        let tag = &html[start..end];
+        let tag_l = &lower[start..end];
+        let prop_match = tag_l.contains(&format!("property=\"{key}\""))
+            || tag_l.contains(&format!("property='{key}'"))
+            || tag_l.contains(&format!("name=\"{key}\""))
+            || tag_l.contains(&format!("name='{key}'"));
+        if prop_match {
+            if let Some(cidx) = tag_l.find("content=") {
+                let rest = &tag[cidx + 8..];
+                let val = if let Some(after) = rest.strip_prefix('"') {
+                    after.split('"').next()
+                } else if let Some(after) = rest.strip_prefix('\'') {
+                    after.split('\'').next()
+                } else {
+                    None
+                };
+                if let Some(v) = val.map(decode_entities).filter(|v| !v.is_empty()) {
+                    return Some(v.chars().take(240).collect());
+                }
+            }
+        }
+        pos = end;
+    }
+    None
+}
+
+fn extract_title(html: &str) -> Option<String> {
+    let lower = html.to_ascii_lowercase();
+    let s = lower.find("<title")?;
+    let open_end = html[s..].find('>')? + s + 1;
+    let close = lower[open_end..].find("</title>")? + open_end;
+    let text = decode_entities(&html[open_end..close]);
+    (!text.is_empty()).then(|| text.chars().take(180).collect())
+}
+
+#[tauri::command]
+pub async fn fetch_link_preview(url: String) -> Result<LinkPreview, String> {
+    if let Some(yt_id) = youtube_video_id(&url) {
+        let thumb_url = format!("https://i.ytimg.com/vi/{yt_id}/hqdefault.jpg");
+        let thumb = match tokio::time::timeout(Duration::from_secs(6), download_limited(&thumb_url, MAX_PREVIEW_BYTES, 350)).await {
+            Ok(Some((_, bytes))) => tokio::task::spawn_blocking(move || thumbnail_sized(bytes, 420, 280)).await.ok().flatten(),
+            _ => None,
+        };
+        let page_title = match tokio::time::timeout(Duration::from_secs(6), download_limited(&url, MAX_HTML_BYTES, 1024)).await {
+            Ok(Some((ct, bytes))) if ct.contains("html") => {
+                let html = String::from_utf8_lossy(&bytes);
+                extract_meta(&html, "og:title").or_else(|| extract_title(&html))
+            }
+            _ => None,
+        };
+        return Ok(LinkPreview {
+            url,
+            kind: "youtube".into(),
+            title: page_title.or_else(|| Some(format!("YouTube ({yt_id})"))),
+            description: None,
+            site_name: Some("YouTube".into()),
+            thumbnail_data: thumb,
+        });
+    }
+
+    let (ctype, bytes) = tokio::time::timeout(Duration::from_secs(8), download_limited(&url, MAX_PREVIEW_BYTES, 1024))
+        .await
+        .map_err(|_| "Preview timed out".to_string())?
+        .ok_or_else(|| "Preview unavailable".to_string())?;
+
+    if ctype.starts_with("video/") {
+        return Ok(LinkPreview {
+            url,
+            kind: "video".into(),
+            title: None,
+            description: None,
+            site_name: None,
+            thumbnail_data: None,
+        });
+    }
+
+    if ctype.starts_with("image/") {
+        let thumb = tokio::task::spawn_blocking(move || thumbnail_sized(bytes, 420, 280))
+            .await
+            .map_err(|_| "Decode failed".to_string())?
+            .ok_or_else(|| "Unsupported image format".to_string())?;
+        return Ok(LinkPreview {
+            url,
+            kind: "image".into(),
+            title: None,
+            description: None,
+            site_name: None,
+            thumbnail_data: Some(thumb),
+        });
+    }
+
+    if ctype.contains("html") {
+        let html = String::from_utf8_lossy(&bytes).into_owned();
+        let title = extract_meta(&html, "og:title").or_else(|| extract_title(&html));
+        let description = extract_meta(&html, "og:description").or_else(|| extract_meta(&html, "description"));
+        let site_name = extract_meta(&html, "og:site_name");
+        let og_image = extract_meta(&html, "og:image");
+        let thumb = match og_image {
+            Some(img_url) if img_url.starts_with("https://") => {
+                match tokio::time::timeout(Duration::from_secs(6), download_limited(&img_url, MAX_PREVIEW_BYTES, 1024)).await {
+                    Ok(Some((_, img_bytes))) => {
+                        tokio::task::spawn_blocking(move || thumbnail_sized(img_bytes, 420, 280)).await.ok().flatten()
+                    }
+                    _ => None,
+                }
+            }
+            _ => None,
+        };
+        if title.is_none() && description.is_none() && thumb.is_none() {
+            return Err("No preview metadata".into());
+        }
+        return Ok(LinkPreview {
+            url,
+            kind: "link".into(),
+            title,
+            description,
+            site_name,
+            thumbnail_data: thumb,
+        });
+    }
+
+    Err("Unsupported preview content".into())
 }
 
 #[cfg(test)]

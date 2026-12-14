@@ -14,7 +14,7 @@
 
 ![Modern Fluent in dark mode with three networks, a channel skyline, unread messages and a nick list grouped by IRC rank](assets/screenshots/workspace.png)
 
-**[Ferric v0.3.1](CHANGELOG.md)** lists unread queries at the top of the sidebar and hardens TLS and FiSH. In Modern Fluent, pick a skyline for each channel or switch to compact mode. The screenshots use fictional networks, nicks and conversations.
+**[Ferric v0.4.0](CHANGELOG.md)** adds full IRCv3 history, message redaction, read markers, metadata profiles, bouncer network management, global log search (`Ctrl+Shift+F`), and opt-in link/media previews. In Modern Fluent, pick a skyline for each channel or switch to compact mode. The screenshots use fictional networks, nicks and conversations.
 
 ## Three networks. One ping with your name on it.
 
@@ -22,7 +22,7 @@ You’re halfway up the scrollback in `#pixel-jam` when a friend sends you a pri
 
 - **Jump straight to a conversation.** Queries with unread messages are listed at the top of the sidebar until you open them.
 - **Spot an op at a glance.** The nick list groups people by rank and keeps the familiar `~ & @ % +` prefixes. Double-click a nick to start a query.
-- **Find that one line.** Press **Ctrl+F**, type the fragment you remember and hit **F3** to step through matches.
+- **Find that one line.** Press **Ctrl+F**, type the fragment you remember and hit **F3** to step through matches, or press **Ctrl+Shift+F** (`/search`) to search across all saved logs.
 
 ## Same channel, different moods
 
@@ -53,8 +53,9 @@ Press **Alt+O** and open **Themes** to pick a layout and choose light, dark or s
 
 | What you’re doing | How Ferric helps |
 | --- | --- |
-| Catching up after a disconnect | Ask for the last 50 lines with `/history 50`. If you use a bouncer, replay a buffer or reattach a channel in **Tools → ZNC Control Center**. |
-| Following a fast conversation | Reply directly to a line, react with an emoji or use `/monitor +nick` to see when a friend comes online. |
+| Catching up after a disconnect | Automatically loads `CHATHISTORY` on join/query with `Load more` paging, syncs your unread divider via `draft/read-marker`, and supports `/history 50`, **Tools → ZNC Control Center**, and `/bouncer` (`soju.im/bouncer-networks`). |
+| Following a fast conversation | Reply directly to a line, react or unreact with an emoji, delete messages via `draft/message-redaction` (`/redact`), use `/monitor +nick` to track friends, and enable opt-in link, image, or YouTube previews. |
+| Customizing your IRCv3 profile | Share and view `draft/metadata-2` fields (`display-name`, `status`, `pronouns`, `color`, `avatar`), set `draft/pre-away` before login, or register an account with `/register` and `/verify`. |
 | Running a channel | Double-click the topic bar to open **Channel Central**. Revisit old topics, change modes and manage bans, exceptions and invites. |
 | Bringing your FiSH keys along | Import `blow.ini` in **Tools → FiSH key manager**. Keep ECB and CBC keys side by side or exchange a new key over DH1080 in a query. An offer never replaces a key you already have: type `/keyx nick` to change it. |
 | Shortening a daily routine | Turn a sequence of commands into an alias, add a right-click action or write a Python script in the [Scripts Editor](#scripting). |
@@ -83,7 +84,8 @@ Remote pictures load only when you request a preview. The image host sees your I
 | **Alt+M** / **Alt+R** | Toggle the menu bar / Open the Scripts Editor |
 | **Ctrl+B** / **Ctrl+I** / **Ctrl+U** | Bold / italic / underline |
 | **Ctrl+K** / **Ctrl+O** | Pick an IRC color / reset formatting |
-| **Ctrl+F** / **F3** | Search / next match |
+| **Ctrl+F** / **F3** | Search open window / next match |
+| **Ctrl+Shift+F** | Search across all saved logs (`/search`) |
 
 Select text to copy it. Hold **Ctrl** while selecting to preserve IRC formatting. **View** controls fonts, the nick list and the switchbar. Options include log reload, an RSS ticker, tray behavior and SOCKS4, SOCKS5 or HTTP CONNECT proxies.
 
@@ -106,6 +108,15 @@ Select text to copy it. Hold **Ctrl** while selecting to preserve IRC formatting
 | `/connectd` (`/load`) | Connect the servers of the server list (imports a new `connectd.mrc` first). |
 | `/fish [target] key` (`/key`, `/keys`, `/blowfish`) | Store a FiSH key. Without arguments, opens the key manager. |
 | `/delkey [target]` | Delete a FiSH key. |
+| `/history [count]` | Fetch recent channel or query history (`CHATHISTORY` / `HISTORY`). |
+| `/search` | Open global search across all saved logs (**Ctrl+Shift+F**). |
+| `/redact <msgid> [reason]` | Delete a message via IRCv3 `draft/message-redaction` (`REDACT`). |
+| `/rename <new-channel> [reason]` | Rename the active channel via IRCv3 `draft/channel-rename`. |
+| `/monitor +nick \| -nick` | Watch when nicks come online or go offline (`MONITOR`). |
+| `/setname <realname>` | Update your realname live (`SETNAME`). |
+| `/setdisplay`, `/setstatus`, `/setpronouns`, `/setcolor` | Update your `draft/metadata-2` profile fields. |
+| `/register` / `/verify` | Register and verify an account via `draft/account-registration`. |
+| `/bouncer [subcommand]` | Open the `soju.im/bouncer-networks` manager or send a `BOUNCER` command. |
 
 Unknown slash commands may be forwarded to the server. Keep passwords and keys out of raw commands.
 

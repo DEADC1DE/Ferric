@@ -1,5 +1,36 @@
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use crate::protocol::StyledSpan;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HistoryItem {
+    pub sender: String,
+    pub target: String,
+    pub text: String,
+    #[serde(default)]
+    pub is_notice: bool,
+    #[serde(default)]
+    pub is_action: bool,
+    #[serde(default)]
+    pub is_encrypted: bool,
+    pub timestamp: u64,
+    #[serde(default)]
+    pub sender_host: Option<String>,
+    #[serde(default)]
+    pub msgid: Option<String>,
+    #[serde(default)]
+    pub reply_to: Option<String>,
+    #[serde(default)]
+    pub is_bot: bool,
+    #[serde(default)]
+    pub is_oper: bool,
+    #[serde(default)]
+    pub reactions: BTreeMap<String, Vec<String>>,
+    #[serde(default)]
+    pub redacted: bool,
+    #[serde(default)]
+    pub redact_reason: Option<String>,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", content = "payload")]
@@ -202,5 +233,93 @@ pub enum IrcEvent {
         command: String,
         code: String,
         description: String,
+    },
+    /// IRCv3 `+unreact` / `+draft/unreact` removal from `TAGMSG`.
+    ReactionRemove {
+        network: String,
+        target: String,
+        nick: String,
+        emoji: String,
+        reply_to: String,
+    },
+    /// IRCv3 `draft/metadata` / `draft/metadata-2` key update (`avatar`, `display-name`, `color`, `status`, `pronouns`, `bot`, `homepage`).
+    Metadata {
+        network: String,
+        target: String,
+        key: String,
+        value: Option<String>,
+    },
+    /// IRCv3 `draft/message-redaction` (`REDACT <target> <msgid> [:<reason>]`).
+    Redacted {
+        network: String,
+        target: String,
+        msgid: String,
+        sender: String,
+        reason: Option<String>,
+    },
+    /// IRCv3 `draft/read-marker` (`MARKREAD <target> timestamp=...` or `*`).
+    ReadMarker {
+        network: String,
+        target: String,
+        timestamp: u64,
+    },
+    /// Completed `chathistory` / `draft/chathistory` batch.
+    HistoryBatch {
+        network: String,
+        target: String,
+        items: Vec<HistoryItem>,
+        end_of_history: bool,
+    },
+    /// Completed `draft/chathistory-targets` batch (`CHATHISTORY TARGETS`).
+    HistoryTargets {
+        network: String,
+        targets: Vec<(String, u64)>,
+    },
+    /// IRCv3 `draft/channel-rename` (`RENAME <old> <new> [:<reason>]`).
+    ChannelRename {
+        network: String,
+        old_name: String,
+        new_name: String,
+        by: Option<String>,
+        reason: Option<String>,
+    },
+    /// IRCv3 `away-notify` / `draft/pre-away` user away update.
+    UserAway {
+        network: String,
+        nick: String,
+        away: Option<String>,
+    },
+    /// IRCv3 `account-notify` / `extended-join` user account update.
+    UserAccount {
+        network: String,
+        nick: String,
+        account: Option<String>,
+    },
+    /// IRCv3 `setname` / `extended-join` user realname update.
+    UserRealname {
+        network: String,
+        nick: String,
+        realname: String,
+    },
+    /// Oper tag noticed on an incoming message.
+    UserOper {
+        network: String,
+        nick: String,
+        is_oper: bool,
+    },
+    /// `soju.im/bouncer-networks` upstream network announcement (`BOUNCER NETWORK`).
+    BouncerNetwork {
+        network: String,
+        netid: String,
+        removed: bool,
+        attrs: BTreeMap<String, String>,
+    },
+    /// IRCv3 `draft/account-registration` (`REGISTER` / `VERIFY` server reply).
+    RegisterResult {
+        network: String,
+        command: String,
+        status: String,
+        account: String,
+        message: String,
     },
 }

@@ -45,6 +45,15 @@ import {
 
 import { mountModern, rankLabel, rankGroup } from "./modern.js";
 import { avatarHtml, avatarVersion, avatarEvent, editAvatar, syncAvatars } from "./avatars.js";
+import {
+  renderMessagePreviewsHtml,
+  previewCacheSig,
+  requestLinkPreview,
+  trustPreviewHost,
+  openProfileMetadataDialog,
+  openGlobalSearchDialog,
+  openBouncerNetworksDialog,
+} from "./ircv3Extras.js";
 
 // Check if running inside Tauri
 const isTauri = window.__TAURI_INTERNALS__ !== undefined;
@@ -654,7 +663,10 @@ function mountAppShell() {
           <div class="menu-separator" role="separator"></div>
           <button type="button" role="menuitem" class="has-key" data-menu-action="open-script-editor"><span data-i18n="menu.scriptEditor">Scripts Editor…</span><kbd class="menu-key">Alt+R</kbd></button>
           <button type="button" role="menuitem" data-menu-action="avatar" data-i18n="avatar.menu">My avatar…</button>
+          <button type="button" role="menuitem" data-menu-action="open-ircv3-profile" data-i18n="meta.menu">IRCv3 Profile…</button>
+          <button type="button" role="menuitem" class="has-key" data-menu-action="open-global-search"><span data-i18n="menu.searchAll">Search all history…</span><kbd class="menu-key">Ctrl+Shift+F</kbd></button>
           <button type="button" role="menuitem" data-menu-action="open-server-manager" data-i18n="menu.serverManager">Server manager…</button>
+          <button type="button" role="menuitem" data-menu-action="open-bouncer" data-i18n="menu.bouncer">soju Bouncer Networks…</button>
           <button type="button" role="menuitem" data-menu-action="open-znc-control" data-i18n="menu.zncControl">ZNC Control Center…</button>
           <button type="button" role="menuitem" data-menu-action="open-unreal-admin" data-i18n="menu.unrealAdmin">UnrealIRCd Admin…</button>
           <div class="menu-separator" role="separator"></div>
@@ -735,6 +747,10 @@ function mountAppShell() {
           <button type="button" class="log-find-btn log-find-close" data-find="close" title="Close" data-i18n-title="find.close" aria-label="Close" data-i18n-aria-label="find.close">×</button>
         </form>
 
+        <div id="history-load-bar" class="history-load-bar" hidden>
+          <button type="button" id="btn-load-older-history" class="btn history-load-btn" data-i18n="ws.loadOlderHistory">Load older messages</button>
+        </div>
+
         <div id="messages-log" class="messages-log" aria-live="polite">
           <div class="empty-state" data-i18n="ws.noServer">No server connected</div>
         </div>
@@ -799,6 +815,7 @@ function mountAppShell() {
   updateModern = mountModern({
     state, networks: sortedNetworks, activate: activateBuffer, find: openLogFind,
     profile: showAvatar, connect: openConnectDialog, refresh: renderSoon,
+    fetchIcon: (url) => (isTauri ? invoke("fetch_avatar", { url }) : Promise.reject(new Error("desktop only"))),
   });
   applyI18n(app);
   applyTheme(activeTheme, false);
@@ -865,13 +882,43 @@ function mountAppShell() {
     }
   });
   messagesLog?.addEventListener("click", (e) => {
+    const previewLoadBtn = e.target.closest("[data-preview-url]");
+    if (previewLoadBtn) {
+      const trustHost = previewLoadBtn.dataset.trustHost;
+      const url = previewLoadBtn.dataset.previewUrl;
+      if (trustHost) trustPreviewHost(trustHost);
+      if (url && isTauri) {
+        requestLinkPreview(url, {
+          invoke,
+          onUpdate: () => {
+            rowHtmlCache.clear();
+            const net = state.networks[state.active_network];
+            const buf = net?.buffers?.[net.active_buffer];
+            if (buf) buf._edited = true;
+            renderSoon();
+          },
+        });
+        rowHtmlCache.clear();
+        const net = state.networks[state.active_network];
+        const buf = net?.buffers?.[net.active_buffer];
+        if (buf) buf._edited = true;
+        renderSoon();
+      }
+      return;
+    }
+    const previewCard = e.target.closest("[data-preview-open]");
+    if (previewCard?.dataset.previewOpen) {
+      openExternalUrl(previewCard.dataset.previewOpen);
+      return;
+    }
     const pill = e.target.closest(".msg-reaction-pill");
     if (pill) {
       const msgid = pill.dataset.msgid;
       const emoji = pill.dataset.emoji;
+      const remove = pill.classList.contains("is-mine");
       const net = state.networks[state.active_network];
       const buf = net?.buffers?.[net.active_buffer];
-      if (net && buf && msgid && emoji) void sendReaction(net, buf, msgid, emoji);
+      if (net && buf && msgid && emoji) void sendReaction(net, buf, msgid, emoji, remove);
       return;
     }
     const quote = e.target.closest(".msg-reply-quote");
@@ -883,6 +930,12 @@ function mountAppShell() {
     const input = document.getElementById("chat-input");
     if (!input || input.disabled || window.getSelection()?.toString()) return;
     input.focus({ preventScroll: true });
+  });
+  document.getElementById("btn-load-older-history")?.addEventListener("click", async () => {
+    const net = state.networks[state.active_network];
+    const buf = net?.buffers?.[net.active_buffer];
+    if (!isTauri || !net || !buf) return;
+    await invoke("load_older_chathistory", { network: net.id, buffer: buf.name, limit: 50 }).catch(() => {});
   });
   document.getElementById("reply-banner-cancel")?.addEventListener("click", () => {
     clearPendingReply();
@@ -1186,6 +1239,29 @@ function flushAvatars() {
   changedAvatars.clear();
 }
 
+function openGlobalSearch() {
+  if (!isTauri) return;
+  openGlobalSearchDialog({
+    activeNetwork: state.active_network,
+    invoke,
+    onJump: (netId, bufName, ts) => {
+      if (state.networks[netId]?.buffers?.[bufName.toLowerCase()]) {
+        activateBuffer(netId, bufName);
+        if (ts > 0) {
+          setTimeout(() => {
+            const msgs = state.networks[netId]?.buffers?.[bufName.toLowerCase()]?.messages || [];
+            const idx = msgs.findIndex((m) => m.timestamp === ts || Math.abs((m.timestamp || 0) - ts) < 1000);
+            if (idx >= 0) {
+              const log = document.getElementById("messages-log");
+              if (log) syncLogWindow(log, msgs, logBufferKey(state.networks[netId].buffers[bufName.toLowerCase()]), { anchorIdx: idx });
+            }
+          }, 80);
+        }
+      }
+    },
+  });
+}
+
 function showAvatar(nick) {
   const net = state.networks[state.active_network];
   if (!net || activeUiStyle !== "modern-fluent") return;
@@ -1395,7 +1471,11 @@ function attachStaticHandlers() {
     const inScriptEditor = event.target instanceof Element && event.target.closest("#script-editor-root");
     if (findKey && !inScriptEditor && !event.defaultPrevented) {
       event.preventDefault();
-      openLogFind();
+      if (event.shiftKey) {
+        openGlobalSearch();
+      } else {
+        openLogFind();
+      }
     } else if (!inScriptEditor && !event.altKey && !event.ctrlKey && !event.metaKey && event.key === "F3" && isLogFindOpen()) {
       event.preventDefault();
       stepLogFind(event.shiftKey ? -1 : 1);
@@ -1463,6 +1543,32 @@ function attachStaticHandlers() {
           closeSideDialogs();
           openUnrealAdmin();
           break;
+        case "open-ircv3-profile": {
+          const net = state.networks[state.active_network];
+          if (net) {
+            openProfileMetadataDialog({
+              net,
+              invoke,
+              refresh: () => { rowHtmlCache.clear(); renderSoon(); },
+              openAvatar: (n) => showAvatar(n),
+            });
+          }
+          break;
+        }
+        case "open-global-search":
+          openGlobalSearch();
+          break;
+        case "open-bouncer": {
+          const net = state.networks[state.active_network];
+          if (net) {
+            openBouncerNetworksDialog({
+              net,
+              invoke,
+              getNet: () => state.networks[net.id],
+            });
+          }
+          break;
+        }
         case "toggle-nicklist":
           state.showNicklist = !state.showNicklist;
           render();
@@ -3151,6 +3257,11 @@ function activateBuffer(networkId, bufferName) {
   state.active_network = networkId;
   net.active_buffer = key;
   state.attention.delete(`${networkId}/${key}`);
+  if ((buffer._rawUnread || buffer.unread_count) && buffer.last_read_ts > 0) {
+    entryReadMarker.set(`${networkId}/${key}`, buffer.last_read_ts);
+  } else {
+    entryReadMarker.delete(`${networkId}/${key}`);
+  }
   readBaseline[`${networkId}/${key}`] = {
     u: buffer._rawUnread !== undefined ? buffer._rawUnread : 0,
     h: buffer._rawHighlight !== undefined ? buffer._rawHighlight : 0,
@@ -3527,11 +3638,12 @@ function syncRowEstimate(log) {
 const rowSignatures = new WeakMap();
 function rowSig(msg) {
   let sig = rowSignatures.get(msg);
+  const pSig = previewCacheSig(msg);
   if (sig === undefined) {
-    sig = `${msg.id}|${msg.timestamp}|${msg.sender}|${msg.text}|${msg.msgid || ""}|${msg.reactions ? JSON.stringify(msg.reactions) : ""}`;
+    sig = `${msg.id}|${msg.timestamp}|${msg.sender}|${msg.text}|${msg.msgid || ""}|${msg.redacted ? 1 : 0}|${msg.redact_reason || ""}|${msg.is_oper ? 1 : 0}|${msg.reactions ? JSON.stringify(msg.reactions) : ""}`;
     rowSignatures.set(msg, sig);
   }
-  return sig;
+  return pSig ? `${sig}|${pSig}` : sig;
 }
 
 function selectedRangeTextIn(container, selRange) {
@@ -3625,7 +3737,22 @@ function logClockKey() {
 }
 
 // Returns true when the caller should scroll the log to the bottom (after all other writes).
+const entryReadMarker = new Map();
+
+function updateHistoryLoadBar(net, activeBuf) {
+  const bar = document.getElementById("history-load-bar");
+  if (!bar) return;
+  const show = Boolean(
+    isTauri && net && net.connected && activeBuf
+    && activeBuf.name.toLowerCase() !== "status"
+    && !activeBuf.history_exhausted
+    && (hasCap(net, "chathistory") || hasCap(net, "draft/chathistory"))
+  );
+  bar.hidden = !show;
+}
+
 function updateMessages(activeBuf, wasAtBottom = true) {
+  updateHistoryLoadBar(state.networks[state.active_network], activeBuf);
   const log = document.getElementById("messages-log");
   if (!log) return false;
   // Parts of this update only: a call that does not sync leaves them at zero.
@@ -3741,17 +3868,27 @@ function hiddenMessages(list) {
 // One entry per message: the row markup, or "" for a hidden message.
 function renderMessageRowList(list) {
   const hidden = hiddenMessages(list);
+  const net = state.networks[state.active_network];
+  const ownLower = (net?.current_nick || net?.nick || "").toLowerCase();
+  const markTs = entryReadMarker.get(`${state.active_network}/${net?.active_buffer}`) || 0;
+  let markedUnread = false;
   // Nick color and mode prefix run once per sender in this render, not once per row.
   const senderMetaMap = new Map();
   return list.map((msg, i) => {
     if (hidden[i]) return "";
+    let firstUnread = false;
+    if (!markedUnread && markTs > 0 && !msg.from_log && msg.timestamp > markTs && msg.sender !== "*" && (msg.sender || "").toLowerCase() !== ownLower) {
+      markedUnread = true;
+      firstUnread = true;
+    }
     const sender = String(msg.sender);
     let meta = senderMetaMap.get(sender);
     if (meta === undefined) {
       meta = { hidden: false, nickColor: senderColor(msg.sender), modePrefix: senderUser(msg.sender)?.prefix || "" };
       senderMetaMap.set(sender, meta);
     }
-    return renderMessageRow(msg, meta);
+    const row = renderMessageRow(msg, meta);
+    return firstUnread ? `<div class="msg-unread-divider"><span>${escapeHtml(t("ws.unreadDivider"))}</span></div>${row}` : row;
   });
 }
 
@@ -3865,15 +4002,22 @@ function updateTypingIndicator(activeBuf, ownNick) {
   setText(el, next);
 }
 
-async function sendReaction(net, buf, msgid, emoji) {
+async function sendReaction(net, buf, msgid, emoji, remove = false) {
   if (!net || !buf || !msgid || !emoji || !hasCap(net, "message-tags")) return;
   if (!isTauri) return;
   try {
-    await invoke("send_reaction", { network: net.id, target: buf.name, msgid, emoji });
+    const payload = remove
+      ? { network: net.id, target: buf.name, msgid, emoji, remove: true }
+      : { network: net.id, target: buf.name, msgid, emoji };
+    await invoke("send_reaction", payload);
     await syncFromBackend();
   } catch {
     pushStatusNotice(net.id, t("cmd.msgNotSent"), buf.name.toLowerCase());
   }
+}
+
+function entityMeta(net, nick) {
+  return net?.metadata?.[String(nick || "").toLowerCase()] || null;
 }
 
 function renderMessageRow(msg, meta) {
@@ -3881,9 +4025,11 @@ function renderMessageRow(msg, meta) {
   const modePrefix = meta ? meta.modePrefix : (senderUser(msg.sender)?.prefix || "");
   const fmtKey = typeof appOptions !== "undefined" ? `${appOptions.timestampEvents ? 1 : 0}:${appOptions.timestampFormat}:${appOptions.prefixShowModes ? 1 : 0}:${appOptions.prefixOwnMessages === false ? 0 : 1}:${appOptions.fishMarkOut ? 1 : 0}:${appOptions.fishMarkStyle || 2}` : "";
   const reactKey = msg.reactions ? JSON.stringify(msg.reactions) : "";
+  const activeNet = state.networks[state.active_network];
+  const mMeta = entityMeta(activeNet, msg.sender);
   const avatarKey = activeUiStyle === "modern-fluent" && !state.compact && state.showChatAvatars
-    ? avatarVersion(state.networks[state.active_network], msg.sender) : 0;
-  const cacheKey = `${avatarKey}|${getLanguage()}|${msg.id}|${msg.timestamp}|${msg.from_log ? 1 : 0}|${fmtKey}|${msg.sender}|${msg.is_notice ? 1 : 0}${msg.is_action ? 1 : 0}${msg.is_highlight ? 1 : 0}${msg.is_bot ? 1 : 0}|${msg.msgid || ""}|${msg.reply_to || ""}|${reactKey}|${msg.spans ? msg.spans.length : 0}|${nickColor}|${modePrefix}|${state.nickColors ? 1 : 0}|${activeUiStyle === "modern-fluent" && !state.compact && state.showChatAvatars ? 1 : 0}|${state.networks[state.active_network]?.nick || ""}|${state.networks[state.active_network]?.active_buffer || ""}`;
+    ? avatarVersion(activeNet, msg.sender) : 0;
+  const cacheKey = `${avatarKey}|${getLanguage()}|${msg.id}|${msg.timestamp}|${msg.from_log ? 1 : 0}|${fmtKey}|${msg.sender}|${msg.is_notice ? 1 : 0}${msg.is_action ? 1 : 0}${msg.is_highlight ? 1 : 0}${msg.is_bot ? 1 : 0}${msg.is_oper ? 1 : 0}${msg.redacted ? 1 : 0}|${msg.redact_reason || ""}|${mMeta?.display_name || ""}|${mMeta?.color || ""}|${previewCacheSig(msg)}|${msg.msgid || ""}|${msg.reply_to || ""}|${reactKey}|${msg.spans ? msg.spans.length : 0}|${nickColor}|${modePrefix}|${state.nickColors ? 1 : 0}|${activeUiStyle === "modern-fluent" && !state.compact && state.showChatAvatars ? 1 : 0}|${activeNet?.nick || ""}|${activeNet?.active_buffer || ""}`;
   const hit = rowHtmlCache.get(cacheKey);
   if (hit !== undefined) return hit;
   const html = buildMessageRow(msg, nickColor, modePrefix);
@@ -3928,13 +4074,19 @@ function buildMessageRow(msg, nickColor, modePrefix) {
   if (msg.is_highlight || hlInfo.matched) extraClass += " highlight";
   if (msg.is_notice) extraClass += " msg-notice";
   if (msg.is_action) extraClass += " msg-action";
+  if (msg.redacted) extraClass += " msg-redacted";
   if (msg.is_encrypted && isOwn && appOptions.fishMarkOut && Number(appOptions.fishMarkStyle) === 3) extraClass += " fish-mark-nick";
+
+  const senderMeta = entityMeta(net, msg.sender);
+  if (msg.redacted) {
+    contentHtml = escapeHtml(msg.redact_reason ? t("msg.redactedReason", { reason: msg.redact_reason }) : t("msg.redacted"));
+  }
 
   let lead = "";
   if (kind === "join") lead = `<span class="msg-tag" style="color: var(--col-join)">(${escapeHtml(t("msg.tagJoin"))})</span> `;
   else if (kind === "quit") lead = `<span class="msg-tag" style="color: var(--col-quit)">(${escapeHtml(t("msg.tagQuit"))})</span> `;
   else if (kind === "notice") lead = `<span class="msg-tag" style="color: var(--col-notice)">(${escapeHtml(t("msg.tagNotice"))})</span> ${escapeHtml(t("msg.from"))} <span class="msg-tag-who" style="color: var(--col-notice)">(${escapeHtml(msg.sender)})</span> `;
-  else if (kind === "action") lead = `<span class="msg-sender" data-nick="${escapeHtml(msg.sender)}" style="color: var(--col-action)">* ${escapeHtml(msg.sender)}</span> `;
+  else if (kind === "action") lead = `<span class="msg-sender" data-nick="${escapeHtml(msg.sender)}" style="color: var(--col-action)">* ${escapeHtml(senderMeta?.display_name || msg.sender)}</span> `;
   else if (kind === "chat") {
     const showModes = typeof appOptions === "undefined" || appOptions.prefixShowModes !== false;
     const prefix = showModes ? modePrefix : "";
@@ -3945,7 +4097,9 @@ function buildMessageRow(msg, nickColor, modePrefix) {
       ? avatarHtml(net, msg.sender)
       : "";
     if (!hideOwnPrefix) {
-      const name = escapeHtml(prefix) + escapeHtml(msg.sender);
+      const disp = senderMeta?.display_name;
+      const showDisp = disp && disp.toLowerCase() !== String(msg.sender || "").toLowerCase();
+      const name = escapeHtml(prefix) + (showDisp ? `${escapeHtml(disp)}<span class="msg-display-nick">(${escapeHtml(msg.sender)})</span>` : escapeHtml(msg.sender));
       const label = activeUiStyle === "modern-fluent" && !state.compact ? name : `(${name})`;
       lead = `${chatAvatar}<span class="msg-sender" data-nick="${escapeHtml(msg.sender)}" style="color: ${escapeHtml(finalNickColor)}">${label}</span> `;
     } else if (chatAvatar) {
@@ -3953,29 +4107,36 @@ function buildMessageRow(msg, nickColor, modePrefix) {
     }
   }
 
-  const botBadge = msg.is_bot ? `<span class="msg-bot-badge">${escapeHtml(t("msg.botBadge"))}</span> ` : "";
+  const botBadge = (msg.is_bot || senderMeta?.bot) ? `<span class="msg-bot-badge">${escapeHtml(t("msg.botBadge"))}</span> ` : "";
+  const operBadge = msg.is_oper ? `<span class="msg-oper-badge">${escapeHtml(t("msg.operBadge"))}</span> ` : "";
   const timeSpan = time ? `<span class="msg-time">${parseIrcToHtml(time)}</span> ` : "";
   let replyQuote = "";
-  if (msg.reply_to) {
+  if (msg.reply_to && !msg.redacted) {
     const orig = (buf?.messages || []).find((m) => m.msgid === msg.reply_to);
-    const quoteText = orig
-      ? `↩ <strong>${escapeHtml(orig.sender)}</strong>: ${escapeHtml((orig.text || "").slice(0, 80))}`
-      : `↩ ${escapeHtml(msg.reply_to)}`;
-    replyQuote = `<div class="msg-reply-quote" data-reply-to="${escapeHtml(msg.reply_to)}">${quoteText}</div>`;
+    if (orig) {
+      const origBody = orig.redacted ? t("msg.redacted") : (orig.text || "").slice(0, 80);
+      const quoteText = `↩ <strong>${escapeHtml(orig.sender)}</strong>: ${escapeHtml(origBody)}`;
+      replyQuote = `<div class="msg-reply-quote" data-reply-to="${escapeHtml(msg.reply_to)}">${quoteText}</div>`;
+    }
   }
   let reactionsHtml = "";
-  if (msg.reactions && Object.keys(msg.reactions).length > 0) {
+  if (!msg.redacted && msg.reactions && Object.keys(msg.reactions).length > 0) {
     const pills = Object.entries(msg.reactions).map(([emoji, nicks]) => {
       const mine = nicks.some((n) => n.toLowerCase() === ownNick.toLowerCase());
       return `<button type="button" class="msg-reaction-pill${mine ? " is-mine" : ""}" data-emoji="${escapeHtml(emoji)}" data-msgid="${escapeHtml(msg.msgid || "")}" title="${escapeHtml(nicks.join(", "))}">${escapeHtml(emoji)} <span>${nicks.length}</span></button>`;
     }).join("");
     reactionsHtml = `<div class="msg-reactions">${pills}</div>`;
   }
+  const previewsHtml = renderMessagePreviewsHtml(msg, {
+    isTauri,
+    invoke,
+    onUpdate: () => { rowHtmlCache.clear(); renderSoon(); },
+  });
   const msgIdAttr = msg.msgid ? ` data-msgid="${escapeHtml(msg.msgid)}"` : "";
   // Part and topic lines take their saved colour from Options > Colors.
   const contentColour = kind === "part" ? "var(--col-part)" : kind === "topic" ? "var(--col-topic)" : "";
   const contentAttr = contentColour ? ` style="color: ${contentColour}"` : "";
-  return `<div class="msg-row${extraClass}" data-msg-id="${escapeHtml(String(msg.id ?? ""))}"${msgIdAttr}>${replyQuote}${timeSpan}${botBadge}${lead}<span class="msg-content"${contentAttr}>${contentHtml}</span>${reactionsHtml}</div>`;
+  return `<div class="msg-row${extraClass}" data-msg-id="${escapeHtml(String(msg.id ?? ""))}"${msgIdAttr}>${replyQuote}${timeSpan}${botBadge}${operBadge}${lead}<span class="msg-content"${contentAttr}>${contentHtml}</span>${reactionsHtml}${previewsHtml}</div>`;
 }
 
 // Nick list selection: lowercased nicks of one buffer. `key` ties it to that buffer, so a
@@ -4094,14 +4255,26 @@ function updateNicklist(activeBuf) {
       groups.set(group, (groups.get(group) || 0) + 1);
     }
   }
+  const activeNet = state.networks[state.active_network];
   const html = usersList.map((user, i) => {
     const color = nickColorFor(user);
     const group = rankGroup(user.prefix);
     const heading = groups.size && (!i || rankGroup(usersList[i-1].prefix) !== group)
       ? rankLabel(user.prefix, groups.get(group)) : "";
+    const meta = entityMeta(activeNet, user.nick);
+    const label = meta?.display_name && meta.display_name.toLowerCase() !== user.nick.toLowerCase()
+      ? `${meta.display_name} (${user.nick})`
+      : user.nick;
+    const tipParts = [t("side.nickDblClick", { nick: user.nick })];
+    if (user.account) tipParts.push(`Account: ${user.account}`);
+    if (meta?.pronouns) tipParts.push(meta.pronouns);
+    if (meta?.status) tipParts.push(meta.status);
+    if (user.away) tipParts.push(user.away === "*" ? "Away" : `Away: ${user.away}`);
+    const statusHint = activeUiStyle === "modern-fluent" && meta?.status
+      ? `<span class="nick-status-hint">${escapeHtml(meta.status)}</span>` : "";
     return `${heading}
-      <div class="nick-item" style="color: ${escapeHtml(color)}" data-net="${escapeHtml(state.active_network || "")}" data-nick="${escapeHtml(user.nick)}" title="${escapeHtml(t("side.nickDblClick", { nick: user.nick }))}">
-        ${activeUiStyle === "modern-fluent" && state.showNicklistAvatars ? avatarHtml(state.networks[state.active_network], user.nick) : ""}<span class="nick-prefix">${escapeHtml(user.prefix || "")}</span><span class="nick-name">${escapeHtml(user.nick)}</span>
+      <div class="nick-item${user.away ? " is-away" : ""}" style="color: ${escapeHtml(color)}" data-net="${escapeHtml(state.active_network || "")}" data-nick="${escapeHtml(user.nick)}" title="${escapeHtml(tipParts.join(" · "))}">
+        ${activeUiStyle === "modern-fluent" && state.showNicklistAvatars ? avatarHtml(activeNet, user.nick) : ""}<span class="nick-prefix">${escapeHtml(user.prefix || "")}</span><span class="nick-name">${escapeHtml(label)}</span>${statusHint}
       </div>
     `;
   }).join("");
@@ -4132,6 +4305,8 @@ function nickColorFor(user) {
   const ownNick = net ? (net.current_nick || net.nick) : "";
   const abColor = matchNickColor(user, ownNick);
   if (abColor) return abColor;
+  const metaColor = entityMeta(net, user.nick)?.color;
+  if (metaColor) return metaColor;
   return NICK_COLOR_RULES.find((rule) => rule.test(user))?.color || "var(--nicklist-text)";
 }
 
@@ -4156,7 +4331,7 @@ function senderColor(sender) {
     const abColor = matchNickColor({ nick: sender, prefix: "" }, ownNick);
     if (abColor) return abColor;
   }
-  return "var(--text)";
+  return entityMeta(net, sender)?.color || "var(--text)";
 }
 
 const USER_RANKS = { "~": 5, "&": 4, "@": 3, "%": 2, "+": 1 };
@@ -4919,6 +5094,70 @@ async function handleUserInput(text, networkId = state.active_network) {
         }
         break;
       }
+      case "REDACT": {
+        const buf = net.buffers[net.active_buffer];
+        const msgid = args[0] || "";
+        const reason = args.slice(1).join(" ").trim() || null;
+        if (!buf || !msgid) {
+          pushStatusNotice(net.id, "Usage: /redact <msgid> [reason]", net.active_buffer);
+        } else if (isTauri) {
+          await invoke("redact_message", { network: net.id, target: buf.name, msgid, reason });
+        }
+        break;
+      }
+      case "RENAME": {
+        const buf = net.buffers[net.active_buffer];
+        const newName = args[0] || "";
+        const reason = args.slice(1).join(" ").replace(/[\r\n\0]/g, "").trim();
+        if (!buf || !buf.is_channel || !validIrcToken(newName)) {
+          pushStatusNotice(net.id, "Usage: /rename <new-channel> [reason]", net.active_buffer);
+        } else if (isTauri) {
+          const line = reason ? `RENAME ${buf.name} ${newName} :${reason}` : `RENAME ${buf.name} ${newName}`;
+          await invoke("send_raw", { network: net.id, raw: line });
+        }
+        break;
+      }
+      case "SETDISPLAY": case "SETSTATUS": case "SETPRONOUNS": case "SETCOLOR": {
+        const keyMap = { SETDISPLAY: "display-name", SETSTATUS: "status", SETPRONOUNS: "pronouns", SETCOLOR: "color" };
+        const metaKey = keyMap[cmd];
+        const val = args.join(" ").replace(/[\r\n\0]/g, "").trim();
+        if (isTauri) {
+          await invoke("send_raw", { network: net.id, raw: val ? `METADATA * SET ${metaKey} :${val}` : `METADATA * SET ${metaKey}` });
+        }
+        break;
+      }
+      case "REGISTER": {
+        const acct = args[0] || "*";
+        const email = args[1] || "*";
+        const pass = args.slice(2).join(" ");
+        if (!pass || !validIrcToken(acct) || !validIrcToken(email)) {
+          pushStatusNotice(net.id, "Usage: /register <account|*> <email|*> <password>", net.active_buffer);
+        } else if (isTauri) {
+          await invoke("send_raw", { network: net.id, raw: `REGISTER ${acct} ${email} ${pass}` });
+        }
+        break;
+      }
+      case "VERIFY": {
+        const acct = args[0] || "*";
+        const code = args[1] || "";
+        if (!code || !validIrcToken(acct) || !validIrcToken(code)) {
+          pushStatusNotice(net.id, "Usage: /verify <account|*> <code>", net.active_buffer);
+        } else if (isTauri) {
+          await invoke("send_raw", { network: net.id, raw: `VERIFY ${acct} ${code}` });
+        }
+        break;
+      }
+      case "SEARCH":
+        openGlobalSearch();
+        break;
+      case "BOUNCER": {
+        if (!args.length) {
+          openBouncerNetworksDialog({ net, invoke, getNet: () => state.networks[net.id] });
+        } else if (isTauri) {
+          await invoke("send_raw", { network: net.id, raw: `BOUNCER ${args.join(" ")}` });
+        }
+        break;
+      }
       case "NOTICE": {
         // /notice <target> <text>: a NOTICE line. It is not encrypted; the local line is shown in the target's window.
         const noticeTarget = args[0] || "";
@@ -5162,7 +5401,7 @@ const IRC_PASSTHROUGH_COMMANDS = new Set([
   "MODE", "KICK", "TOPIC", "NICK", "AWAY", "INVITE", "QUIT", "LIST", "NAMES", "WHO", "WHOWAS",
   "OPER", "KILL", "PING", "PONG", "SETNAME", "STATS", "TIME", "VERSION", "ADMIN", "INFO", "LINKS",
   "MOTD", "LUSERS", "USERHOST", "ISON", "SILENCE", "SERVICE", "SQUIT", "WALLOPS", "CAP",
-  "AUTHENTICATE",
+  "AUTHENTICATE", "MARKREAD", "CHATHISTORY", "METADATA", "REDACT", "RENAME", "REGISTER", "VERIFY", "BOUNCER",
 ]);
 
 // The QUIT line with the Options > Messages quit text, or the given reason.
@@ -5381,6 +5620,16 @@ async function runReferencePopupAction(item, context) {
             placeholder: t("ws.emojiSearch"),
             onSelect: (emoji) => void sendReaction(net, buf, context.msgid, emoji),
           });
+        }
+      }
+      break;
+    }
+    case "redact-msg": {
+      if (context.msgid && context.network && isTauri) {
+        const net = state.networks[context.network];
+        const buf = net?.buffers?.[net.active_buffer];
+        if (net && buf) {
+          await invoke("redact_message", { network: net.id, target: buf.name, msgid: context.msgid, reason: null }).catch(() => {});
         }
       }
       break;
@@ -5665,9 +5914,18 @@ function showReferencePopup(menu, kind, context, x, y) {
   // Hide OWNER/PROTECT when the network's PREFIX has no such letter.
   let items = filterPopupItems(source, modes);
   if (context.msgid && hasCap(state.networks[context.network], "message-tags")) {
-    items = [
+    const net = state.networks[context.network];
+    const ownLower = String(net?.nick || "").toLowerCase();
+    const isOwn = ownLower && String(context.msgSender || "").toLowerCase() === ownLower;
+    const myUser = net?.buffers?.[net.active_buffer]?.users?.[ownLower];
+    const canRedact = hasCap(net, "draft/message-redaction") && (isOwn || ["~", "&", "@"].includes(myUser?.prefix || ""));
+    const msgActions = [
       { labelKey: "ctx.reply", action: "reply-msg" },
       { labelKey: "ctx.react", action: "react-msg" },
+    ];
+    if (canRedact) msgActions.push({ labelKey: "ctx.redact", action: "redact-msg", danger: true });
+    items = [
+      ...msgActions,
       { separator: true },
       ...items,
     ];

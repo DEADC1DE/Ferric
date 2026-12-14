@@ -64,11 +64,28 @@ pub struct ChatMessage {
     pub reply_to: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub is_bot: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_oper: bool,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub reactions: BTreeMap<String, Vec<String>>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub redacted: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub redact_reason: Option<String>,
 }
 
 impl ChatMessage {
+    /// Remove a reaction by emoji and nick case-insensitively.
+    fn remove_reaction(&mut self, emoji: &str, nick: &str) -> bool {
+        let Some(users) = self.reactions.get_mut(emoji) else { return false; };
+        let before = users.len();
+        users.retain(|n| !n.eq_ignore_ascii_case(nick));
+        let changed = users.len() != before;
+        if users.is_empty() {
+            self.reactions.remove(emoji);
+        }
+        changed
+    }
     /// Bound both retained text and work per incoming reaction, even in a long scrollback.
     fn add_reaction(&mut self, emoji: &str, nick: &str) -> bool {
         if emoji.is_empty() || emoji.len() > 64 || nick.is_empty() || nick.len() > 128 {
@@ -95,7 +112,7 @@ impl ChatMessage {
     }
 }
 
-#[derive(Debug, Clone, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Hash, Serialize, Deserialize)]
 pub struct ChannelUser {
     pub nick: String,
     pub prefix: Option<char>, // '~', '&', '@', '%', '+'
@@ -103,6 +120,61 @@ pub struct ChannelUser {
     pub prefix_modes: Vec<char>,
     #[serde(default)]
     pub host: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub away: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub realname: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_oper: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct EntityMetadata {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pronouns: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bot: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub homepage: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avatar: Option<String>,
+}
+
+impl EntityMetadata {
+    fn is_empty(&self) -> bool {
+        self.display_name.is_none()
+            && self.color.is_none()
+            && self.status.is_none()
+            && self.pronouns.is_none()
+            && self.bot.is_none()
+            && self.homepage.is_none()
+            && self.avatar.is_none()
+    }
+
+    fn apply_key(&mut self, key: &str, value: Option<String>) {
+        let valid_color = |s: &str| -> Option<String> {
+            let hex = s.strip_prefix('#')?;
+            (hex.len() == 6 && hex.chars().all(|c| c.is_ascii_hexdigit())).then(|| s.to_string())
+        };
+        match key {
+            "display-name" => self.display_name = value,
+            "color" => self.color = value.and_then(|v| valid_color(&v)),
+            "status" => self.status = value,
+            "pronouns" => self.pronouns = value,
+            "bot" => self.bot = value,
+            "homepage" => self.homepage = value.filter(|u| u.starts_with("https://") || u.starts_with("http://")),
+            "avatar" => self.avatar = value,
+            _ => {}
+        }
+    }
 }
 
 fn is_zero_u32(v: &u32) -> bool {
@@ -183,6 +255,19 @@ pub struct BufferState {
     /// Active IRCv3 `+typing` users: nick -> expiry timestamp (ms).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub typing: BTreeMap<String, u64>,
+    /// Synchronized IRCv3 `draft/read-marker` timestamp (UTC ms).
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub last_read_ts: u64,
+    /// True once server signaled `draft/chathistory-end` for older paging.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub history_exhausted: bool,
+    /// True after initial automatic `CHATHISTORY` request was triggered for this buffer.
+    #[serde(skip)]
+    pub history_loaded: bool,
+}
+
+fn is_zero_u64(v: &u64) -> bool {
+    *v == 0
 }
 
 /// One ban mask. `by` is empty when the server did not say who set it.
@@ -282,6 +367,9 @@ impl BufferState {
                     .map(|(k, v)| (k.clone(), *v))
                     .collect()
             },
+            last_read_ts: self.last_read_ts,
+            history_exhausted: self.history_exhausted,
+            history_loaded: false,
         };
         if with_lists {
             copy.users = self.users.clone();
@@ -337,6 +425,21 @@ pub struct NetworkState {
     /// Monitored nicknames currently online (`RPL_MONONLINE` / `RPL_MONOFFLINE`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub monitor_online: Vec<String>,
+    /// IRCv3 `draft/metadata` / `draft/metadata-2` key map keyed by lowercase nick or channel.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub metadata: BTreeMap<String, EntityMetadata>,
+    /// Upstream bouncer networks (`soju.im/bouncer-networks`) keyed by netid.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub bouncer_networks: BTreeMap<String, BTreeMap<String, String>>,
+    /// Server-advertised `005 ICON=<url>` (`draft/network-icon`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server_icon: Option<String>,
+    /// `005 CHATHISTORY=<max>` token value (0 if unlimited, default 50).
+    #[serde(default)]
+    pub chathistory_max: usize,
+    /// `005 MSGREFTYPES=...` supported selectors in server order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub msgreftypes: Vec<String>,
 }
 
 fn network_enabled_default() -> bool {
@@ -482,6 +585,12 @@ struct Isupport {
     chanmodes: Option<[String; 4]>,
     /// CHANTYPES prefixes. `None` means "not sent yet, use the default prefixes".
     chantypes: Option<String>,
+    /// Maximum messages per `CHATHISTORY` call (`0` = server unlimited, `None` = unset/default 50).
+    chathistory_max: Option<usize>,
+    /// Supported `CHATHISTORY` message reference selectors in priority order (`msgid`, `timestamp`).
+    msgreftypes: Vec<String>,
+    /// Server icon URL (`005 ICON=<url>`).
+    icon: Option<String>,
 }
 
 impl Isupport {
@@ -530,6 +639,20 @@ impl Isupport {
             } else if key.eq_ignore_ascii_case("CHANTYPES") {
                 if !value.is_empty() && value.chars().all(|c| c.is_ascii_punctuation() && c != ',') {
                     self.chantypes = Some(value.to_string());
+                }
+            } else if key.eq_ignore_ascii_case("CHATHISTORY") {
+                if let Ok(n) = value.parse::<usize>() {
+                    self.chathistory_max = Some(n);
+                }
+            } else if key.eq_ignore_ascii_case("MSGREFTYPES") {
+                self.msgreftypes = value
+                    .split(',')
+                    .map(|s| s.trim().to_ascii_lowercase())
+                    .filter(|s| !s.is_empty())
+                    .collect();
+            } else if key.eq_ignore_ascii_case("ICON") {
+                if value.starts_with("https://") && value.len() <= 350 {
+                    self.icon = Some(value.to_string());
                 }
             }
         }
@@ -658,6 +781,11 @@ impl AppState {
                     enabled: net.enabled,
                     caps: net.caps.clone(),
                     monitor_online: net.monitor_online.clone(),
+                    metadata: net.metadata.clone(),
+                    bouncer_networks: net.bouncer_networks.clone(),
+                    server_icon: net.server_icon.clone(),
+                    chathistory_max: net.chathistory_max,
+                    msgreftypes: net.msgreftypes.clone(),
                 };
                 (key.clone(), copy)
             })
@@ -751,6 +879,11 @@ impl AppState {
                     enabled: net.enabled,
                     caps: net.caps.clone(),
                     monitor_online: net.monitor_online.clone(),
+                    metadata: net.metadata.clone(),
+                    bouncer_networks: net.bouncer_networks.clone(),
+                    server_icon: net.server_icon.clone(),
+                    chathistory_max: net.chathistory_max,
+                    msgreftypes: net.msgreftypes.clone(),
                 },
             );
         }
@@ -899,6 +1032,10 @@ impl AppState {
             net.server_network.hash(&mut h);
             net.connected.hash(&mut h);
             net.active_buffer.hash(&mut h);
+            net.caps.hash(&mut h);
+            net.metadata.hash(&mut h);
+            net.bouncer_networks.hash(&mut h);
+            net.server_icon.hash(&mut h);
             for (name, buffer) in &net.buffers {
                 name.hash(&mut h);
                 buffer.is_channel.hash(&mut h);
@@ -910,6 +1047,8 @@ impl AppState {
                 buffer.channel_limit.hash(&mut h);
                 buffer.unread_count.hash(&mut h);
                 buffer.highlight_count.hash(&mut h);
+                buffer.last_read_ts.hash(&mut h);
+                buffer.history_exhausted.hash(&mut h);
                 buffer.edit_revision.hash(&mut h);
                 buffer.messages.len().hash(&mut h);
                 buffer.messages.back().map(|m| m.id).hash(&mut h);
@@ -983,6 +1122,11 @@ impl AppState {
                 enabled: true,
                 caps: Vec::new(),
                 monitor_online: Vec::new(),
+                metadata: BTreeMap::new(),
+                bouncer_networks: BTreeMap::new(),
+                server_icon: None,
+                chathistory_max: 0,
+                msgreftypes: Vec::new(),
             }
         });
         net.heal_active_buffer();
@@ -1024,7 +1168,20 @@ impl AppState {
                         if msg.command == "005" && matches!(&msg.prefix, Some(p) if p.user.is_none()) {
                             let isupport = self.isupport.entry(network.clone()).or_default();
                             isupport.apply_tokens(msg.params.iter().skip(1).filter(|t| !t.contains(' ')));
+                            let icon = isupport.icon.clone();
+                            let ch_max = isupport.chathistory_max.unwrap_or(50);
+                            let refs = isupport.msgreftypes.clone();
                             self.sync_prefix(network);
+                            let net = self.ensure_network(network);
+                            if let Some(url) = icon {
+                                net.server_icon = Some(url);
+                            }
+                            if ch_max > 0 {
+                                net.chathistory_max = ch_max;
+                            }
+                            if !refs.is_empty() {
+                                net.msgreftypes = refs;
+                            }
                             // The server's own name for the network, shown like the classic client does.
                             let server_network = msg.params.iter().skip(1).find_map(|param| {
                                 let (key, value) = param.split_once('=')?;
@@ -1321,6 +1478,7 @@ impl AppState {
                 let (prefix, pure_nick) = parse_user_prefix(&isupport, nick);
                 let user_key = pure_nick.to_lowercase();
                 let host = host.clone().or_else(|| buffer.users.get(&user_key).and_then(|u| u.host.clone()));
+                let prev = buffer.users.get(&user_key).cloned();
                 buffer.users.insert(
                     user_key,
                     ChannelUser {
@@ -1328,6 +1486,10 @@ impl AppState {
                         prefix,
                         prefix_modes: prefix.and_then(|s| mode_for_prefix(&isupport, s)).into_iter().collect(),
                         host: host.clone(),
+                        account: prev.as_ref().and_then(|u| u.account.clone()),
+                        away: prev.as_ref().and_then(|u| u.away.clone()),
+                        realname: prev.as_ref().and_then(|u| u.realname.clone()),
+                        is_oper: prev.is_some_and(|u| u.is_oper),
                     },
                 );
                 buffer.invalidate_lists_hash();
@@ -1580,6 +1742,10 @@ impl AppState {
                             prefix: user.prefix,
                             prefix_modes: user.prefix_modes,
                             host: host.clone().or(user.host),
+                            account: user.account,
+                            away: user.away,
+                            realname: user.realname,
+                            is_oper: user.is_oper,
                         });
                         buf.invalidate_lists_hash();
                         buf.push_message(ChatMessage {
@@ -1649,7 +1815,8 @@ impl AppState {
                         let (pure_nick, name_host) = split_name_userhost(&raw_nick);
                         let prefix = displayed_prefix(&isupport, &prefix_modes);
                         let user_key = pure_nick.to_lowercase();
-                        let host = name_host.or_else(|| buffer.users.get(&user_key).and_then(|u| u.host.clone()));
+                        let prev = buffer.users.get(&user_key).cloned();
+                        let host = name_host.or_else(|| prev.as_ref().and_then(|u| u.host.clone()));
                         buffer.users.insert(
                             user_key,
                             ChannelUser {
@@ -1657,6 +1824,10 @@ impl AppState {
                                 prefix,
                                 prefix_modes,
                                 host: host.clone(),
+                                account: prev.as_ref().and_then(|u| u.account.clone()),
+                                away: prev.as_ref().and_then(|u| u.away.clone()),
+                                realname: prev.as_ref().and_then(|u| u.realname.clone()),
+                                is_oper: prev.is_some_and(|u| u.is_oper),
                             },
                         );
                     }
@@ -1859,7 +2030,280 @@ impl AppState {
                         .retain(|n| !targets.iter().any(|t| t.eq_ignore_ascii_case(n)));
                 }
             }
-            IrcEvent::Avatar { .. } | IrcEvent::StandardReply { .. } => {}
+            IrcEvent::Avatar { .. } | IrcEvent::StandardReply { .. } | IrcEvent::RegisterResult { .. } => {}
+            IrcEvent::ReactionRemove { network, target, nick, emoji, reply_to } => {
+                let chantypes = self.isupport.get(network).and_then(|i| i.chantypes.clone());
+                let stripped = strip_status_prefix(target, chantypes.as_deref());
+                let is_chan = is_channel_name_with(stripped, chantypes.as_deref());
+                if let Some(net) = self.networks.get_mut(network) {
+                    let buf_key = if is_chan || !stripped.eq_ignore_ascii_case(&net.nick) {
+                        stripped.to_lowercase()
+                    } else {
+                        nick.to_lowercase()
+                    };
+                    if let Some(buffer) = net.buffers.get_mut(&buf_key) {
+                        if let Some(msg) = buffer.messages.iter_mut().rev().find(|m| m.msgid.as_deref() == Some(reply_to.as_str())) {
+                            if msg.remove_reaction(emoji, nick) {
+                                buffer.changed_ids.insert(msg.id);
+                                buffer.edit_revision = buffer.edit_revision.wrapping_add(1);
+                            }
+                        }
+                    }
+                }
+            }
+            IrcEvent::Metadata { network, target, key, value } => {
+                let net = self.ensure_network(network);
+                let entity_key = target.to_lowercase();
+                if value.is_some() && !net.metadata.contains_key(&entity_key) && net.metadata.len() >= 2000 {
+                    return;
+                }
+                let entry = net.metadata.entry(entity_key.clone()).or_default();
+                entry.apply_key(key, value.clone());
+                if entry.is_empty() {
+                    net.metadata.remove(&entity_key);
+                }
+            }
+            IrcEvent::Redacted { network, target, msgid, reason, .. } => {
+                let chantypes = self.isupport.get(network).and_then(|i| i.chantypes.clone());
+                let buf_key = strip_status_prefix(target, chantypes.as_deref()).to_lowercase();
+                if let Some(net) = self.networks.get_mut(network) {
+                    let resolved_key = if net.buffers.contains_key(&buf_key) {
+                        buf_key
+                    } else {
+                        // Also check PM buffer if target was our own nick
+                        net.buffers.iter().find_map(|(k, b)| {
+                            b.messages.iter().any(|m| m.msgid.as_deref() == Some(msgid.as_str())).then(|| k.clone())
+                        }).unwrap_or(buf_key)
+                    };
+                    if let Some(buffer) = net.buffers.get_mut(&resolved_key) {
+                        if let Some(msg) = buffer.messages.iter_mut().rev().find(|m| m.msgid.as_deref() == Some(msgid.as_str())) {
+                            if !msg.redacted {
+                                msg.redacted = true;
+                                msg.redact_reason = reason.clone();
+                                msg.reactions.clear();
+                                buffer.changed_ids.insert(msg.id);
+                                buffer.edit_revision = buffer.edit_revision.wrapping_add(1);
+                            }
+                        }
+                    }
+                }
+            }
+            IrcEvent::ReadMarker { network, target, timestamp } => {
+                let chantypes = self.isupport.get(network).and_then(|i| i.chantypes.clone());
+                let buf_key = strip_status_prefix(target, chantypes.as_deref()).to_lowercase();
+                if let Some(net) = self.networks.get_mut(network) {
+                    let own = net.nick.clone();
+                    if let Some(buffer) = net.buffers.get_mut(&buf_key) {
+                        if *timestamp > buffer.last_read_ts {
+                            buffer.last_read_ts = *timestamp;
+                        }
+                        if *timestamp == 0 {
+                            buffer.unread_count = 0;
+                            buffer.highlight_count = 0;
+                        } else {
+                            let (unread, hl) = buffer.messages.iter().filter(|m| {
+                                !m.from_log
+                                    && m.timestamp > buffer.last_read_ts
+                                    && !m.sender.eq_ignore_ascii_case(&own)
+                                    && m.sender != "*"
+                            }).fold((0u32, 0u32), |(u, h), m| {
+                                (u + 1, h + u32::from(m.is_highlight))
+                            });
+                            buffer.unread_count = unread;
+                            buffer.highlight_count = hl;
+                        }
+                    }
+                }
+            }
+            IrcEvent::HistoryBatch { network, target, items, end_of_history } => {
+                let chantypes = self.isupport.get(network).and_then(|i| i.chantypes.clone());
+                let stripped = strip_status_prefix(target, chantypes.as_deref()).to_string();
+                let is_chan = is_channel_name_with(&stripped, chantypes.as_deref());
+                let buf_key = stripped.to_lowercase();
+                let mut next_id = self.next_msg_id;
+                let mut inserted = 0usize;
+                let mut sort_needed = false;
+                let net_active = self.active_network.as_deref() == Some(network);
+                {
+                    let net = self.ensure_network(network);
+                    let own = net.nick.clone();
+                    if !is_chan && buf_key != "status" {
+                        net.make_room_for_query(&buf_key);
+                    }
+                    let is_shown = net_active && net.active_buffer == buf_key;
+                    let buffer = net.buffers.entry(buf_key.clone()).or_insert_with(|| BufferState {
+                        name: stripped.clone(),
+                        is_channel: is_chan,
+                        topic: (!is_chan).then(|| format!("Private conversation with {}", stripped)),
+                        ..Default::default()
+                    });
+                    buffer.history_loaded = true;
+                    buffer.history_exhausted = *end_of_history;
+                    let max_existing_ts = buffer.messages.back().map(|m| m.timestamp).unwrap_or(0);
+                    for item in items {
+                        let dup = item.msgid.as_ref().is_some_and(|mid| {
+                            buffer.messages.iter().any(|m| m.msgid.as_deref() == Some(mid.as_str()))
+                        }) || buffer.messages.iter().any(|m| {
+                            (m.timestamp / 1000) == (item.timestamp / 1000)
+                                && m.sender.eq_ignore_ascii_case(&item.sender)
+                                && m.text == item.text
+                        });
+                        if dup {
+                            continue;
+                        }
+                        if item.timestamp < max_existing_ts {
+                            sort_needed = true;
+                        }
+                        next_id += 1;
+                        let is_hl = !item.sender.eq_ignore_ascii_case(&own) && mentions_nick(&item.text, &own);
+                        if !is_shown && buffer.last_read_ts > 0 && item.timestamp > buffer.last_read_ts && !item.sender.eq_ignore_ascii_case(&own) && item.sender != "*" {
+                            buffer.unread_count += 1;
+                            if is_hl {
+                                buffer.highlight_count += 1;
+                            }
+                        }
+                        buffer.push_message(ChatMessage {
+                            id: next_id,
+                            sender: item.sender.clone(),
+                            text: item.text.clone(),
+                            spans: Vec::new(),
+                            event: None,
+                            is_notice: item.is_notice,
+                            is_action: item.is_action,
+                            is_encrypted: item.is_encrypted,
+                            is_highlight: is_hl,
+                            timestamp: item.timestamp,
+                            from_log: false,
+                            msgid: item.msgid.clone(),
+                            reply_to: item.reply_to.clone(),
+                            is_bot: item.is_bot,
+                            is_oper: item.is_oper,
+                            reactions: item.reactions.clone(),
+                            redacted: item.redacted,
+                            redact_reason: item.redact_reason.clone(),
+                        });
+                        inserted += 1;
+                    }
+                    if sort_needed && inserted > 0 {
+                        buffer.messages.make_contiguous().sort_by_key(|m| (m.timestamp, m.id));
+                    }
+                }
+                self.next_msg_id = next_id;
+                if sort_needed && inserted > 0 {
+                    self.sent_to_ui.remove(&(network.clone(), buf_key));
+                }
+            }
+            IrcEvent::HistoryTargets { network, targets } => {
+                let chantypes = self.isupport.get(network).and_then(|i| i.chantypes.clone());
+                let net = self.ensure_network(network);
+                for (target, _ts) in targets {
+                    let stripped = strip_status_prefix(target, chantypes.as_deref());
+                    let is_chan = is_channel_name_with(stripped, chantypes.as_deref());
+                    if !is_chan && !stripped.eq_ignore_ascii_case("status") {
+                        let key = stripped.to_lowercase();
+                        net.make_room_for_query(&key);
+                        net.buffers.entry(key).or_insert_with(|| BufferState {
+                            name: stripped.to_string(),
+                            is_channel: false,
+                            topic: Some(format!("Private conversation with {}", stripped)),
+                            ..Default::default()
+                        });
+                    }
+                }
+            }
+            IrcEvent::ChannelRename { network, old_name, new_name, by, reason } => {
+                let old_key = old_name.to_lowercase();
+                let new_key = new_name.to_lowercase();
+                self.next_msg_id += 1;
+                let msg_id = self.next_msg_id;
+                if let Some(net) = self.networks.get_mut(network) {
+                    if let Some(mut buf) = net.buffers.remove(&old_key) {
+                        buf.name = new_name.clone();
+                        buf.invalidate_lists_hash();
+                        let by_part = by.as_deref().map(|b| format!(" by {b}")).unwrap_or_default();
+                        let reason_part = reason.as_deref().map(|r| format!(" ({r})")).unwrap_or_default();
+                        buf.push_message(ChatMessage {
+                            id: msg_id,
+                            sender: "*".into(),
+                            text: format!("Channel renamed from {old_name} to {new_name}{by_part}{reason_part}"),
+                            is_notice: true,
+                            timestamp: now_millis(),
+                            ..Default::default()
+                        });
+                        net.buffers.insert(new_key.clone(), buf);
+                        if net.active_buffer == old_key {
+                            net.active_buffer = new_key.clone();
+                        }
+                    }
+                }
+                self.sent_to_ui.remove(&(network.clone(), old_key.clone()));
+                self.sent_to_ui.remove(&(network.clone(), new_key.clone()));
+                self.sent_lists.remove(&(network.clone(), old_key));
+                self.sent_lists.remove(&(network.clone(), new_key));
+            }
+            IrcEvent::UserAway { network, nick, away } => {
+                if let Some(net) = self.networks.get_mut(network) {
+                    let key = nick.to_lowercase();
+                    for buf in net.buffers.values_mut() {
+                        if let Some(user) = buf.users.get_mut(&key) {
+                            if user.away != *away {
+                                user.away = away.clone();
+                                buf.invalidate_lists_hash();
+                            }
+                        }
+                    }
+                }
+            }
+            IrcEvent::UserAccount { network, nick, account } => {
+                if let Some(net) = self.networks.get_mut(network) {
+                    let key = nick.to_lowercase();
+                    for buf in net.buffers.values_mut() {
+                        if let Some(user) = buf.users.get_mut(&key) {
+                            if user.account != *account {
+                                user.account = account.clone();
+                                buf.invalidate_lists_hash();
+                            }
+                        }
+                    }
+                }
+            }
+            IrcEvent::UserRealname { network, nick, realname } => {
+                if let Some(net) = self.networks.get_mut(network) {
+                    let key = nick.to_lowercase();
+                    for buf in net.buffers.values_mut() {
+                        if let Some(user) = buf.users.get_mut(&key) {
+                            if user.realname.as_deref() != Some(realname.as_str()) {
+                                user.realname = Some(realname.clone());
+                                buf.invalidate_lists_hash();
+                            }
+                        }
+                    }
+                }
+            }
+            IrcEvent::UserOper { network, nick, is_oper } => {
+                if let Some(net) = self.networks.get_mut(network) {
+                    let key = nick.to_lowercase();
+                    for buf in net.buffers.values_mut() {
+                        if let Some(user) = buf.users.get_mut(&key) {
+                            if user.is_oper != *is_oper {
+                                user.is_oper = *is_oper;
+                                buf.invalidate_lists_hash();
+                            }
+                        }
+                    }
+                }
+            }
+            IrcEvent::BouncerNetwork { network, netid, removed, attrs } => {
+                let net = self.ensure_network(network);
+                if *removed {
+                    net.bouncer_networks.remove(netid);
+                } else {
+                    let entry = net.bouncer_networks.entry(netid.clone()).or_default();
+                    for (k, v) in attrs {
+                        entry.insert(k.clone(), v.clone());
+                    }
+                }
+            }
         }
     }
 }
@@ -3406,6 +3850,7 @@ mod query_focus_tests {
 mod ircv3_tests {
     use super::AppState;
     use crate::connection::IrcEvent;
+    use std::collections::BTreeMap;
 
     #[test]
     fn reactions_are_bounded_and_case_insensitive() {
@@ -3517,5 +3962,122 @@ mod ircv3_tests {
             targets: vec!["alice".into()],
         });
         assert_eq!(st.networks["net"].monitor_online, vec!["Charlie"]);
+    }
+
+    #[test]
+    fn ircv3_history_redaction_read_marker_metadata_rename_and_bouncer() {
+        let mut st = AppState::new();
+        st.handle_event(&IrcEvent::Connected { network: "net".into(), server: "irc.test".into() });
+        st.handle_event(&IrcEvent::Join {
+            network: "net".into(),
+            channel: "#room".into(),
+            nick: "FerricUser".into(),
+            host: None,
+            address: None,
+        });
+        st.handle_event(&IrcEvent::Message {
+            network: "net".into(),
+            target: "#room".into(),
+            sender: "Alice".into(),
+            text: "live line".into(),
+            spans: Vec::new(),
+            is_notice: false,
+            is_action: false,
+            is_encrypted: false,
+            timestamp: 2_000,
+            sender_host: None,
+            sender_address: None,
+            msgid: Some("m-live".into()),
+            reply_to: None,
+            is_bot: false,
+        });
+        // HistoryBatch prepends older history & deduplicates m-live.
+        st.handle_event(&IrcEvent::HistoryBatch {
+            network: "net".into(),
+            target: "#room".into(),
+            end_of_history: true,
+            items: vec![
+                crate::connection::HistoryItem {
+                    sender: "Bob".into(),
+                    target: "#room".into(),
+                    text: "older".into(),
+                    is_notice: false,
+                    is_action: false,
+                    is_encrypted: false,
+                    timestamp: 1_000,
+                    sender_host: None,
+                    msgid: Some("m-old".into()),
+                    reply_to: None,
+                    is_bot: false,
+                    is_oper: false,
+                    reactions: BTreeMap::new(),
+                    redacted: false,
+                    redact_reason: None,
+                },
+                crate::connection::HistoryItem {
+                    sender: "Alice".into(),
+                    target: "#room".into(),
+                    text: "live line".into(),
+                    is_notice: false,
+                    is_action: false,
+                    is_encrypted: false,
+                    timestamp: 2_000,
+                    sender_host: None,
+                    msgid: Some("m-live".into()),
+                    reply_to: None,
+                    is_bot: false,
+                    is_oper: false,
+                    reactions: BTreeMap::new(),
+                    redacted: false,
+                    redact_reason: None,
+                },
+            ],
+        });
+        let msgs = &st.networks["net"].buffers["#room"].messages;
+        assert_eq!(msgs.iter().filter(|m| m.msgid.is_some()).count(), 2);
+        let msgid_texts: Vec<&str> = msgs.iter().filter(|m| m.msgid.is_some()).map(|m| m.text.as_str()).collect();
+        assert_eq!(msgid_texts, vec!["older", "live line"]);
+        assert!(st.networks["net"].buffers["#room"].history_exhausted);
+
+        // Redact m-old.
+        st.handle_event(&IrcEvent::Redacted {
+            network: "net".into(),
+            target: "#room".into(),
+            msgid: "m-old".into(),
+            sender: "Bob".into(),
+            reason: Some("typo".into()),
+        });
+        assert!(st.networks["net"].buffers["#room"].messages.iter().find(|m| m.msgid.as_deref() == Some("m-old")).unwrap().redacted);
+
+        // ReadMarker clears unread count when past newest message.
+        st.networks.get_mut("net").unwrap().buffers.get_mut("#room").unwrap().unread_count = 3;
+        st.handle_event(&IrcEvent::ReadMarker { network: "net".into(), target: "#room".into(), timestamp: 2_000 });
+        assert_eq!(st.networks["net"].buffers["#room"].unread_count, 0);
+
+        // Metadata display-name + color validation.
+        st.handle_event(&IrcEvent::Metadata { network: "net".into(), target: "Alice".into(), key: "display-name".into(), value: Some("Alice Cooper".into()) });
+        st.handle_event(&IrcEvent::Metadata { network: "net".into(), target: "Alice".into(), key: "color".into(), value: Some("javascript:bad".into()) });
+        assert_eq!(st.networks["net"].metadata["alice"].display_name.as_deref(), Some("Alice Cooper"));
+        assert_eq!(st.networks["net"].metadata["alice"].color, None);
+
+        // ChannelRename moves buffer & active_buffer cleanly.
+        st.networks.get_mut("net").unwrap().active_buffer = "#room".into();
+        st.handle_event(&IrcEvent::ChannelRename {
+            network: "net".into(),
+            old_name: "#room".into(),
+            new_name: "#renamed".into(),
+            by: Some("Alice".into()),
+            reason: None,
+        });
+        assert!(!st.networks["net"].buffers.contains_key("#room"));
+        assert_eq!(st.networks["net"].active_buffer, "#renamed");
+
+        // BouncerNetwork tracks add and removal.
+        let mut attrs = BTreeMap::new();
+        attrs.insert("name".into(), "Libera".into());
+        st.handle_event(&IrcEvent::BouncerNetwork { network: "net".into(), netid: "7".into(), removed: false, attrs });
+        assert_eq!(st.networks["net"].bouncer_networks["7"]["name"], "Libera");
+        st.handle_event(&IrcEvent::BouncerNetwork { network: "net".into(), netid: "7".into(), removed: true, attrs: BTreeMap::new() });
+        assert!(!st.networks["net"].bouncer_networks.contains_key("7"));
     }
 }

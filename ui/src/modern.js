@@ -115,7 +115,9 @@ const defaultServerAbbr = (title) => title.replace(/^irc\./i, "").slice(0, 2).to
 const formatServerAbbr = (value) => String(value || "").trim().slice(0, 3);
 
 // Mounted once. Existing commands own the actual IRC actions and shortcuts.
-export function mountModern({ state, networks, activate, find, profile, connect, refresh }) {
+export function mountModern({ state, networks, activate, find, profile, connect, refresh, fetchIcon }) {
+  const remoteNetIcons = new Map();
+  const loadingNetIcons = new Set();
   const sidebar = byId("sidebar"),
     topic = document.querySelector(".topic-bar");
   const rail = document.createElement("nav");
@@ -332,6 +334,7 @@ export function mountModern({ state, networks, activate, find, profile, connect,
     const dmCounts = new Array(nets.length);
     let structKey = `${serverIconsVersion}|${t("modern.all")}`;
     let stateKey = `${all ? 1 : 0}|${net?.id || ""}`;
+    const iconsMap = serverIconsStore.load();
     for (let i = 0; i < nets.length; i++) {
       const n = nets[i];
       let c = 0;
@@ -350,14 +353,27 @@ export function mountModern({ state, networks, activate, find, profile, connect,
       }
       counts[i] = c;
       dmCounts[i] = dm;
-      structKey += `\n${n.id}\0${networkTitle(n)}`;
+      structKey += `\n${n.id}\0${networkTitle(n)}\0${remoteNetIcons.get(n.server_icon) ? 1 : 0}`;
+      if (!iconsMap[n.id] && n.server_icon && fetchIcon && !remoteNetIcons.has(n.server_icon) && !loadingNetIcons.has(n.server_icon)) {
+        const iconUrl = n.server_icon;
+        loadingNetIcons.add(iconUrl);
+        fetchIcon(iconUrl)
+          .then((png) => {
+            if (png) {
+              remoteNetIcons.set(iconUrl, png);
+              railStructKey = "";
+              refresh();
+            }
+          })
+          .catch(() => { remoteNetIcons.set(iconUrl, ""); })
+          .finally(() => loadingNetIcons.delete(iconUrl));
+      }
       stateKey += `\n${c}|${dm}`;
     }
     showQueries(pending);
     if (railStructKey !== structKey) {
       railStructKey = structKey;
       railStateKey = "";
-      const iconsMap = serverIconsStore.load();
       const abbrsMap = serverAbbrsStore.load();
       railOverview = button("all", "modern.all", null);
       railOverview.dataset.rail = "all";
@@ -368,10 +384,11 @@ export function mountModern({ state, networks, activate, find, profile, connect,
         b.dataset.net = id;
         delete b.dataset.i18nTitle;
         b.title = networkTitle(n);
-        if (iconsMap[id]) {
+        const iconSrc = iconsMap[id] || (n.server_icon ? remoteNetIcons.get(n.server_icon) : "");
+        if (iconSrc) {
           const img = document.createElement("img");
           img.className = "m-network-icon";
-          img.src = iconsMap[id];
+          img.src = iconSrc;
           img.alt = b.title;
           b.replaceChildren(img);
         } else {
