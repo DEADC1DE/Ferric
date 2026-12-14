@@ -1706,6 +1706,38 @@ def handle_dlg(ev, ctx):
         assert_eq!(close_ops[0].id, "test_dlg");
     }
 
+    /// A dialog opened while loading belongs to the script, and a subprocess that prints does not
+    /// break the worker protocol.
+    #[tokio::test]
+    async fn test_python_load_dialog_and_subprocess_output() {
+        let temp_dir = std::env::temp_dir().join(format!("ferric-py-sub-{}", std::process::id()));
+        let mut rt = PythonRuntime::new(temp_dir.clone(), temp_dir.clone());
+        let code = r##"
+import ferric, subprocess, sys
+
+@ferric.on_load
+def go():
+    ferric.dialog_open("load_dlg", "T", {})
+
+@ferric.alias("sub")
+def sub(args, ctx):
+    subprocess.run([sys.executable, "-c", "print(42)"])
+    ferric.echo("after")
+"##;
+        if rt.load("sub_test.py", code).await.is_err() {
+            return;
+        }
+        assert_eq!(rt.take_dialog_ops().len(), 1);
+        let run_res = rt.run_alias("sub", &[], &ScriptContext::default()).await;
+        assert_eq!(run_res.effects.len(), 1, "{:?}", run_res.notices);
+        assert!(rt.has_alias("sub"));
+        let (unloaded, _) = rt.unload("sub_test.py").await.unwrap();
+        assert!(unloaded);
+        let close_ops = rt.take_dialog_ops();
+        assert_eq!(close_ops.len(), 1);
+        assert_eq!(close_ops[0].id, "load_dlg");
+    }
+
     #[test]
     fn test_stderr_note_keeps_the_end_of_the_text() {
         assert_eq!(stderr_note(b""), "");

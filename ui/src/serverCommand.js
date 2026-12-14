@@ -14,7 +14,8 @@ const SWITCH_TOKEN = /^-[46demntpfoczu]+$/;
 // that Ferric does not have.
 const IGNORED_SWITCHES = new Set(["4", "6", "m", "p", "f", "o", "c", "z", "u"]);
 
-export function parseServerArgs(args) {
+// `defaultPort` is the Options > Connect port used for a plain-text server given without a port.
+export function parseServerArgs(args, defaultPort = DEFAULT_PORT) {
   let tls = false;
   let identity = null;
   const positional = [];
@@ -91,7 +92,7 @@ export function parseServerArgs(args) {
     ok: true,
     action: "connect",
     host,
-    port: port ?? (tls ? DEFAULT_TLS_PORT : DEFAULT_PORT),
+    port: port ?? (tls ? DEFAULT_TLS_PORT : validPort(defaultPort) ?? DEFAULT_PORT),
     tls,
     password: password || null,
     identity,
@@ -102,6 +103,11 @@ export function parseServerArgs(args) {
 // (message key `server.err.<errorKey>`).
 function failure(errorKey, error, errorParams = {}) {
   return { ok: false, error, errorKey, errorParams };
+}
+
+function validPort(value) {
+  const n = Number(String(value ?? "").trim());
+  return Number.isInteger(n) && n >= 1 && n <= 65535 ? n : null;
 }
 
 function refuse(what) {

@@ -16,34 +16,34 @@ on:
 permissions:
   contents: write
 
+# The tag reaches the scripts only as an environment variable, never as script text.
+env:
+  TAG: ${{ github.event.inputs.tag || github.ref_name }}
+
 jobs:
   create-release:
     runs-on: ubuntu-latest
     steps:
-      - name: Determine tag
-        id: tag
-        run: echo "name=${{ github.event.inputs.tag || github.ref_name }}" >> "$GITHUB_OUTPUT"
-
+      # A manual run builds the tag it names, not the branch it was started from.
       - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ env.TAG }}
 
       - name: Ensure release exists
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          tag="${{ steps.tag.outputs.name }}"
-          if ! gh release view "$tag" >/dev/null 2>&1; then
-            gh release create "$tag" --title "Ferric $tag" --generate-notes --prerelease
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --title "Ferric $TAG" --generate-notes --prerelease
           fi
 
   linux:
     needs: create-release
     runs-on: ubuntu-latest
     steps:
-      - name: Determine tag
-        id: tag
-        run: echo "name=${{ github.event.inputs.tag || github.ref_name }}" >> "$GITHUB_OUTPUT"
-
       - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ env.TAG }}
 
       - name: Install Tauri build dependencies
         run: |
@@ -61,7 +61,7 @@ jobs:
       - name: Build the UI
         working-directory: ui
         run: |
-          if [ -f package-lock.json ]; then npm ci --workspaces=false; else npm install --workspaces=false --no-audit --no-fund; fi
+          npm ci --workspaces=false
           npm run build
 
       - name: Build ferric-app
@@ -69,7 +69,7 @@ jobs:
 
       - name: Package
         run: |
-          dir="Ferric-${{ steps.tag.outputs.name }}-linux-x64"
+          dir="Ferric-$TAG-linux-x64"
           mkdir "$dir"
           cp target/release/ferric-app README.md LICENSE "$dir/"
           cp -r Scripts examples "$dir/"
@@ -78,18 +78,15 @@ jobs:
       - name: Attach Linux archive to the release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "${{ steps.tag.outputs.name }}" "Ferric-${{ steps.tag.outputs.name }}-linux-x64.tar.gz" --clobber
+        run: gh release upload "$TAG" "Ferric-$TAG-linux-x64.tar.gz" --clobber
 
   windows:
     needs: create-release
     runs-on: windows-latest
     steps:
-      - name: Determine tag
-        id: tag
-        shell: pwsh
-        run: echo "name=${{ github.event.inputs.tag || github.ref_name }}" >> $env:GITHUB_OUTPUT
-
       - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ env.TAG }}
 
       - uses: dtolnay/rust-toolchain@stable
 
@@ -103,25 +100,47 @@ jobs:
         working-directory: ui
         shell: pwsh
         run: |
-          if (Test-Path package-lock.json) { npm ci --workspaces=false } else { npm install --workspaces=false --no-audit --no-fund }
+          npm ci --workspaces=false
+          if ($LASTEXITCODE -ne 0) { exit 1 }
           npm run build
 
-      - name: Build ferric-app
+      - name: Build ferric-app and the installers
         shell: pwsh
-        run: cargo build --release -p ferric-app
+        working-directory: crates/ferric-app
+        run: |
+          # tauri build compiles ferric-app and bundles the MSI and NSIS installers.
+          ../../ui/node_modules/.bin/tauri.cmd build
+          if ($LASTEXITCODE -ne 0) { exit 1 }
 
       - name: Package
         shell: pwsh
         run: |
-          $dir = "Ferric-${{ steps.tag.outputs.name }}-windows-x64"
+          $tag = $env:TAG
+          $dir = "Ferric-$tag-windows-x64"
           New-Item -ItemType Directory -Path $dir | Out-Null
           Copy-Item target/release/ferric-app.exe "$dir/"
           Copy-Item README.md, LICENSE "$dir/"
           Copy-Item -Recurse Scripts, examples "$dir/"
           Compress-Archive -Path "$dir/*" -DestinationPath "$dir.zip"
+          Copy-Item target/release/ferric-app.exe "Ferric-$tag-windows-x64.exe"
+          Copy-Item target/release/bundle/msi/*.msi "Ferric-$tag-windows-x64.msi"
+          Copy-Item target/release/bundle/nsis/*-setup.exe "Ferric-$tag-windows-x64-setup.exe"
 
-      - name: Attach Windows archive to the release
+      - name: Attach Windows files to the release
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "${{ steps.tag.outputs.name }}" "Ferric-${{ steps.tag.outputs.name }}-windows-x64.zip" --clobber
+        run: |
+          $tag = $env:TAG
+          gh release upload $tag "Ferric-$tag-windows-x64.zip" "Ferric-$tag-windows-x64.exe" "Ferric-$tag-windows-x64.msi" "Ferric-$tag-windows-x64-setup.exe" --clobber
+
+  # The release starts as a pre-release so a half-built one is never "Latest". Once both builds
+  # have attached their files, it becomes the latest release.
+  publish:
+    needs: [linux, windows]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Mark the release as latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release edit "$TAG" --repo "${{ github.repository }}" --prerelease=false --latest

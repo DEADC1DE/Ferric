@@ -101,7 +101,8 @@ function collectZncLines() {
   return items.slice(-120);
 }
 
-async function sendZnc(moduleName, command) {
+// `shown` is the command as the output panel shows it, for one that carries a password.
+async function sendZnc(moduleName, command, shown = command) {
   const cleanMod = String(moduleName || "status").trim().replace(/^\*+/, "") || "status";
   const cleanCmd = String(command || "").trim();
   const prefix = (zncState.prefix || "*").trim() || "*";
@@ -110,8 +111,8 @@ async function sendZnc(moduleName, command) {
   zncState.localLog.push({
     ts: Date.now(),
     id: 900000000 + zncState.localLog.length,
-    key: `l:${zncState.localLog.length}:${cleanCmd}`,
-    text: `-> ${target}: ${cleanCmd}`,
+    key: `l:${zncState.localLog.length}:${String(shown).trim()}`,
+    text: `-> ${target}: ${String(shown).trim()}`,
     isLocal: true,
   });
   if (zncState.localLog.length > 60) zncState.localLog.shift();
@@ -374,7 +375,11 @@ function attachEvents(container, hasNet) {
   container.querySelector("#znc-cp-adduser")?.addEventListener("click", () => {
     syncInputs(container);
     if (zncState.cpUser.trim() && zncState.cpPass) {
-      void sendZnc("controlpanel", `AddUser ${zncState.cpUser.trim()} ${zncState.cpPass}`);
+      const user = zncState.cpUser.trim();
+      void sendZnc("controlpanel", `AddUser ${user} ${zncState.cpPass}`, `AddUser ${user} ${t("znc.hidden")}`);
+      zncState.cpPass = "";
+      const passInput = container.querySelector("#znc-cp-pass");
+      if (passInput) passInput.value = "";
     }
   });
   container.querySelector("#znc-cp-deluser")?.addEventListener("click", () => {

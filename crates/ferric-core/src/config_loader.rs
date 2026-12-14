@@ -518,6 +518,7 @@ impl From<ConfigServerEntry> for ConnectConfig {
             sasl: None,
             tls_fingerprint: None,
             allow_self_signed: false,
+            skip_motd: false,
         }
     }
 }

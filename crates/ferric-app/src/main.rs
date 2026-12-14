@@ -190,6 +190,10 @@ struct AppSharedState {
     /// The Options setting "Allow self-signed certificates", as the UI last sent it. Every connect
     /// reads it. Starts on, which is the Options default.
     allow_self_signed: AtomicBool,
+    /// Options > Connect: reconnect after a lost connection, how often, and how long to wait.
+    reconnect_prefs: std::sync::Mutex<ReconnectPrefs>,
+    /// Options > IRC: leave out the message of the day while connecting.
+    skip_motd: AtomicBool,
     /// The Options setting "DH1080 key exchange on open". Starts on, which is the Options default.
     query_auto_keyx: AtomicBool,
     /// FiSH 10 switches. Shared with every connection so a menu change applies at once.
@@ -575,10 +579,32 @@ fn retire_client(client: Arc<IrcClient>) {
     });
 }
 
-/// Tries after a lost connection. The count starts again once the server has registered a connection.
-const RECONNECT_ATTEMPTS: u32 = 99;
-/// Wait before each try.
-const RECONNECT_DELAY: Duration = Duration::from_secs(30);
+/// Options > Connect > Retry: whether a lost connection is tried again, how many times, and the
+/// seconds before each try. The count starts again once the server has registered a connection.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ReconnectPrefs {
+    enabled: bool,
+    attempts: u32,
+    delay_secs: u64,
+}
+
+impl Default for ReconnectPrefs {
+    /// The Options defaults, until the UI sends its values.
+    fn default() -> Self {
+        Self { enabled: true, attempts: 10, delay_secs: 30 }
+    }
+}
+
+impl ReconnectPrefs {
+    /// Values from the Options page, kept in a sane range: 1 to 999 tries, 1 s to 1 hour apart.
+    fn new(enabled: bool, attempts: u32, delay_secs: u64) -> Self {
+        Self { enabled, attempts: attempts.clamp(1, 999), delay_secs: delay_secs.clamp(1, 3600) }
+    }
+}
+
+fn reconnect_prefs(state: &AppSharedState) -> ReconnectPrefs {
+    state.reconnect_prefs.lock().map(|p| *p).unwrap_or_default()
+}
 
 /// What a network needs to connect again: the settings of its last connect, and the tries its
 /// current outage has used so far.
@@ -608,14 +634,19 @@ enum ReconnectStep {
 
 /// Counts one more try for the network, for a chain of `generation`. Kept apart from the async code,
 /// so the count can be tested.
-fn next_reconnect_step(specs: &mut HashMap<String, ReconnectSpec>, network: &str, generation: u64) -> ReconnectStep {
+fn next_reconnect_step(
+    specs: &mut HashMap<String, ReconnectSpec>,
+    network: &str,
+    generation: u64,
+    max_attempts: u32,
+) -> ReconnectStep {
     let Some(spec) = specs.get_mut(network) else {
         return ReconnectStep::Stop;
     };
     if spec.generation != generation {
         return ReconnectStep::Stop;
     }
-    if spec.attempts >= RECONNECT_ATTEMPTS {
+    if spec.attempts >= max_attempts {
         return ReconnectStep::GiveUp;
     }
     spec.attempts += 1;
@@ -647,10 +678,11 @@ fn remember_connect(
     generation
 }
 
-/// Schedules the next try of the chain `generation` after a lost connection, RECONNECT_DELAY from now.
+/// Schedules the next try of the chain `generation` after a lost connection, the Options delay from now.
 fn schedule_reconnect(state: Arc<AppSharedState>, app: tauri::AppHandle, network: String, generation: u64) {
+    let delay = Duration::from_secs(reconnect_prefs(&state).delay_secs);
     tokio::spawn(async move {
-        tokio::time::sleep(RECONNECT_DELAY).await;
+        tokio::time::sleep(delay).await;
         reconnect_now(state, app, network, generation).await;
     });
 }
@@ -665,20 +697,21 @@ async fn reconnect_now(state: Arc<AppSharedState>, app: tauri::AppHandle, networ
     if state.clients.lock().await.contains_key(&network) {
         return;
     }
+    let max_attempts = reconnect_prefs(&state).attempts;
     let step = match state.reconnect.lock() {
-        Ok(mut specs) => next_reconnect_step(&mut specs, &network, generation),
+        Ok(mut specs) => next_reconnect_step(&mut specs, &network, generation, max_attempts),
         Err(_) => return,
     };
     let (attempt, config, proxy, proxy_password) = match step {
         ReconnectStep::Stop => return,
         ReconnectStep::GiveUp => {
-            let text = format!("Giving up after {RECONNECT_ATTEMPTS} reconnect attempts. Connect again by hand.");
+            let text = format!("Giving up after {max_attempts} reconnect attempts. Connect again by hand.");
             reconnect_status(state.as_ref(), &app, &network, text).await;
             return;
         }
         ReconnectStep::Try { attempt, config, proxy, proxy_password } => (attempt, config, proxy, proxy_password),
     };
-    reconnect_status(state.as_ref(), &app, &network, format!("Reconnect attempt {attempt} of {RECONNECT_ATTEMPTS}")).await;
+    reconnect_status(state.as_ref(), &app, &network, format!("Reconnect attempt {attempt} of {max_attempts}")).await;
     // Connected by hand while this try waited: that connection stays, and this chain ends.
     let Some(conn_token) = reserve_connection(state.as_ref(), &network).await else {
         return;
@@ -704,6 +737,7 @@ async fn open_connection(
     generation: u64,
 ) -> Result<(), String> {
     config.allow_self_signed = state.allow_self_signed.load(Ordering::Relaxed);
+    config.skip_motd = state.skip_motd.load(Ordering::Relaxed);
     if let Err(error) = pin_certificate(&state.paths, &mut config, proxy.as_ref(), proxy_password.as_deref()).await {
         release_connection(state.as_ref(), &network, conn_token).await;
         return Err(error);
@@ -795,7 +829,7 @@ fn spawn_event_loop(
             process_event(state.as_ref(), Some(&app), &network, &event).await;
             emit_to_ui(&app, &event);
             if disconnected {
-                if !client.quit_sent() {
+                if !client.quit_sent() && reconnect_prefs(&state).enabled {
                     schedule_reconnect(Arc::clone(&state), app.clone(), network.clone(), generation);
                 }
                 break;
@@ -819,6 +853,7 @@ async fn connect_network(
     let network_id = config.network.clone();
     let mut config = ConnectConfig {
         allow_self_signed: state.allow_self_signed.load(Ordering::Relaxed),
+        skip_motd: state.skip_motd.load(Ordering::Relaxed),
         ..config
     };
     let proxy = build_proxy(proxy_kind, proxy_host, proxy_port, proxy_username)?;
@@ -985,6 +1020,7 @@ async fn load_connectd(
         let net_id = server.network_id.clone();
         let config = ConnectConfig {
             allow_self_signed: state.allow_self_signed.load(Ordering::Relaxed),
+            skip_motd: state.skip_motd.load(Ordering::Relaxed),
             ..ConnectConfig::from(server)
         };
         let blow_keys_clone = Arc::clone(&blow_keys);
@@ -1271,6 +1307,20 @@ fn set_fish_prefs(prefs: FishPrefs, state: State<'_, Arc<AppSharedState>>) {
 #[tauri::command]
 fn set_allow_self_signed(value: bool, state: State<'_, Arc<AppSharedState>>) {
     state.allow_self_signed.store(value, Ordering::Relaxed);
+}
+
+/// Options > Connect > Retry. A chain already waiting uses the new values from its next try on.
+#[tauri::command]
+fn set_reconnect_prefs(enabled: bool, attempts: u32, delay_secs: u64, state: State<'_, Arc<AppSharedState>>) {
+    if let Ok(mut prefs) = state.reconnect_prefs.lock() {
+        *prefs = ReconnectPrefs::new(enabled, attempts, delay_secs);
+    }
+}
+
+/// Options > IRC "Skip MOTD on connect". Applied to every connect from now on.
+#[tauri::command]
+fn set_skip_motd(value: bool, state: State<'_, Arc<AppSharedState>>) {
+    state.skip_motd.store(value, Ordering::Relaxed);
 }
 
 /// The Options setting for auto DH1080 key exchange on opening queries.
@@ -2381,12 +2431,11 @@ async fn process_event(state: &AppSharedState, app: Option<&tauri::AppHandle>, n
         }
     }
     // Lines to send after the state update: rejoins and an invite join. Computed under the lock.
-    let mut join_lines: Vec<String> = Vec::new();
-    let own_nick = {
+    let (join_lines, own_nick) = {
         let mut app_st = state.app_state.lock().await;
         app_st.handle_event(event);
-        join_lines = rejoin_lines(&app_st, network, event);
-        app_st.networks.get(network).map(|net| net.nick.clone()).unwrap_or_default()
+        let lines = rejoin_lines(&app_st, network, event);
+        (lines, app_st.networks.get(network).map(|net| net.nick.clone()).unwrap_or_default())
     };
     if !join_lines.is_empty() {
         let client = state.clients.lock().await.get(network).cloned();
@@ -3551,25 +3600,16 @@ async fn fetch_public_text(
     let parsed = reqwest::Url::parse(url).map_err(|e| format!("Invalid URL: {e}"))?;
     let host = parsed.host_str().ok_or_else(|| "URL has no host".to_string())?;
     if is_local_host(host) {
-        return Err("Host is a local or private address".to_string());
+        return Err("Feed host is a local or private address".to_string());
     }
     let proxy = build_proxy(proxy_kind, proxy_host, proxy_port, proxy_username)?;
     let password = proxy_password.filter(|p| !p.is_empty());
-    let pinned = if proxy.is_none() {
-        let port = parsed.port_or_known_default().unwrap_or(80);
-        let addrs: Vec<std::net::SocketAddr> = tokio::net::lookup_host((host, port))
-            .await
-            .map_err(|e| format!("Failed to resolve host: {e}"))?
-            .collect();
-        if addrs.iter().any(|a| is_local_host(&a.ip().to_string())) {
-            return Err("Host resolves to a local or private address".to_string());
-        }
-        Some((host.to_string(), addrs))
-    } else {
-        None
-    };
-    let client = feed_client(proxy.as_ref(), password.as_deref(), pinned.as_ref())?;
-    let mut res = client.get(url).send().await.map_err(|e| e.to_string())?;
+    let client = feed_client(proxy.as_ref(), password.as_deref())?;
+    let mut res = client.get(url).send().await.map_err(|e| {
+        let refused = std::iter::successors(Some(&e as &dyn std::error::Error), |e| e.source())
+            .any(|e| e.to_string() == RESOLVES_LOCAL);
+        if refused { RESOLVES_LOCAL.to_string() } else { e.to_string() }
+    })?;
     if !res.status().is_success() {
         return Err(format!("HTTP error {}", res.status()));
     }
@@ -3616,6 +3656,50 @@ async fn lookup_local_ip(
     fetch_public_text(&url, 4096, proxy_kind, proxy_host, proxy_port, proxy_username, proxy_password).await
 }
 
+/// How the certificate of an UnrealIRCd RPC server is checked.
+#[derive(Debug, PartialEq, Eq)]
+enum RpcTls {
+    /// Plain http:// to this computer, or https:// with the normal public authority check.
+    Normal,
+    /// Any certificate: only for this computer.
+    AcceptAny,
+    /// Self-signed allowed for another host: its certificate is remembered on first use.
+    TrustOnFirstUse,
+}
+
+fn is_loopback_host(host: &str) -> bool {
+    let host = host.trim_start_matches('[').trim_end_matches(']');
+    host.eq_ignore_ascii_case("localhost") || host.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback())
+}
+
+/// The check for an RPC URL. The RPC password would go out in clear over http:// or to anyone
+/// presenting a certificate, so both are only allowed for this computer.
+fn rpc_tls(scheme: &str, host: &str, allow_self_signed: bool) -> Result<RpcTls, String> {
+    let loopback = is_loopback_host(host);
+    match scheme {
+        "http" if loopback => Ok(RpcTls::Normal),
+        "http" => Err("RPC over http:// is only allowed to this computer. Use https://.".to_string()),
+        "https" if !allow_self_signed => Ok(RpcTls::Normal),
+        "https" if loopback => Ok(RpcTls::AcceptAny),
+        "https" => Ok(RpcTls::TrustOnFirstUse),
+        _ => Err("RPC URL must start with https:// or http://".to_string()),
+    }
+}
+
+/// An error with its causes, so a refused certificate shows why.
+fn error_chain(error: &dyn std::error::Error) -> String {
+    let mut text = error.to_string();
+    let mut source = error.source();
+    while let Some(cause) = source {
+        let cause_text = cause.to_string();
+        if !text.contains(&cause_text) {
+            text = format!("{text}: {cause_text}");
+        }
+        source = cause.source();
+    }
+    text
+}
+
 #[tauri::command]
 async fn unreal_jsonrpc(
     url: String,
@@ -3624,22 +3708,41 @@ async fn unreal_jsonrpc(
     method: String,
     params: Option<serde_json::Value>,
     insecure_tls: Option<bool>,
+    state: State<'_, Arc<AppSharedState>>,
+) -> Result<serde_json::Value, String> {
+    unreal_rpc_call(&state.paths, &url, username, password, method, params, insecure_tls.unwrap_or(false)).await
+}
+
+async fn unreal_rpc_call(
+    paths: &AppConfigPaths,
+    url: &str,
+    username: String,
+    password: String,
+    method: String,
+    params: Option<serde_json::Value>,
+    insecure_tls: bool,
 ) -> Result<serde_json::Value, String> {
     let trimmed = url.trim();
-    if !trimmed.starts_with("https://") && !trimmed.starts_with("http://") {
-        return Err("RPC URL must start with https:// or http://".to_string());
-    }
+    let parsed = reqwest::Url::parse(trimmed).map_err(|_| "RPC URL must start with https:// or http://".to_string())?;
+    let host = parsed.host_str().unwrap_or_default().trim_start_matches('[').trim_end_matches(']').to_string();
     let body = serde_json::json!({
         "jsonrpc": "2.0",
         "method": method,
         "params": params.unwrap_or_else(|| serde_json::json!({})),
         "id": 1
     });
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(10))
-        .danger_accept_invalid_certs(insecure_tls.unwrap_or(false))
-        .build()
-        .map_err(|e| format!("HTTP client error: {e}"))?;
+    let mut builder = reqwest::Client::builder().timeout(std::time::Duration::from_secs(10));
+    match rpc_tls(parsed.scheme(), &host, insecure_tls)? {
+        RpcTls::Normal => {}
+        RpcTls::AcceptAny => builder = builder.danger_accept_invalid_certs(true),
+        RpcTls::TrustOnFirstUse => {
+            let port = parsed.port_or_known_default().unwrap_or(443);
+            let pin = trust_on_first_use(paths, &host, port, None, None).await?;
+            let tls = ferric_core::connection::client::https_tls_config(pin.as_deref())?;
+            builder = builder.use_preconfigured_tls(tls);
+        }
+    }
+    let client = builder.build().map_err(|e| format!("HTTP client error: {e}"))?;
     let mut req = client.post(trimmed).header("Content-Type", "application/json");
     if !username.trim().is_empty() || !password.is_empty() {
         req = req.basic_auth(username, Some(password));
@@ -3648,7 +3751,7 @@ async fn unreal_jsonrpc(
         .body(body.to_string())
         .send()
         .await
-        .map_err(|e| format!("RPC request failed: {e}"))?;
+        .map_err(|e| format!("RPC request failed: {}", error_chain(&e)))?;
     let status = resp.status();
     let text = resp.text().await.map_err(|e| format!("RPC read failed: {e}"))?;
     if !status.is_success() {
@@ -3668,16 +3771,29 @@ const RSS_MAX_BYTES: usize = 2 * 1024 * 1024;
 /// The HTTP client for a feed read. Without a proxy, resolved public addresses are pinned per
 /// request to prevent DNS-rebinding TOCTOU. With an HTTP proxy, traffic goes through that proxy.
 /// SOCKS is not available to the feed client, so feeds are refused rather than sent around the proxy.
-fn feed_client(
-    proxy: Option<&ProxyConfig>,
-    password: Option<&str>,
-    pinned: Option<&(String, Vec<std::net::SocketAddr>)>,
-) -> Result<reqwest::Client, String> {
+const RESOLVES_LOCAL: &str = "Feed host resolves to a local or private address";
+
+/// Name lookup for feeds without a proxy: refuses a name with any local or private address. Every
+/// connection, redirects included, resolves through it, so a name cannot lead to the local network.
+struct PublicOnly;
+
+impl reqwest::dns::Resolve for PublicOnly {
+    fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
+        Box::pin(async move {
+            let addrs: Vec<std::net::SocketAddr> = tokio::net::lookup_host((name.as_str(), 0)).await?.collect();
+            if addrs.iter().any(|a| is_local_host(&a.ip().to_string())) {
+                return Err(RESOLVES_LOCAL.into());
+            }
+            Ok(Box::new(addrs.into_iter()) as reqwest::dns::Addrs)
+        })
+    }
+}
+
+fn feed_client(proxy: Option<&ProxyConfig>, password: Option<&str>) -> Result<reqwest::Client, String> {
     let mut builder = feed_client_builder();
-    if let Some((host, addrs)) = pinned {
-        if !addrs.is_empty() {
-            builder = builder.resolve_to_addrs(host, addrs);
-        }
+    // Through a proxy the proxy resolves the feed's name, and the proxy itself may be local.
+    if proxy.is_none() {
+        builder = builder.dns_resolver(std::sync::Arc::new(PublicOnly));
     }
     if let Some(cfg) = proxy {
         if cfg.kind != ProxyKind::HttpConnect {
@@ -3695,10 +3811,11 @@ fn feed_client(
 
 /// Settings shared by every feed client. Redirects are followed at most five times, and never to
 /// a local or private address: a public feed must not be able to make the app read internal hosts.
+/// This check sees address literals; names are checked by `PublicOnly`.
 fn feed_client_builder() -> reqwest::ClientBuilder {
     reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(12))
-        .user_agent("Ferric/0.1.0 (RSS Reader)")
+        .user_agent(concat!("Ferric/", env!("CARGO_PKG_VERSION"), " (RSS Reader)"))
         .redirect(reqwest::redirect::Policy::custom(|attempt| {
             if attempt.previous().len() >= 5 {
                 attempt.error("too many redirects")
@@ -3742,6 +3859,23 @@ mod local_host_tests {
     use super::is_local_host;
 
     #[test]
+    fn the_rpc_password_goes_unchecked_only_to_this_computer() {
+        use super::{rpc_tls, RpcTls};
+        assert_eq!(rpc_tls("http", "127.0.0.1", false), Ok(RpcTls::Normal));
+        assert!(rpc_tls("http", "irc.example.org", true).is_err());
+        assert!(rpc_tls("ftp", "127.0.0.1", true).is_err());
+        assert_eq!(rpc_tls("https", "irc.example.org", false), Ok(RpcTls::Normal));
+        assert_eq!(rpc_tls("https", "localhost", true), Ok(RpcTls::AcceptAny));
+        assert_eq!(rpc_tls("https", "::1", true), Ok(RpcTls::AcceptAny));
+        assert_eq!(rpc_tls("https", "10.0.0.5", true), Ok(RpcTls::TrustOnFirstUse));
+        assert_eq!(rpc_tls("https", "irc.example.org", true), Ok(RpcTls::TrustOnFirstUse));
+        // reqwest takes the pinned setup: a different rustls version would fail here.
+        let pinned = ferric_core::connection::client::https_tls_config(Some(&"ab".repeat(32))).unwrap();
+        assert!(reqwest::Client::builder().use_preconfigured_tls(pinned).build().is_ok());
+        assert!(ferric_core::connection::client::https_tls_config(Some("junk")).is_err());
+    }
+
+    #[test]
     fn local_addresses_are_refused_in_every_form() {
         for host in [
             "localhost",
@@ -3759,6 +3893,21 @@ mod local_host_tests {
         for host in ["example.com", "8.8.8.8", "[2606:4700::1111]"] {
             assert!(!is_local_host(host), "{host}");
         }
+    }
+
+    #[tokio::test]
+    async fn a_feed_name_that_resolves_to_a_local_address_is_refused() {
+        use reqwest::dns::Resolve;
+        let err = super::PublicOnly.resolve("localhost".parse().unwrap()).await.err().unwrap();
+        assert_eq!(err.to_string(), super::RESOLVES_LOCAL);
+        // "localhost." passes the name check, so only the lookup can refuse it, on the first request
+        // as on every redirect.
+        assert!(!is_local_host("localhost."));
+        if tokio::net::lookup_host(("localhost.", 80)).await.is_err() {
+            return; // this system does not resolve the dotted form
+        }
+        let result = super::fetch_public_text("http://localhost./feed", 1024, None, None, None, None, None).await;
+        assert_eq!(result.unwrap_err(), super::RESOLVES_LOCAL);
     }
 }
 
@@ -4026,6 +4175,8 @@ async fn main() {
                 scripts_dirty: AtomicBool::new(false),
                 exiting: AtomicBool::new(false),
                 allow_self_signed: AtomicBool::new(true),
+                reconnect_prefs: std::sync::Mutex::new(ReconnectPrefs::default()),
+                skip_motd: AtomicBool::new(false),
                 query_auto_keyx: AtomicBool::new(true),
                 fish_prefs: Arc::new(std::sync::Mutex::new(FishPrefs::default())),
                 minimize_to_tray: AtomicBool::new(false),
@@ -4127,6 +4278,8 @@ async fn main() {
             set_fish_key,
             tls_fingerprint,
             set_allow_self_signed,
+            set_reconnect_prefs,
+            set_skip_motd,
             set_query_auto_keyx,
             set_query_focus_on_open,
             set_irc_prefs,
@@ -4422,7 +4575,7 @@ mod tests {
             config: ConnectConfig {
                 network: "net".into(), host: "127.0.0.1".into(), port: 6667, use_tls: false,
                 nick: "ferric".into(), username: "ferric".into(), realname: "Ferric Test".into(),
-                password: None, altnick: None, sasl: None, tls_fingerprint: None, allow_self_signed: false,
+                password: None, altnick: None, sasl: None, tls_fingerprint: None, allow_self_signed: false, skip_motd: false,
             },
             proxy: None,
             proxy_password: None,
@@ -4432,18 +4585,30 @@ mod tests {
     }
 
     #[test]
-    fn reconnect_tries_99_times_then_gives_up_until_a_registration() {
+    fn reconnect_tries_the_set_number_of_times_then_gives_up_until_a_registration() {
         let mut specs = HashMap::from([("net".to_string(), reconnect_spec())]);
-        for attempt in 1..=RECONNECT_ATTEMPTS {
-            match next_reconnect_step(&mut specs, "net", 0) {
+        for attempt in 1..=99 {
+            match next_reconnect_step(&mut specs, "net", 0, 99) {
                 ReconnectStep::Try { attempt: n, .. } => assert_eq!(n, attempt),
                 _ => panic!("expected try {attempt}"),
             }
         }
-        assert!(matches!(next_reconnect_step(&mut specs, "net", 0), ReconnectStep::GiveUp));
+        assert!(matches!(next_reconnect_step(&mut specs, "net", 0, 99), ReconnectStep::GiveUp));
         // A registration resets the count, as process_event does on Connected.
         specs.get_mut("net").unwrap().attempts = 0;
-        assert!(matches!(next_reconnect_step(&mut specs, "net", 0), ReconnectStep::Try { attempt: 1, .. }));
+        assert!(matches!(next_reconnect_step(&mut specs, "net", 0, 99), ReconnectStep::Try { attempt: 1, .. }));
+    }
+
+    #[test]
+    fn the_options_retry_count_ends_the_chain_and_values_stay_in_range() {
+        let prefs = ReconnectPrefs::new(true, 3, 0);
+        assert_eq!((prefs.attempts, prefs.delay_secs), (3, 1));
+        assert_eq!(ReconnectPrefs::new(true, 0, 99_999), ReconnectPrefs { enabled: true, attempts: 1, delay_secs: 3600 });
+        let mut specs = HashMap::from([("net".to_string(), reconnect_spec())]);
+        for _ in 0..3 {
+            assert!(matches!(next_reconnect_step(&mut specs, "net", 0, prefs.attempts), ReconnectStep::Try { .. }));
+        }
+        assert!(matches!(next_reconnect_step(&mut specs, "net", 0, prefs.attempts), ReconnectStep::GiveUp));
     }
 
     #[test]
@@ -4462,15 +4627,15 @@ mod tests {
         let mut specs = HashMap::from([("net".to_string(), reconnect_spec())]);
         // The chain of generation 0 is waiting. The user connects by hand: generation 1.
         assert!(remembered_settings(&mut specs, "net").is_some());
-        assert!(matches!(next_reconnect_step(&mut specs, "net", 0), ReconnectStep::Stop));
-        assert!(matches!(next_reconnect_step(&mut specs, "net", 1), ReconnectStep::Try { attempt: 1, .. }));
+        assert!(matches!(next_reconnect_step(&mut specs, "net", 0, 99), ReconnectStep::Stop));
+        assert!(matches!(next_reconnect_step(&mut specs, "net", 1, 99), ReconnectStep::Try { attempt: 1, .. }));
     }
 
     #[test]
     fn a_closed_network_is_not_reconnected() {
         let mut specs = HashMap::from([("net".to_string(), reconnect_spec())]);
         specs.remove("net");
-        assert!(matches!(next_reconnect_step(&mut specs, "net", 0), ReconnectStep::Stop));
+        assert!(matches!(next_reconnect_step(&mut specs, "net", 0, 99), ReconnectStep::Stop));
     }
 
     #[tokio::test]
@@ -4481,7 +4646,7 @@ mod tests {
         let mut client = IrcClient::new(ConnectConfig {
             network: "local".into(), host: "127.0.0.1".into(), port: listener.local_addr().unwrap().port(),
             use_tls: false, nick: "ferric".into(), username: "ferric".into(), realname: "Ferric Test".into(),
-            password: None, altnick: None, sasl: None, tls_fingerprint: None, allow_self_signed: false,
+            password: None, altnick: None, sasl: None, tls_fingerprint: None, allow_self_signed: false, skip_motd: false,
         }, event_tx);
         client.connect().await.unwrap();
         let client = Arc::new(client);
@@ -4537,6 +4702,8 @@ mod tests {
             scripts_dirty: AtomicBool::new(false),
             exiting: AtomicBool::new(false),
             allow_self_signed: AtomicBool::new(true),
+            reconnect_prefs: std::sync::Mutex::new(ReconnectPrefs::default()),
+            skip_motd: AtomicBool::new(false),
             query_auto_keyx: AtomicBool::new(true),
             fish_prefs: Arc::new(std::sync::Mutex::new(FishPrefs::default())),
             minimize_to_tray: AtomicBool::new(false),
@@ -4637,7 +4804,7 @@ mod tests {
         let mut client = IrcClient::new(ConnectConfig {
             network: "local".into(), host: "127.0.0.1".into(), port, use_tls: false,
             nick: "ferric".into(), username: "ferric".into(), realname: "Ferric Test".into(),
-            password: None, altnick: None, sasl: None, tls_fingerprint: None, allow_self_signed: false,
+            password: None, altnick: None, sasl: None, tls_fingerprint: None, allow_self_signed: false, skip_motd: false,
         }, event_tx);
         client.connect().await.unwrap();
         let client = Arc::new(client);
@@ -5034,6 +5201,7 @@ quit", &nicks, "").await.is_err());
             sasl: None,
             tls_fingerprint: None,
             allow_self_signed: false,
+            skip_motd: false,
         };
         let mut client = ferric_core::IrcClient::new(config, tx);
         client.set_connect_timeout(std::time::Duration::from_millis(300));

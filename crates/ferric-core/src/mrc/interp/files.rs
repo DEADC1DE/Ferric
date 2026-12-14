@@ -10,6 +10,8 @@ use super::text_funcs::CallError;
 
 /// Largest file read or rewritten.
 const MAX_FILE_BYTES: u64 = 16 << 20;
+/// Highest line `/write -l` writes to.
+const MAX_LINE_NUMBER: usize = 1_000_000;
 
 /// The first word as a path, or a `"quoted path"`, and the rest.
 pub(crate) fn take_path(s: &str) -> (&str, &str) {
@@ -61,14 +63,39 @@ pub(crate) fn write_lines(path: &str, lines: &[String]) -> Result<(), String> {
     if !lines.is_empty() {
         out.push_str("\r\n");
     }
-    let bytes: Vec<u8> = if is_ansi_file(path) {
-        out.chars()
-            .map(|c| u8::try_from(u32::from(c)).map_err(|_| format!("{path} is an ANSI file; it cannot hold the character {c:?}")))
-            .collect::<Result<_, _>>()?
-    } else {
-        out.into_bytes()
-    };
+    let bytes = if is_ansi_file(path) { ansi_bytes(path, &out)? } else { out.into_bytes() };
     fs::write(path, bytes).map_err(|e| format!("cannot write {path}: {e}"))
+}
+
+/// Each character as the byte it stands for in an ANSI file; an error for one that has none.
+fn ansi_bytes(path: &str, text: &str) -> Result<Vec<u8>, String> {
+    text.chars()
+        .map(|c| u8::try_from(u32::from(c)).map_err(|_| format!("{path} is an ANSI file; it cannot hold the character {c:?}")))
+        .collect()
+}
+
+/// Adds one line at the end of a file without reading all of it, so a log that grows on every
+/// message stays quick. Its last 4 KiB tell whether it is ANSI and whether its last line still
+/// lacks a line end.
+fn append_line(path: &str, text: &str) -> Result<(), String> {
+    use std::io::{Read, Seek, SeekFrom, Write};
+    let fail = |e: std::io::Error| format!("cannot write {path}: {e}");
+    let mut file = fs::OpenOptions::new().read(true).append(true).create(true).open(path).map_err(fail)?;
+    let len = file.metadata().map_err(fail)?.len();
+    let mut tail = Vec::new();
+    file.seek(SeekFrom::Start(len.saturating_sub(4096))).map_err(fail)?;
+    file.read_to_end(&mut tail).map_err(fail)?;
+    // The window may start inside a UTF-8 character: its continuation bytes are skipped.
+    let skip = tail.iter().take(3).take_while(|b| (0x80..0xc0).contains(*b)).count();
+    let ansi = std::str::from_utf8(&tail[skip..]).is_err();
+    let mut out = String::new();
+    if tail.last().is_some_and(|&b| b != b'\n') {
+        out.push_str("\r\n");
+    }
+    out.push_str(text);
+    out.push_str("\r\n");
+    let bytes = if ansi { ansi_bytes(path, &out)? } else { out.into_bytes() };
+    file.write_all(&bytes).map_err(fail)
 }
 
 /// Adds lines to the end of a file, or replaces its content when `clear`.
@@ -100,6 +127,10 @@ pub(crate) fn write(args: &str) -> Result<(), String> {
                     if n == 0 {
                         return Err("/write -l needs a line number from 1".into());
                     }
+                    // Lines before it are filled with empty ones; a number from chat must not fill memory.
+                    if n > MAX_LINE_NUMBER {
+                        return Err(format!("/write -l takes a line number up to {MAX_LINE_NUMBER}"));
+                    }
                     line = Some(n - 1);
                     for _ in 0..digits.len() {
                         chars.next();
@@ -117,6 +148,9 @@ pub(crate) fn write(args: &str) -> Result<(), String> {
     let (path, text) = take_path(rest);
     if path.is_empty() {
         return Err("/write needs a file name".into());
+    }
+    if !(clear || insert || delete || append) && line.is_none() && scan.is_none() {
+        return append_line(path, text);
     }
     let mut lines = if clear { Vec::new() } else { read_or_empty(path)? };
     if let Some((wild, needle)) = scan {
@@ -309,6 +343,29 @@ mod tests {
         assert!(write(&format!("\"{p}\" \u{20ac}")).is_err(), "euro sign is not in a byte");
         assert_eq!(fs::read(&p).unwrap(), b"a\r\n\xe4\xf6\r\nd\r\n");
         let _ = fs::remove_file(&p);
+    }
+
+    #[test]
+    fn a_huge_line_number_is_refused_and_the_file_stays() {
+        let p = temp("huge.txt", "a\r\n");
+        assert!(write(&format!("-l999999999 \"{p}\" x")).is_err());
+        assert!(write(&format!("-l1000000 \"{p}\" x")).is_ok());
+        assert_eq!(read_lines(&p).unwrap().len(), 1_000_000);
+        let _ = fs::remove_file(&p);
+    }
+
+    #[test]
+    fn a_plain_write_appends_to_a_big_file_and_ends_an_open_line() {
+        let p = temp("big.txt", "");
+        fs::write(&p, "x".repeat((16 << 20) + 10)).unwrap();
+        write(&format!("\"{p}\" next")).unwrap();
+        let bytes = fs::read(&p).unwrap();
+        assert!(bytes.ends_with(b"xx\r\nnext\r\n"), "{:?}", &bytes[bytes.len() - 12..]);
+        let q = temp("utf8.txt", "caf\u{e9}\n");
+        write(&format!("\"{q}\" \u{20ac}")).unwrap();
+        assert_eq!(fs::read_to_string(&q).unwrap(), "caf\u{e9}\n\u{20ac}\r\n");
+        let _ = fs::remove_file(&p);
+        let _ = fs::remove_file(&q);
     }
 
     #[test]

@@ -12,7 +12,9 @@ import inspect
 # 1. Duplicate descriptor 1 for the NDJSON protocol stream before redirecting sys.stdout.
 try:
     _json_out = os.fdopen(os.dup(1), "w", encoding="utf-8", buffering=1)
-    # Redirect standard stdout to stderr so user print() calls cannot corrupt the JSON protocol.
+    # Point descriptor 1 at stderr too, so print() and the output of a subprocess a script starts
+    # cannot corrupt the JSON protocol.
+    os.dup2(2, 1)
     sys.stdout = sys.stderr
 except Exception as e:
     sys.stderr.write(f"Failed to initialize JSON protocol stream: {e}\n")
@@ -225,7 +227,7 @@ def _collect_all_registrations():
     return sorted(list(events)), sorted(list(aliases)), menus
 
 def handle_load(name, content):
-    global _loading_script, _current_effects, _current_notices, _current_dialog_ops
+    global _loading_script, _current_effects, _current_notices, _current_dialog_ops, _current_script_name
     norm_name = str(name).strip().lower()
 
     try:
@@ -330,7 +332,7 @@ def handle_load(name, content):
     }
 
 def handle_unload(name):
-    global _current_effects, _current_notices, _current_dialog_ops, _open_dialogs
+    global _current_effects, _current_notices, _current_dialog_ops, _open_dialogs, _current_script_name
     norm_name = str(name).strip().lower()
     if norm_name not in _scripts:
         all_events, all_aliases, all_menus = _collect_all_registrations()
@@ -348,10 +350,13 @@ def handle_unload(name):
 
     on_unload = _scripts[norm_name].get("on_unload")
     if on_unload:
+        _current_script_name = norm_name
         try:
             _invoke_fn(on_unload)
         except Exception as e:
             _current_notices.append(f"Error in {name} on_unload: {e}")
+        finally:
+            _current_script_name = None
 
     _scripts.pop(norm_name, None)
 

@@ -1,7 +1,7 @@
 import { unlockServers } from "./serverStore.js";
 import { t, tp, has, applyI18n, setLanguage, getLanguage, getLanguageChoice, getAvailableLanguages, onLanguageChange, translateBackend, formatDateTime, formatTime, validateLocale, registerLocale, unregisterLocale, languageTemplate } from "./i18n/index.js";
 import { askText } from "./textPrompt.js";
-import { renderSpansToHtml, parseIrcToHtml, sliceRawIrcText, sliceSpansToRawIrc, escapeHtml, IRC_COLORS } from "./utils/ircColors.js";
+import { countIrcCodes, renderSpansToHtml, parseIrcToHtml, sliceRawIrcText, sliceSpansToRawIrc, escapeHtml, IRC_COLORS } from "./utils/ircColors.js";
 import { listedBuffers, networkTitle, setBoundedCache, updateSidebarInPlace, updateSwitchbarInPlace } from "./utils/logReconcile.js";
 import { buildOffsets, rowAt, windowRange } from "./utils/logWindow.js";
 import { applyRemoteGuiPreference, createVisibilitySyncGate, effectiveRssMode, resolveRemoteGuiFlag, resolveUiStylePreference } from "./utils/remoteGui.js";
@@ -1557,7 +1557,7 @@ function attachStaticHandlers() {
       if (isTauri && net) {
         try {
           if (net.connected) {
-            await invoke("send_raw", { network: net.id, raw: "QUIT :Leaving" });
+            await invoke("send_raw", { network: net.id, raw: quitLine() });
             await syncFromBackend();
             return;
           }
@@ -1842,9 +1842,9 @@ function playQuerySound() {
   } catch { /* no audio output available */ }
 }
 
-// Taskbar flash for a query message (Options > Messages > Flash on message: Query).
+// Taskbar flash for a message (Options > IRC > Flash on message: Channel, Query).
 // Only while the Ferric window is not focused; the taskbar button keeps flashing until it is.
-async function flashForQuery() {
+async function flashTaskbar() {
   if (!isTauri || document.hasFocus()) return;
   try {
     const { getCurrentWindow, UserAttentionType } = await import("@tauri-apps/api/window");
@@ -1857,7 +1857,7 @@ async function flashForQuery() {
 function signalQueryAttention() {
   if (state.doNotDisturb) return false;
   if (appOptions.eventsSound) playQuerySound();
-  if (appOptions.flashQuery) void flashForQuery();
+  if (appOptions.flashQuery) void flashTaskbar();
   return true;
 }
 
@@ -1867,7 +1867,7 @@ function queueQueryFollowUp(job, hidden) {
   let notified = Boolean(queued?.notified);
   // Sound and taskbar flash have to happen while the window is hidden. The sync that
   // opens the query runs only after it is visible again, and by then the window has focus,
-  // so flashForQuery would no-op.
+  // so flashTaskbar would no-op.
   if (hidden && !notified) notified = signalQueryAttention();
   pendingQueryFollowUps.set(id, {
     network: job.network,
@@ -1893,10 +1893,13 @@ function runQueryFollowUps() {
       if (appOptions.queryWhoisOnOpen && isTauri && validIrcToken(job.sender)) {
         void invoke("send_raw", { network: job.network, raw: `WHOIS ${job.sender}` }).catch((err) => console.warn("WHOIS on query failed:", err));
       }
-      // activateBuffer focuses the chat input; text already typed there is kept.
-      activateBuffer(job.network, job.sender);
-      if (!job.notified) notifyQuery = true;
-      continue;
+      // Options > IRC "switch to new query window": off, the new query only blinks like a reply.
+      if (appOptions.queryFocusOnOpen !== false) {
+        // activateBuffer focuses the chat input; text already typed there is kept.
+        activateBuffer(job.network, job.sender);
+        if (!job.notified) notifyQuery = true;
+        continue;
+      }
     }
     const viewing = state.active_network === job.network && syncedNet.active_buffer === job.key;
     if (viewing || state.doNotDisturb) continue;
@@ -3888,6 +3891,16 @@ function renderMessageRow(msg, meta) {
   return setBoundedCache(rowHtmlCache, ROW_CACHE_MAX, cacheKey, html);
 }
 
+// Options > Messages "Strip codes from incoming messages". With "if more than N", only a line with
+// more than N formatting codes is stripped.
+function incomingStrip(raw) {
+  const color = !!appOptions.stripColor;
+  const other = !!appOptions.stripOther;
+  if (!color && !other) return null;
+  if (appOptions.stripIfMoreThan && countIrcCodes(raw) <= (Number.parseInt(appOptions.stripThreshold, 10) || 0)) return null;
+  return { color, other };
+}
+
 function buildMessageRow(msg, nickColor, modePrefix) {
   const time = formatClock(msg.timestamp, msg.from_log);
   const kind = classifyMessage(msg);
@@ -3897,13 +3910,14 @@ function buildMessageRow(msg, nickColor, modePrefix) {
   const isOwn = ownNick.toLowerCase() === (msg.sender || "").toLowerCase();
 
   const shownText = msg.is_encrypted ? outgoingMark(eventText(msg), currentFishOpts(), isOwn) : eventText(msg);
+  const strip = isOwn ? null : incomingStrip(msg.text);
   let contentHtml;
   if (isEvent && !(msg.spans && msg.spans.length > 0)) {
-    contentHtml = parseIrcToHtml(shownText.replace(/^\s*\*+\s*/, ""));
+    contentHtml = parseIrcToHtml(shownText.replace(/^\s*\*+\s*/, ""), strip);
   } else {
     contentHtml = msg.spans && msg.spans.length > 0
-      ? renderSpansToHtml(msg.spans)
-      : parseIrcToHtml(shownText);
+      ? renderSpansToHtml(msg.spans, strip)
+      : parseIrcToHtml(shownText, strip);
   }
 
   const net = netForOwn;
@@ -4263,7 +4277,7 @@ let lastServerTarget = null;
 
 async function runServerCommand(args) {
   if (!isTauri) return;
-  const parsed = parseServerArgs(args);
+  const parsed = parseServerArgs(args, appOptions.defaultPort);
   if (!parsed.ok) {
     notifyNoNetwork(parsed.errorKey ? t(`server.err.${parsed.errorKey}`, parsed.errorParams) : parsed.error);
     return;
@@ -4451,13 +4465,14 @@ function openChatColorPopup(input) {
   document.addEventListener("keydown", chatColorPopupEscape, true);
 }
 
-async function handleUserInput(text) {
+// `networkId` runs the line on that network instead of the active one (perform on connect).
+async function handleUserInput(text, networkId = state.active_network) {
   // /server works without a network too: it is how the first connection is made.
   if (/^\s*\/server(\s|$)/i.test(text)) {
     await runServerCommand(text.trim().split(/\s+/).slice(1));
     return;
   }
-  const net = state.networks[state.active_network];
+  const net = state.networks[networkId];
   if (!net) {
     if (text.trim()) notifyNoNetwork(t("server.err.notConnected"));
     return;
@@ -4574,7 +4589,7 @@ async function handleUserInput(text) {
         const ctcpText = args.slice(2).join(" ").replace(/\x01/g, "");
         if (isTauri) {
           await invoke("send_raw", {
-            network: state.active_network,
+            network: net.id,
             raw: `PRIVMSG ${ctcpTarget} :\x01${ctcpCommand}${ctcpText ? ` ${ctcpText}` : ""}\x01`,
           });
         }
@@ -4584,7 +4599,7 @@ async function handleUserInput(text) {
         const whoisArgs = args.map((a) => a.trim()).filter(Boolean);
         if (whoisArgs.length > 0 && validIrcToken(whoisArgs[0])) {
           if (isTauri && net) {
-            await invoke("send_raw", { network: state.active_network, raw: `WHOIS ${whoisArgs.join(" ")}` });
+            await invoke("send_raw", { network: net.id, raw: `WHOIS ${whoisArgs.join(" ")}` });
           }
           break;
         }
@@ -4916,6 +4931,11 @@ async function handleUserInput(text) {
         }
         break;
       }
+      case "QUIT": {
+        // /quit [reason]: without a reason the Options quit text is sent.
+        if (isTauri) await invoke("send_raw", { network: net.id, raw: quitLine(argTail) });
+        break;
+      }
       default:
         if (isTauri) {
           const result = await invoke("run_script_alias", { name: parts[0], args: args.filter(Boolean), network: net.id, buffer: net.active_buffer });
@@ -5071,7 +5091,7 @@ const REFERENCE_POPUPS = {
     { headingKey: "pop.other" }, { labelKey: "pop.queryDots", action: "query" }, { labelKey: "pop.whoisDots", action: "whois" }, { labelKey: "pop.changeNickDots", action: "nick" },
     { headingKey: "pop.away" }, { labelKey: "pop.setAwayDots", action: "away-prompt" }, { labelKey: "pop.setBack", action: "raw", command: "AWAY" },
     { labelKey: "pop.listChannels", action: "raw", command: "LIST" }, { labelKey: "pop.fishKeyManagerDots", action: "fish" }, { fishMenu: "menu" }, { separator: true },
-    { labelKey: "pop.editNotes", action: "notes" }, { labelKey: "pop.quitIRC", action: "raw", command: "QUIT :Leaving", danger: true },
+    { labelKey: "pop.editNotes", action: "notes" }, { labelKey: "pop.quitIRC", action: "quit", danger: true },
   ],
   channel: [{ labelKey: "pop.channelModes", action: "channel-modes" }, { separator: true }, { fishMenu: "channel" }],
   // Right-click on a network entry in the tree. No separate Disconnect: the app has no such action.
@@ -5144,6 +5164,34 @@ const IRC_PASSTHROUGH_COMMANDS = new Set([
   "MOTD", "LUSERS", "USERHOST", "ISON", "SILENCE", "SERVICE", "SQUIT", "WALLOPS", "CAP",
   "AUTHENTICATE",
 ]);
+
+// The QUIT line with the Options > Messages quit text, or the given reason.
+function quitLine(reason = "") {
+  const clean = (text) => String(text ?? "").replace(/[\r\n\0]/g, " ").trim();
+  // The old default named a script file Ferric never read: it was always sent as "Leaving".
+  const saved = clean(appOptions.quitMessage);
+  const text = clean(reason) || (saved && saved !== "$read(quitmsg.txt)" ? saved : "Leaving");
+  return `QUIT :${text.slice(0, 400)}`;
+}
+
+// Options > Connect: after a server registered us, set +i and run the perform lines, in order.
+async function runOnConnect(networkId) {
+  await syncFromBackend();
+  const net = state.networks[networkId];
+  if (!net) return;
+  if (appOptions.useInvisibleMode && validIrcToken(net.nick)) {
+    await invoke("send_raw", { network: networkId, raw: `MODE ${net.nick} +i` });
+  }
+  if (appOptions.performEnabled === false) return;
+  const lines = String(appOptions.performCommands || "").split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  for (const line of lines) {
+    try {
+      await handleUserInput(line.startsWith("/") ? line : `/${line}`, networkId);
+    } catch (err) {
+      pushStatusNotice(networkId, `Perform: ${line}: ${translateBackend(err)}`);
+    }
+  }
+}
 
 function validIrcToken(value) {
   return typeof value === "string" && value.length > 0 && value.length <= 200 && !/[\s,:\x00-\x1f\x7f]/.test(value);
@@ -5299,6 +5347,7 @@ async function runReferencePopupAction(item, context) {
   };
   switch (item.action) {
     case "raw": await raw(item.command); break;
+    case "quit": await raw(quitLine()); break;
     case "names": { const value = ask(t("prompt.names")).trim(); if (validIrcToken(value)) await raw(`NAMES ${value}`); break; }
     case "join": { const value = ask(t("prompt.join")).trim(); if (validIrcToken(value)) await raw(`JOIN ${value}`); break; }
     case "part": { const channel = getChannel(); if (validIrcToken(channel)) await raw(`PART ${channel}`); break; }
@@ -6303,7 +6352,7 @@ const DEFAULT_APP_OPTIONS = {
   stripIfMoreThan: false,
   stripThreshold: "50",
   ctcpFingerReply: "*rrrrrrrrr*",
-  quitMessage: "$read(quitmsg.txt)",
+  quitMessage: "Leaving",
   splitLongMessages: true,
   utf8EncodeDecode: true,
 
@@ -6495,6 +6544,7 @@ function saveAppOptions(opts) {
   void applyLogging();
   void applyConnectDebug();
   void applySelfSignedSetting();
+  void applyConnectPrefs();
   void applyPythonSettings();
   void applyQueryAutoKeyxSetting();
   void applyQueryFocusOnOpenSetting();
@@ -6519,6 +6569,26 @@ async function applySelfSignedSetting() {
     await invoke("set_allow_self_signed", { value: appOptions.sslAllowSelfSigned !== false && !appOptions.sslRejectInvalid });
   } catch (err) {
     console.warn("set_allow_self_signed failed:", err);
+  }
+}
+
+// Options > Connect > Retry and Options > IRC "Skip MOTD": the backend applies them to every
+// (re)connect from now on. The backend keeps the range (1-999 tries, 1-3600 seconds).
+async function applyConnectPrefs() {
+  if (!isTauri) return;
+  const whole = (value, fallback) => {
+    const n = Number.parseInt(value, 10);
+    return Number.isFinite(n) && n >= 0 ? n : fallback;
+  };
+  try {
+    await invoke("set_reconnect_prefs", {
+      enabled: appOptions.reconnectOnDisconnect !== false,
+      attempts: whole(appOptions.retryCount, 10),
+      delaySecs: whole(appOptions.retryDelay, 30),
+    });
+    await invoke("set_skip_motd", { value: !!appOptions.skipMotdOnConnect });
+  } catch (err) {
+    console.warn("connect prefs failed:", err);
   }
 }
 
@@ -8609,6 +8679,7 @@ async function initTauri() {
       await applyConnectDebug();
       await applyIdentd();
       await applySelfSignedSetting();
+      await applyConnectPrefs();
       await applyPythonSettings();
       await applyQueryAutoKeyxSetting();
       await applyQueryFocusOnOpenSetting();
@@ -8660,6 +8731,16 @@ async function initTauri() {
           // runs after the sync that follows, once per window (see runQueryFollowUps).
           const openNewQuery = isQueryMessage && !net.buffers[queryKey];
           const replyToOpenQuery = isQueryMessage && Boolean(net.buffers[queryKey]);
+          // Options > IRC > Flash on message: Channel. Our own lines and notices do not flash.
+          if (appOptions.flashChannel && ircEvent?.type === "Message" && net && !payload.is_notice
+            && typeof payload.target === "string" && /^[#&!+]/.test(payload.target)
+            && payload.sender?.toLowerCase() !== net.nick.toLowerCase()
+            && !isUserIgnored(payload.sender, payload.network, payload.sender_host || "")) {
+            void flashTaskbar();
+          }
+          if (ircEvent?.type === "Connected" && payload?.network) {
+            void runOnConnect(payload.network).catch((err) => console.warn("perform failed:", err));
+          }
           if (ircEvent?.type === "Connected" && appOptions.fishSetIpOnConnect && Date.now() - localIpLookupAt > 30000) {
             localIpLookupAt = Date.now();
             void refreshLocalIp(false);
