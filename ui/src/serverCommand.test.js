@@ -19,6 +19,13 @@ test("host, port and password as separate words", () => {
   assert.equal(r.password, "testpw");
 });
 
+test("a host without a port uses the Options default port, TLS keeps 6697", () => {
+  assert.equal(parseServerArgs(["irc.example.invalid"], "7000").port, 7000);
+  assert.equal(parseServerArgs(["irc.example.invalid"], "junk").port, 6667);
+  assert.equal(parseServerArgs(["-e", "irc.example.invalid"], "7000").port, 6697);
+  assert.equal(parseServerArgs(["irc.example.invalid", "6668"], "7000").port, 6668);
+});
+
 test("host:port:password in one word", () => {
   const r = parseServerArgs(["127.0.0.1:6667:testpw"]);
   assert.equal(r.port, 6667);

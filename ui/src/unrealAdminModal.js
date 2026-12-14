@@ -136,7 +136,7 @@ function renderUsersTable() {
       <td>${esc(groups)}</td>
       <td class="ua-actions">
         <button type="button" class="btn btn-sm" data-ua-kill="${esc(nick)}">${esc(t("ua.kill"))}</button>
-        <button type="button" class="btn btn-sm" data-ua-gline="${esc(u.ip || host)}">${esc(t("ua.gline"))}</button>
+        <button type="button" class="btn btn-sm" data-ua-gline="${esc(u.ip || u.hostname || "")}">${esc(t("ua.gline"))}</button>
       </td>
     </tr>`;
   }).join("");
@@ -246,6 +246,7 @@ export function renderUnrealAdmin() {
 
   modalEl.querySelectorAll("[data-ua-kill]").forEach((btn) => {
     btn.addEventListener("click", async () => {
+      if (!window.confirm(t("ua.confirmKill", { nick: btn.dataset.uaKill }))) return;
       try {
         await runRpc("user.kill", { nick: btn.dataset.uaKill, reason: "Killed via UnrealIRCd Admin" });
         await refreshTab();
@@ -261,6 +262,7 @@ export function renderUnrealAdmin() {
       const target = btn.dataset.uaGline;
       if (!target) return;
       const mask = target.includes("@") ? target : `*@${target}`;
+      if (!window.confirm(t("ua.confirmGline", { mask }))) return;
       try {
         await runRpc("server_ban.add", { name: mask, type: "gline", reason: "Banned via UnrealIRCd Admin", duration_string: "1d" });
         await refreshTab();

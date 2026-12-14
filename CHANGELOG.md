@@ -5,6 +5,23 @@ All notable changes to Ferric are documented in this file.
 ## [Unreleased]
 
 ### Fixed
+- Options that were shown but did nothing now work:
+  - Connect: reconnect on/off, retry count and delay, perform on connect, invisible mode (+i), default port for `/server`.
+  - IRC: skip the MOTD on connect, flash the taskbar on channel messages.
+  - Messages: the quit message (also for `/quit` without a reason), and stripping colours or other codes from incoming messages (optionally only above a code count).
+- A lost connection is now tried again as often as Options > Connect > Retry says (default 10), not a fixed 99 times.
+- A program started by a Python script can no longer stop all Python scripts by printing.
+- A dialog a Python script opens while loading closes when the script is unloaded.
+- UnrealIRCd admin asks before Kill and G-line, and a G-line uses the user's real address instead of the cloaked host.
+- UnrealIRCd admin: "Allow self-signed TLS" accepts any certificate only for this computer. For another server the certificate is remembered on first use, and a changed one is refused. `http://` is only allowed to this computer.
+- The ZNC dialog no longer shows the password of a new user in its output.
+- Ferric paces what it sends: the first five lines go at once, then one per second, so a pasted block no longer gets you disconnected for flooding. Server pings are still answered at once.
+- An ignore by host now matches hosts written with capital letters.
+- `/write -l` refuses a line number above 1,000,000 instead of filling memory.
+- `/write` without switches appends the line instead of rewriting the whole file, and keeps working past 16 MB.
+- With Options > IRC "Switch to new query window on incoming message" turned off, a new query no longer opens; it blinks like a reply.
+- An RSS feed can no longer redirect to a name that resolves to a local or private address.
+- A manual run of the GitHub release workflow builds the tag it names, not the branch it was started from.
 - A blinking query is always listed at the top of the Modern Fluent sidebar, even when it shows no count.
 - The Options dialog keeps the category list scrolled when you pick an entry near the bottom.
 - A message in the window you last used on another network counts as unread again. It gets its badge and, for a query, its entry at the top of the sidebar.

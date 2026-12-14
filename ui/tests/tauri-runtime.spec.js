@@ -126,6 +126,9 @@ async function openTauriUi(page, { locked = false, platform = "windows", history
           store.mtime += 1;
           return store.mtime;
         }
+        if (cmd === "unreal_jsonrpc") {
+          return args.method === "user.list" ? { list: [{ name: "Mallory", hostname: "host.example", ip: "203.0.113.9", user: { vhost: "cloak.example" } }] } : {};
+        }
         if (cmd === "list_language_files") return [];
         if (cmd === "read_language_file") {
           return JSON.stringify({ code: "fr", name: "Français", messages: { "opt.language": "Langue", "msg.join": "{nick} a rejoint {channel}" } });
@@ -1714,6 +1717,26 @@ test("channel switches reuse the FiSH mode without fetching key material", async
   expect(commands).not.toContain("get_buffer_fish_key");
 });
 
+test("with 'switch to new query window' off, a new query blinks instead of opening", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("ferric-ui-style", "modern-fluent"));
+  await setSavedOptions(page, { queryFocusOnOpen: false });
+  await openTauriUi(page);
+  await expect(page.locator("#topic-title")).not.toHaveText("Carol");
+  const before = await page.locator("#topic-title").textContent();
+  await page.evaluate(() => {
+    const { state, listeners } = window.__testTauri;
+    // The backend has opened the query; the UI learns it with the next sync.
+    state.networks.local.buffers.carol = { name: "Carol", is_channel: false, topic: "Private", users: {}, messages: [], unread_count: 1, highlight_count: 0 };
+    state.revision++;
+    listeners.get("irc-event")({ event: "irc-event", id: 5, payload: { type: "Message", payload: { network: "local", target: "Tester", sender: "Carol", text: "hi", is_notice: false } } });
+  });
+  const row = page.locator(".m-nav .m-query");
+  await expect(row).toHaveCount(1);
+  await expect(row).toContainText("Carol");
+  await expect(page.locator('.channel-item[data-buf="Carol"]')).toHaveClass(/is-attention/);
+  await expect(page.locator("#topic-title")).toHaveText(before);
+});
+
 test("a blinking query is listed at the top even without a count", async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem("ferric-ui-style", "modern-fluent"));
   await openTauriUi(page);
@@ -1735,4 +1758,61 @@ test("a blinking query is listed at the top even without a count", async ({ page
   await row.click();
   await expect(page.locator("#topic-title")).toHaveText("Bob");
   await expect(row).toHaveCount(0);
+});
+
+test("Options > Connect: retry and MOTD settings reach the backend, perform and +i run on connect, /quit sends the quit text", async ({ page }) => {
+  await setSavedOptions(page, {
+    reconnectOnDisconnect: false, retryCount: "3", retryDelay: "5", skipMotdOnConnect: true,
+    useInvisibleMode: true, performCommands: "/join #perf\n\nnick Other", quitMessage: "bye all",
+  });
+  await openTauriUi(page);
+  const raws = () => page.evaluate(() => window.__testTauri.calls.filter((c) => c.cmd === "send_raw").map((c) => `${c.args.network} ${c.args.raw}`));
+  const call = (cmd) => page.evaluate((cmd) => window.__testTauri.calls.find((c) => c.cmd === cmd)?.args, cmd);
+  await expect.poll(() => call("set_reconnect_prefs")).toEqual({ enabled: false, attempts: 3, delaySecs: 5 });
+  expect(await call("set_skip_motd")).toEqual({ value: true });
+  await page.evaluate(() => {
+    window.__testTauri.listeners.get("irc-event")({ event: "irc-event", id: 7, payload: { type: "Connected", payload: { network: "local", server: "127.0.0.1" } } });
+  });
+  await expect.poll(raws).toEqual(["local MODE Tester +i", "local JOIN #perf", "local nick Other"]);
+  const input = page.locator("#chat-input");
+  await input.fill("/quit");
+  await input.press("Enter");
+  await expect.poll(raws).toContain("local QUIT :bye all");
+  await input.fill("/quit see you later");
+  await input.press("Enter");
+  await expect.poll(raws).toContain("local QUIT :see you later");
+});
+
+test("Options > Messages: colours are stripped from incoming lines only above the code limit", async ({ page }) => {
+  await setSavedOptions(page, { stripColor: true, stripIfMoreThan: true, stripThreshold: "2" });
+  await openTauriUi(page);
+  await page.evaluate(() => {
+    const { state, listeners } = window.__testTauri;
+    const line = (id, text) => ({ id, sender: "Alice", text, spans: [], is_notice: false, is_action: false, is_encrypted: false, is_highlight: false, timestamp: 1700000000000 + id });
+    state.networks.local.buffers["#room"].messages.push(line(1, "\x0304few\x03"), line(2, "\x0304m\x0305a\x0306n\x0307y"));
+    state.revision++;
+    listeners.get("irc-event")({ event: "irc-event", id: 8, payload: { type: "Topic", payload: { network: "local", channel: "#room", topic: "Loopback room" } } });
+  });
+  await expect(page.locator('[data-msg-id="2"] .msg-content')).toHaveText("many");
+  await expect(page.locator('[data-msg-id="1"] .msg-content span[style*="color"]')).toHaveCount(1);
+  await expect(page.locator('[data-msg-id="2"] .msg-content span[style*="color"]')).toHaveCount(0);
+});
+
+test("UnrealIRCd admin asks before Kill and G-line, and bans the real address", async ({ page }) => {
+  await openTauriUi(page);
+  await page.locator("summary", { hasText: "Tools" }).click();
+  await page.locator('[data-menu-action="open-unreal-admin"]').click();
+  await page.locator("#ua-refresh").click();
+  const prompts = [];
+  let answer = false;
+  page.on("dialog", (d) => { prompts.push(d.message()); void (answer ? d.accept() : d.dismiss()); });
+  const rpcMethods = () => page.evaluate(() => window.__testTauri.calls.filter((c) => c.cmd === "unreal_jsonrpc").map((c) => [c.args.method, c.args.params?.name || c.args.params?.nick || ""]));
+  await page.locator("[data-ua-kill=\"Mallory\"]").click();
+  await page.locator("[data-ua-gline]").click();
+  await expect.poll(() => prompts.length).toBe(2);
+  expect(prompts[1]).toContain("*@203.0.113.9");
+  expect((await rpcMethods()).map(([m]) => m)).toEqual(["user.list"]);
+  answer = true;
+  await page.locator("[data-ua-gline]").click();
+  await expect.poll(rpcMethods).toContainEqual(["server_ban.add", "*@203.0.113.9"]);
 });

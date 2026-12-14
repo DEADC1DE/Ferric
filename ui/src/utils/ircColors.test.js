@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { parseIrcToHtml, renderSpansToHtml, sliceRawIrcText, sliceSpansToRawIrc } from "./ircColors.js";
+import { countIrcCodes, parseIrcToHtml, renderSpansToHtml, sliceRawIrcText, sliceSpansToRawIrc } from "./ircColors.js";
 
 test("sliceRawIrcText preserves active color and bold across partial selection", () => {
   const raw = "hi \x02\x0304,01hello world\x0F bye";
@@ -80,4 +80,15 @@ test("adjacent spans with the same formatting do not repeat controls", () => {
 test("formatting reconstruction resets changed styles between spans", () => {
   const spans = [{ text: "one", bold: true }, { text: "two", italic: true }];
   assert.equal(sliceSpansToRawIrc(spans, 0, 6), "\x02one\x0F\x1Dtwo\x0F");
+});
+
+test("strip drops colours or the other codes, raw text and spans alike", () => {
+  const raw = "\x0304,01red\x03 \x02bold\x02";
+  assert.ok(!parseIrcToHtml(raw, { color: true }).includes("color:"));
+  assert.ok(parseIrcToHtml(raw, { color: true }).includes("font-weight"));
+  assert.ok(!parseIrcToHtml(raw, { other: true }).includes("font-weight"));
+  assert.ok(parseIrcToHtml(raw, { other: true }).includes("color:"));
+  const spans = [{ text: "x", fg: 4, bg: 1, bold: true, reverse: true }];
+  assert.equal(renderSpansToHtml(spans, { color: true, other: true }), "<span>x</span>");
+  assert.equal(countIrcCodes(raw), 4);
 });

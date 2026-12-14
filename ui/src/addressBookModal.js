@@ -1323,6 +1323,8 @@ export function isUserIgnored(sender, network = "", host = "") {
   if (!state.control || !state.control.enabled) return false;
   if (!sender) return false;
   const s = sender.toLowerCase();
+  // Masks are compared in lower case, so the host is too: hosts and cloaks often carry capitals.
+  const h = String(host || "*").toLowerCase();
   for (const entry of (state.control.entries || [])) {
     // Only Ignore entries ignore; "*" means every network, not a network named "*".
     if (entry.type && entry.type !== "Ignore") continue;
@@ -1337,7 +1339,7 @@ export function isUserIgnored(sender, network = "", host = "") {
         re = new RegExp(regexStr);
         ignoreRegexCache.set(regexStr, re);
       }
-      if (re.test(s) || re.test(`${s}!*@${host || "*"}`)) return true;
+      if (re.test(s) || re.test(`${s}!*@${h}`)) return true;
     } catch { }
   }
   return false;

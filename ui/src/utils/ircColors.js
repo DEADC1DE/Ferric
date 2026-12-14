@@ -15,54 +15,51 @@ export const IRC_COLORS = [
   "#8c8c8c", "#a0a0a0", "#b4b4b4"
 ];
 
-export function renderSpansToHtml(spans) {
+// The CSS for one piece of text. `strip` is Options > Messages "Strip codes": `color` drops the
+// colours, `other` bold, italic, underline, strike-through and reverse.
+function styleOf(fmt, strip) {
+  const style = [];
+  const noColor = strip?.color;
+  const plain = strip?.other;
+  let curFg = noColor ? null : fmt.fg ?? null;
+  let curBg = noColor ? null : fmt.bg ?? null;
+  if (fmt.reverse && !plain && !noColor) {
+    const tmp = curFg;
+    curFg = curBg !== null ? curBg : 1;
+    curBg = tmp !== null ? tmp : 0;
+  }
+  if (curFg !== null) {
+    style.push(`color: ${IRC_COLORS[curFg % IRC_COLORS.length]}`);
+    if (curFg === 1 && curBg === null) {
+      style.push("background-color: rgba(255,255,255,0.2); border-radius: 2px; padding: 0 2px");
+    }
+  }
+  if (curBg !== null) style.push(`background-color: ${IRC_COLORS[curBg % IRC_COLORS.length]}`);
+  if (!plain) {
+    if (fmt.bold) style.push("font-weight: 700");
+    if (fmt.italic) style.push("font-style: italic");
+    if (fmt.underline && fmt.strikethrough) style.push("text-decoration: underline line-through");
+    else if (fmt.underline) style.push("text-decoration: underline");
+    else if (fmt.strikethrough) style.push("text-decoration: line-through");
+  }
+  return style.length > 0 ? ` style="${style.join("; ")}"` : "";
+}
+
+export function renderSpansToHtml(spans, strip = null) {
   if (!spans || spans.length === 0) return "";
+  return spans.map((span) => `<span${styleOf(span, strip)}>${escapeHtml(span.text)}</span>`).join("");
+}
 
-  return spans
-    .map((span) => {
-      let style = [];
-      let curFg = span.fg;
-      let curBg = span.bg;
-
-      if (span.reverse) {
-        const tmp = curFg;
-        curFg = curBg !== null && curBg !== undefined ? curBg : 1;
-        curBg = tmp !== null && tmp !== undefined ? tmp : 0;
-      }
-
-      if (curFg !== null && curFg !== undefined) {
-        const color = IRC_COLORS[curFg % IRC_COLORS.length];
-        style.push(`color: ${color}`);
-        if (curFg === 1 && (curBg === null || curBg === undefined)) {
-          style.push("background-color: rgba(255,255,255,0.2); border-radius: 2px; padding: 0 2px");
-        }
-      }
-      if (curBg !== null && curBg !== undefined) {
-        const color = IRC_COLORS[curBg % IRC_COLORS.length];
-        style.push(`background-color: ${color}`);
-      }
-      if (span.bold) style.push("font-weight: 700");
-      if (span.italic) style.push("font-style: italic");
-      if (span.underline && span.strikethrough) {
-        style.push("text-decoration: underline line-through");
-      } else if (span.underline) {
-        style.push("text-decoration: underline");
-      } else if (span.strikethrough) {
-        style.push("text-decoration: line-through");
-      }
-
-      const escaped = escapeHtml(span.text);
-      const styleAttr = style.length > 0 ? ` style="${style.join("; ")}"` : "";
-      return `<span${styleAttr}>${escaped}</span>`;
-    })
-    .join("");
+// Number of formatting codes in a raw IRC line, for "strip if more than N".
+export function countIrcCodes(raw) {
+  return (String(raw || "").match(/[\x02\x03\x0f\x16\x1d\x1e\x1f]/g) || []).length;
 }
 
 // Most styled pieces per line. Past this, text is kept but no more <span>s are written, so one line of
 // color codes cannot make hundreds of nodes. The Rust side caps the same way.
 const MAX_STYLED_PIECES = 64;
 
-export function parseIrcToHtml(raw) {
+export function parseIrcToHtml(raw, strip = null) {
   if (!raw) return "";
 
   let fg = null;
@@ -79,38 +76,7 @@ export function parseIrcToHtml(raw) {
   const len = raw.length;
 
   function buildStyle() {
-    let styles = [];
-    let curFg = fg;
-    let curBg = bg;
-
-    if (reverse) {
-      const tmp = curFg;
-      curFg = curBg !== null ? curBg : 1;
-      curBg = tmp !== null ? tmp : 0;
-    }
-
-    if (curFg !== null) {
-      const color = IRC_COLORS[curFg % IRC_COLORS.length];
-      styles.push(`color: ${color}`);
-      if (curFg === 1 && curBg === null) {
-        styles.push("background-color: rgba(255,255,255,0.2); border-radius: 2px; padding: 0 2px");
-      }
-    }
-    if (curBg !== null) {
-      const color = IRC_COLORS[curBg % IRC_COLORS.length];
-      styles.push(`background-color: ${color}`);
-    }
-    if (bold) styles.push("font-weight: 700");
-    if (italic) styles.push("font-style: italic");
-    if (underline && strikethrough) {
-      styles.push("text-decoration: underline line-through");
-    } else if (underline) {
-      styles.push("text-decoration: underline");
-    } else if (strikethrough) {
-      styles.push("text-decoration: line-through");
-    }
-
-    return styles.length > 0 ? ` style="${styles.join("; ")}"` : "";
+    return styleOf({ fg, bg, bold, italic, underline, strikethrough, reverse }, strip);
   }
 
   while (i < len) {

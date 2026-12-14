@@ -260,7 +260,7 @@ async function submitForm() {
   await persistServerChanges({
     rows,
     orderItems: nextOrder,
-    notice: `Saved ${row.host}:${row.port}.`,
+    notice: t("sm.saved", { server: `${row.host}:${row.port}` }),
     clearForm: true,
   });
 }
@@ -390,7 +390,7 @@ export function renderServerManager() {
   const count = view.rows.length;
   const ordered = orderedRows();
   const rowsHtml = count === 0
-    ? `<tr><td colspan="7" class="server-empty">No servers in ${escapeHtml(view.file)} yet.</td></tr>`
+    ? `<tr><td colspan="7" class="server-empty">${escapeHtml(t("sm.empty", { file: view.file }))}</td></tr>`
     : ordered.map(({ row, index, name, enabled }, position) => {
         const netLabel = name || defaultNetworkName(row);
         const networkCell = name

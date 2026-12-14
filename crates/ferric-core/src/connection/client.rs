@@ -336,6 +336,21 @@ impl rustls::client::danger::ServerCertVerifier for PinnedCertificate {
     }
 }
 
+/// A TLS client setup for an HTTPS call: with `pin`, only the certificate with that SHA-256
+/// fingerprint is accepted; without it, the normal public authority check applies.
+pub fn https_tls_config(pin: Option<&str>) -> Result<rustls::ClientConfig, String> {
+    let pin = pin.map(parse_fingerprint).transpose()?;
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    let mut config = rustls::ClientConfig::builder_with_provider(provider.clone())
+        .with_safe_default_protocol_versions()
+        .map_err(|e| e.to_string())?
+        .dangerous()
+        .with_custom_certificate_verifier(Arc::new(PinnedCertificate::new(pin, true, false, provider)))
+        .with_no_client_auth();
+    config.alpn_protocols = vec![b"http/1.1".to_vec()];
+    Ok(config)
+}
+
 /// A SHA-256 fingerprint of 64 hex digits, with optional ':' or spaces between them.
 pub fn parse_fingerprint(text: &str) -> Result<[u8; 32], String> {
     let hex: String = text.chars().filter(|c| !matches!(c, ':' | ' ')).collect();
@@ -524,6 +539,9 @@ pub struct ConnectConfig {
     /// certificate. The fingerprint is reported in the status window after the connect.
     #[serde(default)]
     pub allow_self_signed: bool,
+    /// Leave the message of the day (375, 372, 376) out of the status window.
+    #[serde(default)]
+    pub skip_motd: bool,
 }
 
 /// Looks up a FiSH key by "network:target", trying the UI/config network id first
@@ -1155,6 +1173,34 @@ fn is_quit_line(line: &str) -> bool {
 
 /// Lines that may wait for the socket before a send fails.
 const WRITER_QUEUE_LINES: usize = 1024;
+/// Lines that go out at once before pacing starts.
+const SEND_BURST: u32 = 5;
+/// Time between lines once the burst is used up. Servers disconnect a client that sends faster for
+/// long ("Excess Flood"); a quiet second gives one line of the burst back.
+const SEND_GAP: Duration = Duration::from_secs(1);
+
+/// When the next line may be written: the first `SEND_BURST` at once, then one per `SEND_GAP`.
+struct SendPace {
+    next: tokio::time::Instant,
+}
+
+impl SendPace {
+    fn new(now: tokio::time::Instant) -> Self {
+        Self { next: Self::floor(now) }
+    }
+
+    /// Unused time counts, but never for more than a full burst.
+    fn floor(now: tokio::time::Instant) -> tokio::time::Instant {
+        now.checked_sub(SEND_GAP * (SEND_BURST - 1)).unwrap_or(now)
+    }
+
+    /// The time to write the line that is ready at `now`.
+    fn next(&mut self, now: tokio::time::Instant) -> tokio::time::Instant {
+        let slot = self.next.max(Self::floor(now));
+        self.next = slot + SEND_GAP;
+        slot.max(now)
+    }
+}
 /// Longest line we build (without CRLF): CRLF included it stays under 510 bytes.
 const MAX_LINE_BODY: usize = 509 - 2;
 /// Plaintext bytes per unencrypted PRIVMSG line.
@@ -1329,11 +1375,38 @@ async fn run_client_loops<R, W>(
     W: tokio::io::AsyncWrite + Unpin + Send + 'static,
 {
     let network = config.network.clone();
+    // The message of the day of this connection has ended (376, or 422 for none).
+    let mut motd_done = false;
 
     // Writer task. The guard aborts it when this function returns or is aborted, so it does not
     // wait on a channel that the client object may keep open, and the socket is released.
+    // PONG goes ahead of the paced queue: behind a long paste it would arrive too late and the
+    // server would drop us for a ping timeout.
+    let (urgent_tx, mut urgent_rx) = mpsc::channel::<String>(8);
     let _writer_guard = AbortOnDrop(tokio::spawn(async move {
-        while let Some(line) = writer_rx.recv().await {
+        let mut pace = SendPace::new(tokio::time::Instant::now());
+        // The next queued line and the time its slot opens.
+        let mut pending: Option<(String, tokio::time::Instant)> = None;
+        loop {
+            let line = match &pending {
+                None => tokio::select! {
+                    biased;
+                    Some(line) = urgent_rx.recv() => line,
+                    line = writer_rx.recv() => {
+                        let Some(line) = line else { break };
+                        pending = Some((line, pace.next(tokio::time::Instant::now())));
+                        continue;
+                    }
+                },
+                Some((_, at)) => tokio::select! {
+                    biased;
+                    Some(line) = urgent_rx.recv() => line,
+                    () = tokio::time::sleep_until(*at) => match pending.take() {
+                        Some((line, _)) => line,
+                        None => continue,
+                    },
+                },
+            };
             if writer.write_all(line.as_bytes()).await.is_err() {
                 break;
             }
@@ -1397,6 +1470,10 @@ async fn run_client_loops<R, W>(
                     raw: line.clone(),
                 });
             }
+            let skip_motd_line = config.skip_motd && !motd_done && matches!(msg.command.as_str(), "372" | "375" | "376");
+            if matches!(msg.command.as_str(), "376" | "422") {
+                motd_done = true;
+            }
             match msg.command.as_str() {
                 "METADATA" | "761" if avatar_subscribed => {
                     if let Some(event) = avatar_event(&network, &msg) {
@@ -1407,7 +1484,7 @@ async fn run_client_loops<R, W>(
                     let daemon = msg.params.first().cloned().unwrap_or_default();
                     // try_send: waiting for room here could stall the reader behind a full queue.
                     if let Ok(line) = wire_line(&format!("PONG :{daemon}")) {
-                        let _ = writer_tx.try_send(line);
+                        let _ = urgent_tx.try_send(line);
                     }
                 }
                 "CAP" => {
@@ -1689,6 +1766,9 @@ async fn run_client_loops<R, W>(
                         is_bot: false,
                     });
                 }
+                // The first message of the day, the one sent while connecting, is left out on request.
+                // A /motd asked for later is shown.
+                "372" | "375" | "376" if skip_motd_line => {}
                 "002" | "003" | "004" | "251" | "252" | "253" | "254" | "255" | "265" | "266" | "372" | "375" | "376" => {
                     let text = msg.params.iter().skip(1).cloned().collect::<Vec<_>>().join(" ");
                     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64;
@@ -2162,6 +2242,7 @@ mod tests {
             sasl: None,
             tls_fingerprint: None,
             allow_self_signed: false,
+            skip_motd: false,
         };
         (IrcClient::new(config, tx), rx)
     }
@@ -2372,6 +2453,8 @@ mod tests {
             let caps = if supported { "batch draft/metadata-2=max-subs=10" } else { "batch" };
             write.write_all(format!(":s CAP * LS :{caps}\r\n").as_bytes()).await.unwrap();
             let mut subscribed = false;
+            // The PONG goes ahead of paced lines, so it can come before the METADATA SUB.
+            let mut ponged = false;
             loop {
                 let line = tokio::time::timeout(Duration::from_secs(5), lines.next_line()).await.unwrap().unwrap().unwrap();
                 if line.starts_with("CAP REQ ") {
@@ -2384,8 +2467,14 @@ mod tests {
                     assert_eq!(line, "METADATA * SUB avatar");
                     assert!(!subscribed);
                     subscribed = true;
+                    if ponged {
+                        break;
+                    }
                 } else if line.starts_with("PONG") {
-                    break;
+                    ponged = true;
+                    if subscribed || !supported {
+                        break;
+                    }
                 }
             }
             assert_eq!(subscribed, supported);
@@ -2395,6 +2484,62 @@ mod tests {
             }
             assert_eq!(received, supported);
         }
+    }
+
+    #[tokio::test]
+    async fn a_pong_goes_ahead_of_lines_waiting_for_their_send_slot() {
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let (mut client, _rx) = local_client(listener.local_addr().unwrap().port());
+        client.connect().await.unwrap();
+        let (socket, _) = listener.accept().await.unwrap();
+        let (read, mut write) = socket.into_split();
+        let mut lines = tokio::io::BufReader::new(read).lines();
+        for i in 0..20 {
+            client.send_raw(&format!("PRIVMSG #c :line {i}")).unwrap();
+        }
+        write.write_all(b"PING :srv\r\n").await.unwrap();
+        let mut before = 0;
+        let pong = tokio::time::timeout(Duration::from_secs(3), async {
+            while let Ok(Some(line)) = lines.next_line().await {
+                if line == "PONG :srv" {
+                    return true;
+                }
+                before += usize::from(line.starts_with("PRIVMSG"));
+            }
+            false
+        })
+        .await;
+        assert_eq!(pong, Ok(true), "no PONG within 3 s");
+        assert!(before < 20, "the PONG waited for all queued lines");
+    }
+
+    #[tokio::test]
+    async fn skip_motd_hides_the_first_motd_but_not_a_later_one() {
+        use tokio::io::AsyncWriteExt;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let (mut client, mut rx) = local_client(listener.local_addr().unwrap().port());
+        client.config.skip_motd = true;
+        client.connect().await.unwrap();
+        let (mut socket, _) = listener.accept().await.unwrap();
+        socket
+            .write_all(
+                b":srv 001 tester :Welcome\r\n:srv 375 tester :- MOTD -\r\n:srv 372 tester :- first\r\n\
+                  :srv 376 tester :End\r\n:srv 375 tester :- MOTD -\r\n:srv 372 tester :- second\r\n:srv 376 tester :End\r\n",
+            )
+            .await
+            .unwrap();
+        drop(socket);
+        let mut texts = Vec::new();
+        while let Ok(Some(ev)) = tokio::time::timeout(Duration::from_secs(5), rx.recv()).await {
+            match ev {
+                IrcEvent::Message { text, .. } => texts.push(text),
+                IrcEvent::Disconnected { .. } => break,
+                _ => {}
+            }
+        }
+        assert!(!texts.iter().any(|t| t.contains("first")), "{texts:?}");
+        assert!(texts.iter().any(|t| t.contains("second")), "{texts:?}");
     }
 
     #[tokio::test]
@@ -3144,5 +3289,24 @@ mod fingerprint_tests {
         assert_eq!(super::parse_server_time("2026-11-22T10:00:00.1€Z"), None);
         assert_eq!(super::parse_server_time("99999999999999999-01-01T00:00:00Z"), None);
         assert_eq!(super::parse_server_time("2026-11-22T10:00:00.25Z"), Some(1_795_341_600_250));
+    }
+}
+
+#[cfg(test)]
+mod send_pace_tests {
+    use super::{SendPace, SEND_GAP};
+    use std::time::Duration;
+
+    #[test]
+    fn five_lines_go_at_once_then_one_per_gap() {
+        let t0 = tokio::time::Instant::now();
+        let mut pace = SendPace::new(t0);
+        let waits: Vec<Duration> = (0..7).map(|_| pace.next(t0) - t0).collect();
+        let z = Duration::ZERO;
+        assert_eq!(waits, [z, z, z, z, z, SEND_GAP, SEND_GAP * 2]);
+        // A quiet minute gives the burst back, but no more than one burst.
+        let later = t0 + SEND_GAP * 60;
+        let waits: Vec<Duration> = (0..6).map(|_| pace.next(later) - later).collect();
+        assert_eq!(waits, [z, z, z, z, z, SEND_GAP]);
     }
 }
