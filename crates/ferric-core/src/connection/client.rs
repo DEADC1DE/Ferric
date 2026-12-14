@@ -1,3 +1,4 @@
+use std::collections::{BTreeMap, HashMap};
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
@@ -8,7 +9,7 @@ use rustls::pki_types::ServerName;
 use tokio_rustls::TlsConnector;
 use rustls::client::danger::ServerCertVerifier;
 
-use crate::connection::event::IrcEvent;
+use crate::connection::event::{HistoryItem, IrcEvent};
 use crate::debuglog::{DebugLog, Trace};
 use crate::crypto::fish::FishCipher;
 use crate::protocol::{IrcMessage, IrcPrefix};
@@ -1441,6 +1442,8 @@ async fn run_client_loops<R, W>(
     let mut cap_offered: std::collections::HashSet<String> = Default::default();
     let mut cap_enabled: std::collections::HashSet<String> = Default::default();
     let mut avatar_subscribed = false;
+    let mut metadata_max_subs: Option<usize> = None;
+    let mut active_batches: HashMap<String, ActiveBatch> = HashMap::new();
     let mut cap_ended = false;
     let mut sasl_active = false;
     // Between 311 and 318: a 301 inside it belongs to the WHOIS, not to a message we sent.
@@ -1474,9 +1477,278 @@ async fn run_client_loops<R, W>(
             if matches!(msg.command.as_str(), "376" | "422") {
                 motd_done = true;
             }
+            let batch_id = msg.tags.get("batch").cloned();
+            if msg.command == "BATCH" {
+                if let Some(p0) = msg.params.first() {
+                    if let Some(id) = p0.strip_prefix('+') {
+                        if !id.is_empty() && active_batches.len() < 32 {
+                            let kind = msg.params.get(1).map(|s| s.as_str()).unwrap_or("");
+                            if kind.eq_ignore_ascii_case("chathistory") {
+                                let target = msg.params.get(2).cloned().unwrap_or_default();
+                                let end_of_history = msg.tags.contains_key("draft/chathistory-end")
+                                    || msg.tags.contains_key("chathistory-end");
+                                active_batches.insert(
+                                    id.to_string(),
+                                    ActiveBatch::Chathistory { target, end_of_history, items: Vec::new() },
+                                );
+                            } else if kind.eq_ignore_ascii_case("draft/chathistory-targets") {
+                                active_batches.insert(
+                                    id.to_string(),
+                                    ActiveBatch::ChathistoryTargets { targets: Vec::new() },
+                                );
+                            } else if kind.eq_ignore_ascii_case("draft/multiline") || kind.eq_ignore_ascii_case("multiline") {
+                                let now = now_unix_ms();
+                                let ts = msg.tags.get("time").and_then(|t| parse_server_time(t)).unwrap_or(now);
+                                active_batches.insert(
+                                    id.to_string(),
+                                    ActiveBatch::Multiline {
+                                        target: msg.params.get(2).cloned().unwrap_or_default(),
+                                        sender: msg.prefix.as_ref().map(|p| p.nick.clone()).unwrap_or_default(),
+                                        sender_host: msg.prefix.as_ref().and_then(|p| p.host.clone()),
+                                        sender_address: msg.prefix.as_ref().and_then(address_of),
+                                        timestamp: ts,
+                                        msgid: msg.tags.get("msgid").filter(|s| !s.is_empty()).cloned(),
+                                        reply_to: msg.tags.get("+draft/reply").or_else(|| msg.tags.get("+reply")).filter(|s| !s.is_empty()).cloned(),
+                                        is_bot: msg.tags.contains_key("bot"),
+                                        is_oper: msg.tags.contains_key("oper") || msg.tags.contains_key("draft/oper-tag"),
+                                        is_notice: false,
+                                        lines: Vec::new(),
+                                        parent_batch: batch_id.filter(|pid| active_batches.contains_key(pid)),
+                                    },
+                                );
+                            }
+                        }
+                        continue;
+                    } else if let Some(id) = p0.strip_prefix('-') {
+                        if let Some(batch) = active_batches.remove(id) {
+                            match batch {
+                                ActiveBatch::Chathistory { target, end_of_history, items } => {
+                                    if !target.is_empty() {
+                                        let _ = event_tx.try_send(IrcEvent::HistoryBatch {
+                                            network: network.clone(),
+                                            target,
+                                            items,
+                                            end_of_history,
+                                        });
+                                    }
+                                }
+                                ActiveBatch::ChathistoryTargets { targets } => {
+                                    let _ = event_tx.try_send(IrcEvent::HistoryTargets {
+                                        network: network.clone(),
+                                        targets,
+                                    });
+                                }
+                                ActiveBatch::Multiline {
+                                    target, sender, sender_host, sender_address, timestamp,
+                                    msgid, reply_to, is_bot, is_oper, is_notice, lines, parent_batch,
+                                } => {
+                                    if !target.is_empty() && !lines.is_empty() {
+                                        let mut joined = String::new();
+                                        for (i, (part, concat)) in lines.into_iter().enumerate() {
+                                            if i > 0 && !concat {
+                                                joined.push('\n');
+                                            }
+                                            joined.push_str(&part);
+                                        }
+                                        let prefs = fish_prefs.lock().map(|p| p.clone()).unwrap_or_default();
+                                        let own = own_nick.lock().map(|n| n.clone()).unwrap_or_default();
+                                        let (display_text, is_encrypted, is_action) = if prefs.process_incoming && might_be_fish(&joined) {
+                                            let key = resolve_fish_key(&fish_keys, &fish_network, &config.network, &target, &sender, &own, chantypes.as_deref()).await;
+                                            reveal_fish_text(&joined, key.as_deref(), &prefs)
+                                        } else {
+                                            reveal_fish_text(&joined, None, &prefs)
+                                        };
+                                        if let Some(ActiveBatch::Chathistory { items, .. }) = parent_batch.as_ref().and_then(|pid| active_batches.get_mut(pid)) {
+                                            if items.len() < 2000 {
+                                                items.push(HistoryItem {
+                                                    sender, target, text: display_text, is_notice, is_action, is_encrypted,
+                                                    timestamp, sender_host, msgid, reply_to, is_bot, is_oper,
+                                                    reactions: BTreeMap::new(), redacted: false, redact_reason: None,
+                                                });
+                                            }
+                                        } else {
+                                            let own_echo = is_own_echo(cap_enabled.contains("echo-message"), &sender, &own);
+                                            if own_echo {
+                                                if let Some(id) = msgid {
+                                                    let _ = event_tx.try_send(IrcEvent::EchoMsgId {
+                                                        network: network.clone(), target, text: display_text, msgid: id, timestamp,
+                                                    });
+                                                }
+                                            } else {
+                                                if is_oper && !sender.is_empty() {
+                                                    let _ = event_tx.try_send(IrcEvent::UserOper {
+                                                        network: network.clone(), nick: sender.clone(), is_oper: true,
+                                                    });
+                                                }
+                                                let _ = event_tx.try_send(IrcEvent::Message {
+                                                    network: network.clone(), target, sender, text: display_text,
+                                                    spans: Vec::new(), is_notice, is_action, is_encrypted,
+                                                    timestamp, sender_host, sender_address, msgid, reply_to, is_bot,
+                                                });
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        continue;
+                    }
+                }
+            }
+            if let Some(ref bid) = batch_id {
+                if let Some(batch) = active_batches.get_mut(bid) {
+                    match batch {
+                        ActiveBatch::Multiline { sender, sender_host, sender_address, timestamp, msgid, reply_to, is_bot, is_oper, is_notice, lines, .. } => {
+                            if matches!(msg.command.as_str(), "PRIVMSG" | "NOTICE") && lines.len() < 200 {
+                                if sender.is_empty() {
+                                    *sender = msg.prefix.as_ref().map(|p| p.nick.clone()).unwrap_or_default();
+                                    *sender_host = msg.prefix.as_ref().and_then(|p| p.host.clone());
+                                    *sender_address = msg.prefix.as_ref().and_then(address_of);
+                                }
+                                if msgid.is_none() {
+                                    *msgid = msg.tags.get("msgid").filter(|s| !s.is_empty()).cloned();
+                                }
+                                if reply_to.is_none() {
+                                    *reply_to = msg.tags.get("+draft/reply").or_else(|| msg.tags.get("+reply")).filter(|s| !s.is_empty()).cloned();
+                                }
+                                if let Some(ts) = msg.tags.get("time").and_then(|t| parse_server_time(t)) {
+                                    *timestamp = ts;
+                                }
+                                *is_bot |= msg.tags.contains_key("bot");
+                                *is_oper |= msg.tags.contains_key("oper") || msg.tags.contains_key("draft/oper-tag");
+                                *is_notice |= msg.command == "NOTICE";
+                                let concat = msg.tags.contains_key("draft/multiline-concat") || msg.tags.contains_key("multiline-concat");
+                                lines.push((msg.params.get(1).cloned().unwrap_or_default(), concat));
+                            }
+                            continue;
+                        }
+                        ActiveBatch::ChathistoryTargets { targets } => {
+                            if msg.command == "CHATHISTORY" && targets.len() < 500 {
+                                // `CHATHISTORY [TARGETS] <target> [timestamp=]<ts>`
+                                let offset = usize::from(msg.params.first().is_some_and(|p| p.eq_ignore_ascii_case("TARGETS")));
+                                if let (Some(t), Some(raw_ts)) = (msg.params.get(offset), msg.params.get(offset + 1)) {
+                                    let ts = parse_server_time(raw_ts.strip_prefix("timestamp=").unwrap_or(raw_ts)).unwrap_or(0);
+                                    if !t.is_empty() {
+                                        targets.push((t.clone(), ts));
+                                    }
+                                }
+                            }
+                            continue;
+                        }
+                        ActiveBatch::Chathistory { target: batch_target, items, .. } => {
+                            let own = own_nick.lock().map(|n| n.clone()).unwrap_or_default();
+                            match msg.command.as_str() {
+                                "PRIVMSG" | "NOTICE" if items.len() < 2000 => {
+                                    if let Some(item) = decode_history_chat_line(
+                                        &msg, batch_target, &own, chantypes.as_deref(),
+                                        &fish_prefs, &fish_keys, &fish_network, &config.network,
+                                    ).await {
+                                        items.push(item);
+                                    }
+                                }
+                                "TAGMSG" => {
+                                    let sender = msg.prefix.as_ref().map(|p| p.nick.clone()).unwrap_or_default();
+                                    let reply_to = msg.tags.get("+draft/reply").or_else(|| msg.tags.get("+reply")).filter(|s| !s.is_empty());
+                                    if !sender.is_empty() {
+                                        if let (Some(emoji), Some(rid)) = (msg.tags.get("+react").or_else(|| msg.tags.get("+draft/react")), reply_to) {
+                                            if !emoji.is_empty() {
+                                                if let Some(item) = items.iter_mut().rev().find(|m| m.msgid.as_deref() == Some(rid.as_str())) {
+                                                    let users = item.reactions.entry(emoji.clone()).or_default();
+                                                    if !users.iter().any(|u| u.eq_ignore_ascii_case(&sender)) {
+                                                        users.push(sender);
+                                                    }
+                                                } else {
+                                                    let _ = event_tx.try_send(IrcEvent::Reaction {
+                                                        network: network.clone(),
+                                                        target: msg.params.first().cloned().unwrap_or_else(|| batch_target.clone()),
+                                                        nick: sender,
+                                                        emoji: emoji.clone(),
+                                                        reply_to: rid.clone(),
+                                                        timestamp: msg.tags.get("time").and_then(|t| parse_server_time(t)).unwrap_or_else(now_unix_ms),
+                                                    });
+                                                }
+                                            }
+                                        } else if let (Some(emoji), Some(rid)) = (msg.tags.get("+unreact").or_else(|| msg.tags.get("+draft/unreact")), reply_to) {
+                                            if !emoji.is_empty() {
+                                                if let Some(item) = items.iter_mut().rev().find(|m| m.msgid.as_deref() == Some(rid.as_str())) {
+                                                    if let Some(users) = item.reactions.get_mut(emoji) {
+                                                        users.retain(|u| !u.eq_ignore_ascii_case(&sender));
+                                                        if users.is_empty() { item.reactions.remove(emoji); }
+                                                    }
+                                                } else {
+                                                    let _ = event_tx.try_send(IrcEvent::ReactionRemove {
+                                                        network: network.clone(),
+                                                        target: msg.params.first().cloned().unwrap_or_else(|| batch_target.clone()),
+                                                        nick: sender,
+                                                        emoji: emoji.clone(),
+                                                        reply_to: rid.clone(),
+                                                    });
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                "REDACT" => {
+                                    if let (Some(t), Some(mid)) = (msg.params.first(), msg.params.get(1)) {
+                                        let reason = msg.params.get(2).filter(|s| !s.is_empty()).cloned();
+                                        if let Some(item) = items.iter_mut().rev().find(|m| m.msgid.as_deref() == Some(mid.as_str())) {
+                                            item.redacted = true;
+                                            item.redact_reason = reason;
+                                        } else {
+                                            let _ = event_tx.try_send(IrcEvent::Redacted {
+                                                network: network.clone(),
+                                                target: t.clone(),
+                                                msgid: mid.clone(),
+                                                sender: msg.prefix.as_ref().map(|p| p.nick.clone()).unwrap_or_default(),
+                                                reason,
+                                            });
+                                        }
+                                    }
+                                }
+                                "JOIN" | "PART" | "QUIT" | "TOPIC" | "MODE" | "NICK" if items.len() < 2000 => {
+                                    let nick = msg.prefix.as_ref().map(|p| p.nick.clone()).unwrap_or_default();
+                                    let ts = msg.tags.get("time").and_then(|t| parse_server_time(t)).unwrap_or_else(now_unix_ms);
+                                    let msgid = msg.tags.get("msgid").filter(|s| !s.is_empty()).cloned();
+                                    let text = match msg.command.as_str() {
+                                        "JOIN" => format!("* {nick} joined"),
+                                        "PART" => match msg.params.get(1).filter(|s| !s.is_empty()) {
+                                            Some(r) => format!("* {nick} left ({r})"),
+                                            None => format!("* {nick} left"),
+                                        },
+                                        "QUIT" => match msg.params.first().filter(|s| !s.is_empty()) {
+                                            Some(r) => format!("* {nick} quit ({r})"),
+                                            None => format!("* {nick} quit"),
+                                        },
+                                        "TOPIC" => format!("* {nick} changed topic: {}", msg.params.get(1).cloned().unwrap_or_default()),
+                                        "MODE" => format!("* {nick} sets mode {}", msg.params.iter().skip(1).cloned().collect::<Vec<_>>().join(" ")),
+                                        "NICK" => format!("* {nick} is now known as {}", msg.params.first().cloned().unwrap_or_default()),
+                                        _ => String::new(),
+                                    };
+                                    if !text.is_empty() {
+                                        items.push(HistoryItem {
+                                            sender: "*".into(), target: batch_target.clone(), text,
+                                            is_notice: true, is_action: false, is_encrypted: false,
+                                            timestamp: ts, sender_host: None, msgid, reply_to: None,
+                                            is_bot: false, is_oper: false,
+                                            reactions: BTreeMap::new(), redacted: false, redact_reason: None,
+                                        });
+                                    }
+                                }
+                                _ => {}
+                            }
+                            continue;
+                        }
+                    }
+                }
+            }
             match msg.command.as_str() {
-                "METADATA" | "761" if avatar_subscribed => {
-                    if let Some(event) = avatar_event(&network, &msg) {
+                "METADATA" | "761" | "766" if avatar_subscribed => {
+                    for event in metadata_events(&network, &msg) {
+                        let _ = event_tx.try_send(event);
+                    }
+                }
+                "760" => {
+                    for event in metadata_events(&network, &msg) {
                         let _ = event_tx.try_send(event);
                     }
                 }
@@ -1500,6 +1772,17 @@ async fn run_client_loops<R, W>(
                     match sub.as_str() {
                         "LS" | "NEW" => {
                             cap_offered.extend(names.iter().cloned());
+                            for tok in list.split_whitespace() {
+                                if let Some((name, val)) = tok.split_once('=') {
+                                    if name.starts_with("draft/metadata") {
+                                        for kv in val.split(',') {
+                                            if let Some(n) = kv.strip_prefix("max-subs=").and_then(|s| s.parse::<usize>().ok()) {
+                                                metadata_max_subs = Some(n);
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                             let more = sub == "LS" && msg.params.len() >= 4 && msg.params[2] == "*";
                             if !more {
                                 let request = capabilities_to_request(&cap_offered, &cap_enabled, want_sasl);
@@ -1617,17 +1900,45 @@ async fn run_client_loops<R, W>(
                 }
                 "AWAY" | "ACCOUNT" | "CHGHOST" | "SETNAME" | "INVITE" => {
                     // IRCv3 notifications about other users (away-notify, account-notify, chghost,
-                    // setname, invite-notify), shown in the status window.
+                    // setname, invite-notify), shown in the status window and synced to user state.
                     let who = msg.prefix.as_ref().map(|p| p.nick.clone()).unwrap_or_else(|| "*".into());
-                    if msg.command == "CHGHOST" {
-                        if let (Some(user), Some(host)) = (msg.params.first(), msg.params.get(1)) {
-                            let _ = event_tx.try_send(IrcEvent::ChgHost {
+                    match msg.command.as_str() {
+                        "CHGHOST" => {
+                            if let (Some(user), Some(host)) = (msg.params.first(), msg.params.get(1)) {
+                                let _ = event_tx.try_send(IrcEvent::ChgHost {
+                                    network: network.clone(),
+                                    nick: who.clone(),
+                                    user: user.clone(),
+                                    host: host.clone(),
+                                });
+                            }
+                        }
+                        "AWAY" => {
+                            let away = msg.params.first().filter(|s| !s.is_empty()).cloned();
+                            let _ = event_tx.try_send(IrcEvent::UserAway {
                                 network: network.clone(),
                                 nick: who.clone(),
-                                user: user.clone(),
-                                host: host.clone(),
+                                away,
                             });
                         }
+                        "ACCOUNT" => {
+                            let account = msg.params.first().filter(|s| !s.is_empty() && *s != "*").cloned();
+                            let _ = event_tx.try_send(IrcEvent::UserAccount {
+                                network: network.clone(),
+                                nick: who.clone(),
+                                account,
+                            });
+                        }
+                        "SETNAME" => {
+                            if let Some(realname) = msg.params.first() {
+                                let _ = event_tx.try_send(IrcEvent::UserRealname {
+                                    network: network.clone(),
+                                    nick: who.clone(),
+                                    realname: realname.clone(),
+                                });
+                            }
+                        }
+                        _ => {}
                     }
                     let text = capability_notice(&msg.command, &who, &msg.params);
                     let _ = event_tx.try_send(status_notice(&network, text));
@@ -1797,106 +2108,59 @@ async fn run_client_loops<R, W>(
                     });
                 }
                 "PRIVMSG" | "NOTICE" => {
-                    if let Some(target) = msg.params.first() {
-                        let text = msg.params.get(1).cloned().unwrap_or_default();
-                        let sender = msg
-                            .prefix
-                            .as_ref()
-                            .map(|p| p.nick.clone())
-                            .unwrap_or_default();
-                        let sender_host = msg.prefix.as_ref().and_then(|p| p.host.clone());
-                        let sender_address = msg.prefix.as_ref().and_then(address_of);
-                        let is_notice = msg.command == "NOTICE";
-
-                        let prefs = fish_prefs.lock().map(|p| p.clone()).unwrap_or_default();
-                        // Only a line that may be encrypted needs the keys; plain text takes no lock.
-                        let key_owned = if prefs.process_incoming && might_be_fish(&text) {
-                            let keys = fish_keys.lock().await;
-                            let own = own_nick.lock().map(|n| n.clone()).unwrap_or_default();
-                            let clean_target = crate::text::strip_status_prefix(target, chantypes.as_deref());
-                            let key_target = if is_channel_name_with(clean_target, chantypes.as_deref()) {
-                                clean_target.to_lowercase()
-                            } else if sender.eq_ignore_ascii_case(&own) {
-                                // Our own private message, echoed back: its key is the one for the
-                                // person we wrote to, not for ourselves.
-                                target.to_lowercase()
-                            } else {
-                                sender.to_lowercase()
-                            };
-                            let active_fish_network = fish_network.lock().await.clone();
-                            find_fish_key(&keys, &config.network, &active_fish_network, &key_target).cloned()
-                        } else {
-                            None
-                        };
-                        let (display_text, is_encrypted, is_action) = reveal_fish_text(&text, key_owned.as_deref(), &prefs);
-
-                        let spans = Vec::new();
-
-                        let now = std::time::SystemTime::now()
-                            .duration_since(std::time::UNIX_EPOCH)
-                            .unwrap_or_default()
-                            .as_millis() as u64;
-
-                        // server-time: the server's time of the message when it sent one.
-                        let now = msg.tags.get("time").and_then(|t| parse_server_time(t)).unwrap_or(now);
-                        let msgid = msg.tags.get("msgid").filter(|s| !s.is_empty()).cloned();
-                        let reply_to = msg
-                            .tags
-                            .get("+draft/reply")
-                            .or_else(|| msg.tags.get("+reply"))
-                            .filter(|s| !s.is_empty())
-                            .cloned();
-                        let is_bot = msg.tags.contains_key("bot");
-                        // echo-message: our own line comes back from the server. It is already in the
-                        // chat from the send, so it is not added a second time — only its msgid is attached.
-                        let own_echo = {
-                            let own = own_nick.lock().map(|n| n.clone()).unwrap_or_default();
-                            is_own_echo(cap_enabled.contains("echo-message"), &sender, &own)
-                        };
+                    if let Some(raw_target) = msg.params.first() {
+                        let own = own_nick.lock().map(|n| n.clone()).unwrap_or_default();
+                        let decoded = decode_live_chat_line(
+                            &msg, raw_target, &own, chantypes.as_deref(),
+                            &fish_prefs, &fish_keys, &fish_network, &config.network,
+                        ).await;
+                        let own_echo = is_own_echo(cap_enabled.contains("echo-message"), &decoded.sender, &own);
                         if own_echo {
-                            if let Some(msgid) = msgid {
+                            if let Some(msgid) = decoded.msgid {
                                 let _ = event_tx.try_send(IrcEvent::EchoMsgId {
                                     network: network.clone(),
-                                    target: target.clone(),
-                                    text: display_text,
+                                    target: decoded.target,
+                                    text: decoded.text,
                                     msgid,
-                                    timestamp: now,
+                                    timestamp: decoded.timestamp,
                                 });
                             }
                         } else {
+                            if decoded.is_oper && !decoded.sender.is_empty() {
+                                let _ = event_tx.try_send(IrcEvent::UserOper {
+                                    network: network.clone(),
+                                    nick: decoded.sender.clone(),
+                                    is_oper: true,
+                                });
+                            }
                             let _ = event_tx.try_send(IrcEvent::Message {
                                 network: network.clone(),
-                                target: target.clone(),
-                                sender,
-                                text: display_text,
-                                spans,
-                                is_notice,
-                                is_action,
-                                is_encrypted,
-                                timestamp: now,
-                                sender_host,
-                                sender_address,
-                                msgid,
-                                reply_to,
-                                is_bot,
+                                target: decoded.target,
+                                sender: decoded.sender,
+                                text: decoded.text,
+                                spans: Vec::new(),
+                                is_notice: decoded.is_notice,
+                                is_action: decoded.is_action,
+                                is_encrypted: decoded.is_encrypted,
+                                timestamp: decoded.timestamp,
+                                sender_host: decoded.sender_host,
+                                sender_address: decoded.sender_address,
+                                msgid: decoded.msgid,
+                                reply_to: decoded.reply_to,
+                                is_bot: decoded.is_bot,
                             });
                         }
                     }
                 }
                 "TAGMSG" => {
-                    if let Some(target) = msg.params.first() {
+                    if let Some(raw_target) = msg.params.first() {
                         let sender = msg.prefix.as_ref().map(|p| p.nick.clone()).unwrap_or_default();
                         if !sender.is_empty() {
-                            let own_echo = {
-                                let own = own_nick.lock().map(|n| n.clone()).unwrap_or_default();
-                                is_own_echo(cap_enabled.contains("echo-message"), &sender, &own)
-                            };
+                            let own = own_nick.lock().map(|n| n.clone()).unwrap_or_default();
+                            let own_echo = is_own_echo(cap_enabled.contains("echo-message"), &sender, &own);
                             if !own_echo {
-                                let now = std::time::SystemTime::now()
-                                    .duration_since(std::time::UNIX_EPOCH)
-                                    .unwrap_or_default()
-                                    .as_millis() as u64;
-                                let now = msg.tags.get("time").and_then(|t| parse_server_time(t)).unwrap_or(now);
+                                let target = resolve_context_target(raw_target, &own, false, &msg, chantypes.as_deref());
+                                let now = msg.tags.get("time").and_then(|t| parse_server_time(t)).unwrap_or_else(now_unix_ms);
                                 if let Some(status) = msg
                                     .tags
                                     .get("+typing")
@@ -1910,24 +2174,109 @@ async fn run_client_loops<R, W>(
                                         timestamp: now,
                                     });
                                 }
-                                if let (Some(emoji), Some(reply_to)) = (
+                                let reply_to = msg.tags.get("+draft/reply").or_else(|| msg.tags.get("+reply")).filter(|s| !s.is_empty());
+                                if let (Some(emoji), Some(rid)) = (
                                     msg.tags.get("+react").or_else(|| msg.tags.get("+draft/react")),
-                                    msg.tags.get("+draft/reply").or_else(|| msg.tags.get("+reply")),
+                                    reply_to,
                                 ) {
-                                    if !emoji.is_empty() && !reply_to.is_empty() {
+                                    if !emoji.is_empty() {
                                         let _ = event_tx.try_send(IrcEvent::Reaction {
                                             network: network.clone(),
                                             target: target.clone(),
+                                            nick: sender.clone(),
+                                            emoji: emoji.clone(),
+                                            reply_to: rid.clone(),
+                                            timestamp: now,
+                                        });
+                                    }
+                                }
+                                if let (Some(emoji), Some(rid)) = (
+                                    msg.tags.get("+unreact").or_else(|| msg.tags.get("+draft/unreact")),
+                                    reply_to,
+                                ) {
+                                    if !emoji.is_empty() {
+                                        let _ = event_tx.try_send(IrcEvent::ReactionRemove {
+                                            network: network.clone(),
+                                            target,
                                             nick: sender,
                                             emoji: emoji.clone(),
-                                            reply_to: reply_to.clone(),
-                                            timestamp: now,
+                                            reply_to: rid.clone(),
                                         });
                                     }
                                 }
                             }
                         }
                     }
+                }
+                "REDACT" => {
+                    if let (Some(target), Some(msgid)) = (msg.params.first(), msg.params.get(1)) {
+                        let sender = msg.prefix.as_ref().map(|p| p.nick.clone()).unwrap_or_default();
+                        let reason = msg.params.get(2).filter(|s| !s.is_empty()).cloned();
+                        let _ = event_tx.try_send(IrcEvent::Redacted {
+                            network: network.clone(),
+                            target: target.clone(),
+                            msgid: msgid.clone(),
+                            sender,
+                            reason,
+                        });
+                    }
+                }
+                "MARKREAD" => {
+                    if let Some(target) = msg.params.first() {
+                        let ts = msg
+                            .params
+                            .get(1)
+                            .and_then(|v| v.strip_prefix("timestamp="))
+                            .and_then(parse_server_time)
+                            .unwrap_or(0);
+                        let _ = event_tx.try_send(IrcEvent::ReadMarker {
+                            network: network.clone(),
+                            target: target.clone(),
+                            timestamp: ts,
+                        });
+                    }
+                }
+                "RENAME" => {
+                    if let (Some(old_name), Some(new_name)) = (msg.params.first(), msg.params.get(1)) {
+                        let _ = event_tx.try_send(IrcEvent::ChannelRename {
+                            network: network.clone(),
+                            old_name: old_name.clone(),
+                            new_name: new_name.clone(),
+                            by: msg.prefix.as_ref().map(|p| p.nick.clone()),
+                            reason: msg.params.get(2).filter(|s| !s.is_empty()).cloned(),
+                        });
+                    }
+                }
+                "BOUNCER" => {
+                    if msg.params.first().is_some_and(|p| p.eq_ignore_ascii_case("NETWORK")) {
+                        if let Some(netid) = msg.params.get(1) {
+                            let raw_attrs = msg.params.get(2).map(|s| s.as_str()).unwrap_or("");
+                            let removed = raw_attrs == "*";
+                            let attrs = if removed { BTreeMap::new() } else { parse_bouncer_attrs(raw_attrs) };
+                            let _ = event_tx.try_send(IrcEvent::BouncerNetwork {
+                                network: network.clone(),
+                                netid: netid.clone(),
+                                removed,
+                                attrs,
+                            });
+                        }
+                    }
+                }
+                "REGISTER" | "VERIFY" => {
+                    let status = msg.params.first().cloned().unwrap_or_default();
+                    let account = msg.params.get(1).cloned().unwrap_or_default();
+                    let message = msg.params.last().cloned().unwrap_or_default();
+                    let _ = event_tx.try_send(IrcEvent::RegisterResult {
+                        network: network.clone(),
+                        command: msg.command.clone(),
+                        status: status.clone(),
+                        account: account.clone(),
+                        message: message.clone(),
+                    });
+                    let _ = event_tx.try_send(status_notice(
+                        &network,
+                        format!("[{}] {} {}: {}", msg.command, status, account, message),
+                    ));
                 }
                 "730" => {
                     // RPL_MONONLINE: <client> :target1[,target2...]
@@ -2006,10 +2355,24 @@ async fn run_client_loops<R, W>(
                         let _ = event_tx.try_send(IrcEvent::Join {
                             network: network.clone(),
                             channel: chan.clone(),
-                            nick,
+                            nick: nick.clone(),
                             host,
                             address,
                         });
+                        if let Some(acct) = msg.params.get(1).filter(|s| !s.is_empty() && *s != "*") {
+                            let _ = event_tx.try_send(IrcEvent::UserAccount {
+                                network: network.clone(),
+                                nick: nick.clone(),
+                                account: Some(acct.clone()),
+                            });
+                        }
+                        if let Some(realname) = msg.params.get(2).filter(|s| !s.is_empty()) {
+                            let _ = event_tx.try_send(IrcEvent::UserRealname {
+                                network: network.clone(),
+                                nick,
+                                realname: realname.clone(),
+                            });
+                        }
                     }
                 }
                 "KICK" => {
@@ -2174,7 +2537,8 @@ async fn run_client_loops<R, W>(
                 let ready = registered && (cap_enabled.contains("draft/metadata")
                     || (cap_enabled.contains("draft/metadata-2") && cap_enabled.contains("batch")));
                 if ready && !avatar_subscribed {
-                    avatar_subscribed = writer_tx.try_send("METADATA * SUB avatar\r\n".into()).is_ok();
+                    let sub_line = metadata_subscribe_line(metadata_max_subs);
+                    avatar_subscribed = writer_tx.try_send(sub_line).is_ok();
                 } else if !ready {
                     avatar_subscribed = false;
                 }
@@ -2227,7 +2591,7 @@ mod tests {
         assert!(!super::is_quit_line(""));
     }
 
-    fn local_client(port: u16) -> (IrcClient, mpsc::Receiver<IrcEvent>) {
+    pub(super) fn local_client(port: u16) -> (IrcClient, mpsc::Receiver<IrcEvent>) {
         let (tx, rx) = mpsc::channel(256);
         let config = ConnectConfig {
             network: "test".into(),
@@ -2464,7 +2828,7 @@ mod tests {
                 } else if line == "CAP END" {
                     write.write_all(b":s 001 tester :Hi\r\n:s METADATA Alice avatar * :https://example.org/a\r\nPING :end\r\n").await.unwrap();
                 } else if line.starts_with("METADATA") {
-                    assert_eq!(line, "METADATA * SUB avatar");
+                    assert!(line.starts_with("METADATA * SUB avatar"));
                     assert!(!subscribed);
                     subscribed = true;
                     if ponged {
@@ -2877,6 +3241,196 @@ fn status_notice(network: &str, text: String) -> IrcEvent {
     }
 }
 
+fn now_unix_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
+}
+
+enum ActiveBatch {
+    Chathistory {
+        target: String,
+        end_of_history: bool,
+        items: Vec<HistoryItem>,
+    },
+    ChathistoryTargets {
+        targets: Vec<(String, u64)>,
+    },
+    Multiline {
+        target: String,
+        sender: String,
+        sender_host: Option<String>,
+        sender_address: Option<String>,
+        timestamp: u64,
+        msgid: Option<String>,
+        reply_to: Option<String>,
+        is_bot: bool,
+        is_oper: bool,
+        is_notice: bool,
+        lines: Vec<(String, bool)>,
+        parent_batch: Option<String>,
+    },
+}
+
+struct DecodedChatLine {
+    target: String,
+    sender: String,
+    text: String,
+    is_notice: bool,
+    is_action: bool,
+    is_encrypted: bool,
+    timestamp: u64,
+    sender_host: Option<String>,
+    sender_address: Option<String>,
+    msgid: Option<String>,
+    reply_to: Option<String>,
+    is_bot: bool,
+    is_oper: bool,
+}
+
+async fn resolve_fish_key(
+    fish_keys: &Arc<Mutex<HashMap<String, String>>>,
+    fish_network: &Arc<Mutex<String>>,
+    config_network: &str,
+    target: &str,
+    sender: &str,
+    own: &str,
+    chantypes: Option<&str>,
+) -> Option<String> {
+    let keys = fish_keys.lock().await;
+    let clean_target = crate::text::strip_status_prefix(target, chantypes);
+    let key_target = if is_channel_name_with(clean_target, chantypes) {
+        clean_target.to_lowercase()
+    } else if sender.eq_ignore_ascii_case(own) {
+        target.to_lowercase()
+    } else {
+        sender.to_lowercase()
+    };
+    let active_fish_network = fish_network.lock().await.clone();
+    find_fish_key(&keys, config_network, &active_fish_network, &key_target).cloned()
+}
+
+fn resolve_context_target(
+    raw_target: &str,
+    own: &str,
+    is_notice: bool,
+    msg: &IrcMessage,
+    chantypes: Option<&str>,
+) -> String {
+    if is_notice || raw_target.eq_ignore_ascii_case(own) {
+        if let Some(ctx) = msg
+            .tags
+            .get("+channel-context")
+            .or_else(|| msg.tags.get("+draft/channel-context"))
+            .filter(|c| is_channel_name_with(crate::text::strip_status_prefix(c, chantypes), chantypes))
+        {
+            if is_notice || !raw_target.eq_ignore_ascii_case(ctx) {
+                return ctx.clone();
+            }
+        }
+    }
+    raw_target.to_string()
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn decode_live_chat_line(
+    msg: &IrcMessage,
+    raw_target: &str,
+    own: &str,
+    chantypes: Option<&str>,
+    fish_prefs: &Arc<std::sync::Mutex<FishPrefs>>,
+    fish_keys: &Arc<Mutex<HashMap<String, String>>>,
+    fish_network: &Arc<Mutex<String>>,
+    config_network: &str,
+) -> DecodedChatLine {
+    let is_notice = msg.command == "NOTICE";
+    let target = resolve_context_target(raw_target, own, is_notice, msg, chantypes);
+    let text = msg.params.get(1).cloned().unwrap_or_default();
+    let sender = msg.prefix.as_ref().map(|p| p.nick.clone()).unwrap_or_default();
+    let sender_host = msg.prefix.as_ref().and_then(|p| p.host.clone());
+    let sender_address = msg.prefix.as_ref().and_then(address_of);
+
+    let prefs = fish_prefs.lock().map(|p| p.clone()).unwrap_or_default();
+    let key_owned = if prefs.process_incoming && might_be_fish(&text) {
+        resolve_fish_key(fish_keys, fish_network, config_network, &target, &sender, own, chantypes).await
+    } else {
+        None
+    };
+    let (display_text, is_encrypted, is_action) = reveal_fish_text(&text, key_owned.as_deref(), &prefs);
+    let timestamp = msg.tags.get("time").and_then(|t| parse_server_time(t)).unwrap_or_else(now_unix_ms);
+    let msgid = msg.tags.get("msgid").filter(|s| !s.is_empty()).cloned();
+    let reply_to = msg.tags.get("+draft/reply").or_else(|| msg.tags.get("+reply")).filter(|s| !s.is_empty()).cloned();
+    let is_bot = msg.tags.contains_key("bot");
+    let is_oper = msg.tags.contains_key("oper") || msg.tags.contains_key("draft/oper-tag");
+
+    DecodedChatLine {
+        target, sender, text: display_text, is_notice, is_action, is_encrypted,
+        timestamp, sender_host, sender_address, msgid, reply_to, is_bot, is_oper,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn decode_history_chat_line(
+    msg: &IrcMessage,
+    batch_target: &str,
+    own: &str,
+    chantypes: Option<&str>,
+    fish_prefs: &Arc<std::sync::Mutex<FishPrefs>>,
+    fish_keys: &Arc<Mutex<HashMap<String, String>>>,
+    fish_network: &Arc<Mutex<String>>,
+    config_network: &str,
+) -> Option<HistoryItem> {
+    let raw_target = msg.params.first().map(|s| s.as_str()).unwrap_or(batch_target);
+    let d = decode_live_chat_line(
+        msg, raw_target, own, chantypes, fish_prefs, fish_keys, fish_network, config_network,
+    ).await;
+    Some(HistoryItem {
+        sender: d.sender,
+        target: if batch_target.is_empty() { d.target } else { batch_target.to_string() },
+        text: d.text,
+        is_notice: d.is_notice,
+        is_action: d.is_action,
+        is_encrypted: d.is_encrypted,
+        timestamp: d.timestamp,
+        sender_host: d.sender_host,
+        msgid: d.msgid,
+        reply_to: d.reply_to,
+        is_bot: d.is_bot,
+        is_oper: d.is_oper,
+        reactions: BTreeMap::new(),
+        redacted: false,
+        redact_reason: None,
+    })
+}
+
+fn parse_bouncer_attrs(raw: &str) -> BTreeMap<String, String> {
+    let mut out = BTreeMap::new();
+    for pair in raw.split(';') {
+        if pair.is_empty() { continue; }
+        let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
+        if !k.is_empty() {
+            out.insert(k.to_string(), crate::protocol::message::unescape_tag_value(v));
+        }
+    }
+    out
+}
+
+const METADATA_KEYS: &[&str] = &[
+    "avatar", "display-name", "color", "status", "pronouns", "bot", "homepage",
+];
+
+fn metadata_subscribe_line(max_subs: Option<usize>) -> String {
+    let limit = max_subs.unwrap_or(METADATA_KEYS.len()).clamp(1, METADATA_KEYS.len());
+    let keys = METADATA_KEYS[..limit].join(" ");
+    format!("METADATA * SUB {keys}\r\n")
+}
+
+fn is_supported_metadata_key(key: &str) -> bool {
+    METADATA_KEYS.iter().any(|k| key.eq_ignore_ascii_case(k))
+}
+
+#[cfg(test)]
 fn avatar_event(network: &str, msg: &IrcMessage) -> Option<IrcEvent> {
     let fields = msg.params.get(usize::from(msg.command == "761")..)?;
     let [nick, key, visibility, ..] = fields else { return None };
@@ -2887,6 +3441,49 @@ fn avatar_event(network: &str, msg: &IrcMessage) -> Option<IrcEvent> {
     let value = fields.get(3).filter(|v| !v.is_empty());
     if value.is_some_and(|v| v.len() > 350) { return None; }
     Some(IrcEvent::Avatar { network: network.into(), nick: nick.clone(), value: value.cloned() })
+}
+
+fn metadata_events(network: &str, msg: &IrcMessage) -> Vec<IrcEvent> {
+    let mut out = Vec::new();
+    if msg.command == "766" {
+        // RPL_KEYNOTSET: <client> <target> <key> :Key not set
+        let Some(target) = msg.params.get(1).filter(|t| !t.is_empty() && t.len() <= 128) else { return out; };
+        let Some(key) = msg.params.get(2).filter(|k| is_supported_metadata_key(k)) else { return out; };
+        let norm_key = key.to_ascii_lowercase();
+        out.push(IrcEvent::Metadata {
+            network: network.into(),
+            target: target.clone(),
+            key: norm_key.clone(),
+            value: None,
+        });
+        if norm_key == "avatar" && !target.starts_with(['#', '&', '+', '!', '*', '$']) {
+            out.push(IrcEvent::Avatar { network: network.into(), nick: target.clone(), value: None });
+        }
+        return out;
+    }
+    let has_client_prefix = matches!(msg.command.as_str(), "760" | "761");
+    let Some(fields) = msg.params.get(usize::from(has_client_prefix)..) else { return out; };
+    let [target, key, visibility, ..] = fields else { return out; };
+    if visibility != "*" || fields.len() > 4 || target.is_empty() || target.len() > 128 || !is_supported_metadata_key(key) {
+        return out;
+    }
+    let norm_key = key.to_ascii_lowercase();
+    let max_len = if norm_key == "avatar" || norm_key == "homepage" { 350 } else { 256 };
+    let value = fields
+        .get(3)
+        .filter(|v| !v.is_empty())
+        .map(|v| v.chars().filter(|c| !matches!(c, '\r' | '\n' | '\0')).collect::<String>())
+        .filter(|v| !v.is_empty() && v.len() <= max_len);
+    out.push(IrcEvent::Metadata {
+        network: network.into(),
+        target: target.clone(),
+        key: norm_key.clone(),
+        value: value.clone(),
+    });
+    if norm_key == "avatar" && !target.starts_with(['#', '&', '+', '!', '*', '$']) {
+        out.push(IrcEvent::Avatar { network: network.into(), nick: target.clone(), value });
+    }
+    out
 }
 
 /// Capabilities this client asks for when the server offers them.
@@ -2909,10 +3506,18 @@ const WANTED_CAPS: &[&str] = &[
     "labeled-response",
     "draft/chathistory",
     "chathistory",
+    "draft/event-playback",
     "extended-monitor",
     "standard-replies",
     "draft/multiline",
     "multiline",
+    "draft/message-redaction",
+    "draft/read-marker",
+    "draft/channel-rename",
+    "draft/pre-away",
+    "draft/account-registration",
+    "soju.im/bouncer-networks",
+    "soju.im/bouncer-networks-notify",
     "UTF8ONLY",
 ];
 
@@ -3289,6 +3894,70 @@ mod fingerprint_tests {
         assert_eq!(super::parse_server_time("2026-11-22T10:00:00.1€Z"), None);
         assert_eq!(super::parse_server_time("99999999999999999-01-01T00:00:00Z"), None);
         assert_eq!(super::parse_server_time("2026-11-22T10:00:00.25Z"), Some(1_795_341_600_250));
+    }
+
+    #[tokio::test]
+    async fn ircv3_batch_chathistory_multiline_redact_markread_metadata_rename_bouncer() {
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+        use std::time::Duration;
+        use crate::connection::event::IrcEvent;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let (mut client, mut rx) = super::tests::local_client(listener.local_addr().unwrap().port());
+        client.connect().await.unwrap();
+        let (socket, _) = listener.accept().await.unwrap();
+        let (read, mut write) = socket.into_split();
+        let mut lines = BufReader::new(read).lines();
+
+        let caps = "batch draft/chathistory draft/event-playback draft/message-redaction draft/read-marker draft/channel-rename draft/multiline draft/metadata-2=max-subs=5 soju.im/bouncer-networks";
+        write.write_all(format!(":s CAP * LS :{caps}\r\n").as_bytes()).await.unwrap();
+        loop {
+            let line = tokio::time::timeout(Duration::from_secs(5), lines.next_line()).await.unwrap().unwrap().unwrap();
+            if line.starts_with("CAP REQ ") {
+                let ack = line.replace("CAP REQ", ":s CAP * ACK");
+                write.write_all(format!("{ack}\r\n").as_bytes()).await.unwrap();
+            } else if line == "CAP END" {
+                break;
+            }
+        }
+        write.write_all(concat!(
+            ":s 001 tester :Welcome\r\n",
+            ":s METADATA Alice display-name * :Alice W.\r\n",
+            ":s 766 me Alice color :Key not set\r\n",
+            "@draft/chathistory-end :s BATCH +ch1 chathistory #room\r\n",
+            "@batch=ch1;msgid=m1;time=2026-01-01T00:00:01.000Z :Alice!u@h PRIVMSG #room :hello\r\n",
+            "@batch=ch1;msgid=m2;time=2026-01-01T00:00:02.000Z;+draft/reply=m1;+react=🔥 :Bob!u@h TAGMSG #room\r\n",
+            "@batch=ch1 :s BATCH +ml1 draft/multiline #room\r\n",
+            "@batch=ml1;msgid=m3;time=2026-01-01T00:00:03.000Z :Alice!u@h PRIVMSG #room :partA\r\n",
+            "@batch=ml1;draft/multiline-concat :Alice!u@h PRIVMSG #room :partB\r\n",
+            "@batch=ml1 :Alice!u@h PRIVMSG #room :line2\r\n",
+            ":s BATCH -ml1\r\n",
+            "@batch=ch1 :Bob!u@h REDACT #room m1 :typo\r\n",
+            ":s BATCH -ch1\r\n",
+            ":Alice!u@h REDACT #room m3 :oops\r\n",
+            ":s MARKREAD #room timestamp=2026-01-01T00:00:05.000Z\r\n",
+            ":Alice!u@h RENAME #room #newroom :moved\r\n",
+            ":s BOUNCER NETWORK 42 name=OFTC;host=irc.oftc.net;state=connected\r\n",
+            "PING :done\r\n",
+        ).as_bytes()).await.unwrap();
+
+        loop {
+            let line = tokio::time::timeout(Duration::from_secs(5), lines.next_line()).await.unwrap().unwrap().unwrap();
+            if line.starts_with("PONG") {
+                break;
+            }
+        }
+
+        let mut events = Vec::new();
+        while let Ok(ev) = rx.try_recv() {
+            events.push(ev);
+        }
+        assert!(events.iter().any(|e| matches!(e, IrcEvent::Metadata { target, key, value: Some(v), .. } if target == "Alice" && key == "display-name" && v == "Alice W.")));
+        assert!(events.iter().any(|e| matches!(e, IrcEvent::Metadata { target, key, value: None, .. } if target == "Alice" && key == "color")));
+        assert!(events.iter().any(|e| matches!(e, IrcEvent::HistoryBatch { target, end_of_history: true, items, .. } if target == "#room" && items.len() == 2 && items[0].redacted && items[0].redact_reason.as_deref() == Some("typo") && items[0].reactions.contains_key("🔥") && items[1].text == "partApartB\nline2")));
+        assert!(events.iter().any(|e| matches!(e, IrcEvent::Redacted { target, msgid, reason: Some(r), .. } if target == "#room" && msgid == "m3" && r == "oops")));
+        assert!(events.iter().any(|e| matches!(e, IrcEvent::ReadMarker { target, timestamp, .. } if target == "#room" && *timestamp > 0)));
+        assert!(events.iter().any(|e| matches!(e, IrcEvent::ChannelRename { old_name, new_name, .. } if old_name == "#room" && new_name == "#newroom")));
+        assert!(events.iter().any(|e| matches!(e, IrcEvent::BouncerNetwork { netid, removed: false, attrs, .. } if netid == "42" && attrs.get("name").map(String::as_str) == Some("OFTC"))));
     }
 }
 

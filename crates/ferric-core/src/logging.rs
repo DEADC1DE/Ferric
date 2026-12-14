@@ -20,6 +20,14 @@ const MAX_NAME_LEN: usize = 64;
 /// The most of a log file that `read_tail` reads, counted from its end.
 const READ_TAIL_BYTES: u64 = 4 * 1024 * 1024;
 
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct LoggedSearchHit {
+    pub network: String,
+    pub target: String,
+    pub secs: u64,
+    pub text: String,
+}
+
 /// One line read back from a log file. `secs` is the Unix time in whole seconds (UTC) it was
 /// written, `text` the part after the time stamp.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -145,6 +153,88 @@ impl ChatLog {
         }
         Ok(out.into())
     }
+
+    /// Searches across saved `.log` files on disk, returning up to `limit` newest matches.
+    pub fn search_logs(
+        &self,
+        query: &str,
+        network_filter: Option<&str>,
+        target_filter: Option<&str>,
+        limit: usize,
+    ) -> io::Result<Vec<LoggedSearchHit>> {
+        let q = query.trim().to_ascii_lowercase();
+        let cap = limit.clamp(1, 200);
+        let mut hits: Vec<LoggedSearchHit> = Vec::new();
+        let Ok(nets) = fs::read_dir(&self.base_dir) else {
+            return Ok(hits);
+        };
+        for net_entry in nets.flatten() {
+            if !net_entry.file_type().map(|t| t.is_dir()).unwrap_or(false) {
+                continue;
+            }
+            let net_name = net_entry.file_name().to_string_lossy().to_string();
+            if let Some(nf) = network_filter.filter(|s| !s.is_empty()) {
+                if !net_name.eq_ignore_ascii_case(nf) {
+                    continue;
+                }
+            }
+            let Ok(files) = fs::read_dir(net_entry.path()) else {
+                continue;
+            };
+            for file_entry in files.flatten() {
+                if !file_entry.file_type().map(|t| t.is_file()).unwrap_or(false) {
+                    continue;
+                }
+                let fname = file_entry.file_name().to_string_lossy().to_string();
+                let Some(stem) = fname.strip_suffix(".log") else { continue };
+                if stem.ends_with(".1") {
+                    continue;
+                }
+                let target = stem.to_string();
+                if let Some(tf) = target_filter.filter(|s| !s.is_empty()) {
+                    if !target.eq_ignore_ascii_case(tf) {
+                        continue;
+                    }
+                }
+                let Ok(mut f) = File::open(file_entry.path()) else {
+                    continue;
+                };
+                let len = f.metadata().map(|m| m.len()).unwrap_or(0);
+                let start = len.saturating_sub(READ_TAIL_BYTES);
+                if f.seek(SeekFrom::Start(start)).is_err() {
+                    continue;
+                }
+                let mut bytes = Vec::new();
+                if f.read_to_end(&mut bytes).is_err() {
+                    continue;
+                }
+                let text = String::from_utf8_lossy(&bytes);
+                let mut lines = text.lines();
+                if start > 0 {
+                    lines.next();
+                }
+                for line in lines {
+                    let Some((secs, rest)) = parse_line_time(line) else {
+                        continue;
+                    };
+                    if q.is_empty() || rest.to_ascii_lowercase().contains(&q) {
+                        hits.push(LoggedSearchHit {
+                            network: net_name.clone(),
+                            target: target.clone(),
+                            secs,
+                            text: rest.to_string(),
+                        });
+                        if hits.len() >= cap * 4 {
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        hits.sort_by(|a, b| b.secs.cmp(&a.secs));
+        hits.truncate(cap);
+        Ok(hits)
+    }
 }
 
 /// Splits a line as `append` writes it, "YYYY-MM-DD HH:MM:SS text", into Unix seconds and `text`.
@@ -213,6 +303,21 @@ pub fn timestamp_utc(t: SystemTime) -> String {
     let (y, m, d) = civil_from_days(days);
     format!(
         "{y:04}-{m:02}-{d:02} {:02}:{:02}:{:02}",
+        rem / 3600,
+        (rem % 3600) / 60,
+        rem % 60
+    )
+}
+
+/// "YYYY-MM-DDThh:mm:ss.sssZ" UTC ISO-8601 format for IRCv3 server-time / MARKREAD / CHATHISTORY.
+pub fn format_server_time_ms(ms: u64) -> String {
+    let secs = ms / 1000;
+    let millis = ms % 1000;
+    let days = (secs / 86_400) as i64;
+    let rem = secs % 86_400;
+    let (y, m, d) = civil_from_days(days);
+    format!(
+        "{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}.{millis:03}Z",
         rem / 3600,
         (rem % 3600) / 60,
         rem % 60
@@ -438,5 +543,19 @@ mod tests {
         let log = ChatLog::new(dir.0.clone());
         assert!(log.read_tail("net", "#none", 10, u64::MAX).unwrap().is_empty());
         assert!(log.read_tail("net", "../escape", 10, u64::MAX).unwrap().is_empty());
+    }
+
+    #[test]
+    fn search_logs_finds_and_filters_across_files() {
+        let dir = TempDir::new();
+        let log = write_log(&dir, "net1", "#alpha", "2024-01-01 10:00:00 <alice> check https://example.org\n");
+        let _ = write_log(&dir, "net2", "#beta", "2024-01-01 10:01:00 <bob> ordinary line\n");
+        let all = log.search_logs("https://", None, None, 10).unwrap();
+        assert_eq!(all.len(), 1);
+        assert_eq!(all[0].network, "net1");
+        assert_eq!(all[0].target, "#alpha");
+        let filtered = log.search_logs("line", Some("net2"), Some("#alpha"), 10).unwrap();
+        assert!(filtered.is_empty());
+        assert_eq!(format_server_time_ms(1_795_341_600_250), "2026-11-22T10:00:00.250Z");
     }
 }

@@ -4,7 +4,7 @@ Keep this current. Newest state wins; delete what turns out wrong. Max 100 lines
 
 ## Repos, release, deploy (2026-12-12)
 - Current release: `v0.2.9` on both GitLab (`C:\dev\ferric-gitlab`) and GitHub (`C:\dev\ferric-github`, `DEADC1DE/Ferric`); older `v0.2.0`–`v0.2.8` tags/releases removed.
-- Deployed EXE: `C:\Apps\Ferric\ferric-app.exe` (`SHA256=4D190584CC5F43613D0247D349F7BF10766E80712B984928A197557E3C1DC745`).
+- Deployed EXE: `C:\Apps\Ferric\ferric-app.exe` (`SHA256=78DB11A0653A627302A32DA75B44F8A9BCEE140B25D59F45030D5BCBD8D4E0CC`).
 - Deploy procedure: `npm run build` in `ui`, `cargo build --release -p ferric-app`, stop `C:\Apps\Ferric\ferric-app.exe`, copy `target\release\ferric-app.exe`, compare SHA256, `git checkout -- crates/ferric-app/gen/schemas` if changed. Deploy only on user approval (ends the IRC session); user starts the EXE directly from desktop/explorer.
 - Release installers: `@tauri-apps/cli` in `ui/package.json` must stay pinned to the `tauri` crate version in `Cargo.lock` (`2.12.6`). Untested: NSIS/MSI upgrade over existing install.
 
@@ -72,28 +72,5 @@ Keep this current. Newest state wins; delete what turns out wrong. Max 100 lines
 - 734 Tests inkl. gesondertem Test mit 21 Avatar-Ereignissen im Hintergrund, 2.000 Zeilen und erhaltener Nickauswahl bestanden. Lint, Übersetzungen, Diff und Release-Build erfolgreich. Bestehende join_lines-Warnung bleibt.
 - 13:18 lokal produktiv installiert, SHA256 DDDBB85BF4AFC963E60A47673ABC5CA468202F988A6868AE4E137B66412D0AC8 geprüft, sauber neu gestartet als PID 11320. Backup C:/dev/Ferric-Perf-20261212/ferric-before-perf.exe.
 - Messzeitraum 12.12. 13:18:02 – 13.12. 13:18:02 MEZ. C:/dev/Ferric-Perf-20261212/process.csv pro Minute nach Rolle, CPU-Zeit, Private Bytes, Handles; dazu perf.log UTC. Auswertung eingerichtet. Kein automatischer Neustart des Sammlers bei Windows-Neustart. Kein JS-Heap oder Frame-Timing in der CSV.
-- 12.12. README: v0.2.5-Badge veraltet, letzter lokaler Tag beider Repos v0.2.7. Modern laut CHANGELOG unveröffentlicht. Bilder ausschließlich aus isolierter Demo mit synthetischen Daten.
-- 12.12. README und vier PNG in beiden lokalen Repos bytegleich. Skyline und Demo mit Monogrammen, drei Layouts, keine Produktivdaten. Lokale Vorschau C:/dev/Ferric-Modern-Preview/README.html bei 375/980 px geprüft. Noch nicht veröffentlicht.
-- 12.12. v0.2.8: identische 24 Release-Dateien auf main und Tag gepusht. GitHub 2f79a20, GitLab e3108f9. CI gestartet.
-- 12.12. GitHub v0.2.8 als Latest über releases/latest bestätigt. Fünf hochgeladene Downloads (Linux tar.gz und Windows EXE, ZIP, MSI, Setup).
-- 12.12. Zwischenstand 13:18–13:45 MEZ, 28 Messpunkte, maximal 61 s Abstand. Privat gesamt 186,5 → 218,1 MiB, Spitze 280,1; Renderer 81,4 → 120,2, App 13,8 → 18,1. CPU Ø 9,5 % eines Kerns, letzte 5 Minuten 8,6 %. 4.958 Abrufe bis 13:45:58, 3.835 Snapshots Ø 0,54 ms, get_state max. 114,96 ms, Lock max. 0,14 ms. Noch keine belastbare Langzeitaussage.
-- 2026-12-12 Repro mit 350 Zeilen und überlappendem append (100): Beim Hochscrollen um 230 px steigt scrollTop von 6608 auf 8178, scrollHeight wächst ohne neue Nachricht um 1800 px. Doppelte IDs stören den Zeilenabgleich.
-- 2026-12-12 Zweiter Repro: Umsortierter Verlauf erzeugte 67 DOM-Zeilen für 55 IDs. Abgleich prüft Reihenfolge und Lücken, Verlauf und erste Live-Differenz filtern gemeinsame IDs. Scrollfenster startet am oberen Rand der letzten Ansicht. CSS-Versuch entfernt.
-- 2026-12-12 Regressionstest scrollte vor Fix bei 690 px aufwärts um 1800 px abwärts. Nach Fix beide Repros grün, 57 Tauri-Browsertests und 91 UI-Unit-Tests bestanden.
-- 2026-12-12 Mehrere Nutzer melden Classic-Flackern. Neuer Test zeigt zusätzlich 18 px Abstand nach Dichtewechsel in Classic und 493 px nach Schriftwechsel in Modern. Zeilenhöhen und Endposition für alle Stile gemeinsam aktualisieren.
-- 2026-12-12 Aufnahme 19:05:50: Classic flackert weiter. Nach Rückwechsel ca. 20,77 s gleicher Channel, bei 21,29–21,33 s kurz neuerer Ausschnitt, ab 21,36 s wieder älterer. Acht Frames ab Wechsel decken das nicht ab. DOM-Position im Video nicht messbar.
-- 2026-12-12 Live-WebView2 bei Nutzermeldung: prefers-reduced-motion aktiv. Classic animiert alle Eigenschaften 0,01 ms, Fluent und Modern setzen transition:none. Spacer 0/1038 px und scrollTop 1040/2078 wechseln im selben Channel alle ~32 ms ohne Radbewegung.
-- 2026-12-12 Übergänge live auf none gesetzt. Ab 222,183 s über 14 s keine Scrollereignisse, scrollTop 1040 konstant trotz Verlaufshöhe 4280 bis 5690. Danach bewusst zum Ende gescrollt.
-- 2026-12-12 Vor Fix 283 Scrollereignisse/9,5 s. Nach Live-Fix 120 Messpunkte in 43,5 s am Ende, Abstand immer 0 px. Zwei Rückwechsel stabil bei 9045/10071 px. Neuer Test vor Fix rot nur in Classic hell und dunkel.
-- 2026-12-12 Gemeinsames transition:none bei reduzierter Bewegung. 42 Scrolltests grün. Produktiv 2D9AADBA25E8B29A5011F0B765C644E925BAA1856946757B94C8AB7373EA27A9 PID 2708, Diagnoseport geschlossen. Backup C:\dev\Ferric-Modern-Preview\ferric-before-reduced-motion-20261212.exe.
-- 2026-12-12 Nach Neustart mit dem Fix für reduzierte Bewegung meldet der Nutzer, dass Classic bislang sauber läuft. Kein erneutes Flackern gemeldet.
-- 2026-12-12 v0.3.0 mit identischen 14 Release-Dateien auf GitLab und GitHub gepusht. GitLab bleibt intern, GitHub öffentlich. Lokale Messdaten ausgeschlossen.
-- 2026-12-12 GitHub v0.3.0 als Latest veröffentlicht. Beide Testworkflows und Release erfolgreich. Fünf Assets mit SHA256. GitLab main grün, Tag-Pipeline 648 läuft.
-- 2026-12-12 GitLab Pipeline 648 erfolgreich, v0.3.0 auf beiden Plattformen neuestes Release. Alle 5 GitHub- und 4 GitLab-Downloads SHA256 geprüft. Beide Windows-EXEs melden 0.3.0. Lokale Installation unverändert.
-- 2026-12-12 Lokal: Antworten und Multiline über FiSH im Backend, verschlüsselt je Zeile. CBC/ECB und volle Queue im Core getestet, 511 Tests grün. Öffentliche v0.3.0 noch ohne Fix.
-- 2026-12-12 Tippstatus bei Abwahl gesperrt, Timer abgeräumt. Multiline behält Entwurf bei Fehler und begrenzt Verlauf auf 200. FiSH-Cache nur Modus, 256 Einträge, 30 Sekunden.
-- 2026-12-12 Reaktionen und Echo-IDs als Zeilendeltas. Pro Nachricht 16 Symbole, 64 Nicks je Symbol, 128 Zuordnungen und 4096 Textbytes. Sechs gezielte UI-Tests bestanden.
-- 2026-12-12 Offen aus früherem Review: Listenwechsel, Offset-Berechnung, Netzwerkzähler und Digest für Typing/Caps/Monitor.
-- 2026-12-12 Endstand 574 Rust-, 91 UI- und 122 Browsertests grün, Lint und UI-Build bestanden. Backup C:\dev\Ferric-Modern-Preview\ferric-before-fish-20261212.exe.
-- 2026-12-12 Produktiv lokal 0.3.0 mit FiSH-Fixes PID 11744, SHA256 780337D767708475C1D21958EDF48A7EAEE42AB5B96239BD709A6CD4479C16B0. Kein Push oder Release.
-- 2026-12-12 Fixes nach Tests auf GitLab main 8e378d2 und GitHub main 6f06f76 gepusht. Kein neues Release.
+- `2026-12-12` v0.3.0: Classic/Modern scroll & reduced-motion stabilization, FiSH multiline/reply encryption, and `save_server_order` revision sync (`serverManager.js`).
+- `2026-12-14` IRCv3 & Obby parity: `BATCH` engine (`chathistory`, `draft/chathistory-targets`, nested `draft/multiline` + `multiline-concat`), `draft/event-playback`, `draft/message-redaction` (`REDACT`), `draft/read-marker` (`MARKREAD` + unread divider), `draft/metadata-2` (`display-name`, `color`, `status`, `pronouns`, `bot`, `homepage`, `avatar`), `draft/channel-rename` (`RENAME`), `draft/pre-away`, `draft/account-registration` (`REGISTER`/`VERIFY`), `draft/network-icon` (`005 ICON`), `soju.im/bouncer-networks`, `+channel-context`, `oper` tag, `+unreact`, auto `CHATHISTORY` on join/query + paging, global search (`search_all_history`, `Ctrl+Shift+F`), and opt-in SSRF-safe link/media/YouTube previews (`fetch_link_preview`, trusted host allowlist).

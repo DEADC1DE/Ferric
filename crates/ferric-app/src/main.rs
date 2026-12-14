@@ -20,7 +20,7 @@ use ferric_core::{
 use ferric_core::crypto::dh1080::{self, Dh1080Keypair, Dh1080Kind};
 use ferric_core::debuglog::DebugLog;
 use ferric_core::identd;
-use ferric_core::logging::ChatLog;
+use ferric_core::logging::{format_server_time_ms, ChatLog};
 use ferric_core::mrc::interp::{
     script_events, Effect, EchoTarget, MenuAddress, MenuNode, PlayInfo, RunResult, Runtime, ScriptContext, ScriptEvent,
     WindowEffect, WINDOW_KINDS,
@@ -978,6 +978,11 @@ async fn load_connectd(
                         enabled: s.enabled,
                         caps: Vec::new(),
                         monitor_online: Vec::new(),
+                        metadata: BTreeMap::new(),
+                        bouncer_networks: BTreeMap::new(),
+                        server_icon: None,
+                        chathistory_max: 0,
+                        msgreftypes: Vec::new(),
                     },
                 );
             } else if let Some(net) = app_st.networks.get_mut(&s.network_id) {
@@ -1223,7 +1228,7 @@ async fn send_chat_lines(
 /// limits and snapshot handling as for incoming reactions after enqueueing.
 #[tauri::command]
 async fn send_reaction(
-    network: String, target: String, msgid: String, emoji: String,
+    network: String, target: String, msgid: String, emoji: String, remove: Option<bool>,
     state: State<'_, Arc<AppSharedState>>,
 ) -> Result<(), String> {
     if target.is_empty() || target.contains([' ', '\r', '\n', '\0', ',']) || target.starts_with(':')
@@ -1232,12 +1237,205 @@ async fn send_reaction(
     {
         return Err("Invalid reaction".into());
     }
+    let is_remove = remove.unwrap_or(false);
     let client = state.clients.lock().await.get(&network).cloned().ok_or("Network not found")?;
-    client.send_raw(&format!("@+react={emoji};+draft/reply={msgid} TAGMSG {target}"))?;
-    state.app_state.lock().await.handle_event(&IrcEvent::Reaction {
-        network, target, nick: client.current_nick(), emoji, reply_to: msgid, timestamp: 0,
-    });
+    let nick = client.current_nick();
+    if is_remove {
+        client.send_raw(&format!("@+draft/unreact={emoji};+draft/reply={msgid} TAGMSG {target}"))?;
+        state.app_state.lock().await.handle_event(&IrcEvent::ReactionRemove {
+            network, target, nick, emoji, reply_to: msgid,
+        });
+    } else {
+        client.send_raw(&format!("@+react={emoji};+draft/reply={msgid} TAGMSG {target}"))?;
+        state.app_state.lock().await.handle_event(&IrcEvent::Reaction {
+            network, target, nick, emoji, reply_to: msgid, timestamp: 0,
+        });
+    }
     Ok(())
+}
+
+#[tauri::command]
+async fn redact_message(
+    network: String, target: String, msgid: String, reason: Option<String>,
+    state: State<'_, Arc<AppSharedState>>,
+) -> Result<(), String> {
+    if target.is_empty() || target.contains([' ', '\r', '\n', '\0', ',']) || target.starts_with(':')
+        || msgid.is_empty() || msgid.len() > 256 || msgid.contains([';', ' ', '\\', '\r', '\n', '\0'])
+    {
+        return Err("Invalid redaction".into());
+    }
+    let clean_reason = reason
+        .map(|r| r.chars().filter(|c| !matches!(c, '\r' | '\n' | '\0')).collect::<String>().trim().to_string())
+        .filter(|r| !r.is_empty());
+    let client = state.clients.lock().await.get(&network).cloned().ok_or("Network not found")?;
+    let line = match clean_reason {
+        Some(r) => format!("REDACT {target} {msgid} :{r}"),
+        None => format!("REDACT {target} {msgid}"),
+    };
+    client.send_irc_line(&line).await
+}
+
+#[tauri::command]
+async fn load_older_chathistory(
+    network: String, buffer: String, limit: Option<usize>,
+    state: State<'_, Arc<AppSharedState>>,
+) -> Result<bool, String> {
+    let raw = {
+        let app_st = state.app_state.lock().await;
+        let Some(net) = app_st.networks.get(&network) else { return Ok(false); };
+        let key = buffer.to_lowercase();
+        let Some(buf) = net.buffers.get(&key) else { return Ok(false); };
+        if !net.connected || key == "status" || buf.history_exhausted {
+            return Ok(false);
+        }
+        let has_ch = net.caps.iter().any(|c| c == "chathistory" || c == "draft/chathistory");
+        if !has_ch {
+            return Ok(false);
+        }
+        let max_req = if net.chathistory_max > 0 { net.chathistory_max.min(100) } else { 50 };
+        let count = limit.unwrap_or(50).clamp(1, max_req);
+        let prefer_ts = net.msgreftypes.first().is_some_and(|t| t == "timestamp");
+        let oldest_msgid = buf.messages.iter().find_map(|m| m.msgid.as_ref().filter(|id| !id.is_empty()).cloned());
+        let oldest_ts = buf.messages.iter().find(|m| !m.from_log && m.timestamp > 0).map(|m| m.timestamp);
+        let selector = if !prefer_ts {
+            oldest_msgid.map(|id| format!("msgid={id}")).or_else(|| oldest_ts.map(|ts| format!("timestamp={}", format_server_time_ms(ts))))
+        } else {
+            oldest_ts.map(|ts| format!("timestamp={}", format_server_time_ms(ts))).or_else(|| oldest_msgid.map(|id| format!("msgid={id}")))
+        }.unwrap_or_else(|| "*".to_string());
+        if selector == "*" {
+            format!("CHATHISTORY LATEST {} * {count}", buf.name)
+        } else {
+            format!("CHATHISTORY BEFORE {} {selector} {count}", buf.name)
+        }
+    };
+    if let Some(client) = state.clients.lock().await.get(&network).cloned() {
+        client.send_irc_line(&raw).await?;
+        Ok(true)
+    } else {
+        Ok(false)
+    }
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+struct GlobalSearchHit {
+    network: String,
+    buffer: String,
+    sender: String,
+    text: String,
+    timestamp: u64,
+    from_disk: bool,
+}
+
+#[tauri::command]
+async fn search_all_history(
+    query: String,
+    network: Option<String>,
+    buffer: Option<String>,
+    sender: Option<String>,
+    links_only: Option<bool>,
+    mentions_only: Option<bool>,
+    limit: Option<usize>,
+    state: State<'_, Arc<AppSharedState>>,
+) -> Result<Vec<GlobalSearchHit>, String> {
+    let q = query.trim().to_ascii_lowercase();
+    let s_filter = sender.as_deref().map(|s| s.trim().to_ascii_lowercase()).filter(|s| !s.is_empty());
+    let links = links_only.unwrap_or(false);
+    let mentions = mentions_only.unwrap_or(false);
+    let max_hits = limit.unwrap_or(100).clamp(1, 200);
+    let mut hits: Vec<GlobalSearchHit> = Vec::new();
+
+    {
+        let app_st = state.app_state.lock().await;
+        for (net_id, net) in &app_st.networks {
+            if let Some(ref nf) = network {
+                if !nf.is_empty() && !net_id.eq_ignore_ascii_case(nf) {
+                    continue;
+                }
+            }
+            let own = net.nick.clone();
+            for (buf_key, buf) in &net.buffers {
+                if let Some(ref bf) = buffer {
+                    if !bf.is_empty() && !buf_key.eq_ignore_ascii_case(bf) && !buf.name.eq_ignore_ascii_case(bf) {
+                        continue;
+                    }
+                }
+                for msg in buf.messages.iter().rev() {
+                    if msg.redacted {
+                        continue;
+                    }
+                    if let Some(ref sf) = s_filter {
+                        if !msg.sender.to_ascii_lowercase().contains(sf) {
+                            continue;
+                        }
+                    }
+                    if mentions && !msg.is_highlight && (own.is_empty() || !msg.text.to_ascii_lowercase().contains(&own.to_ascii_lowercase())) {
+                        continue;
+                    }
+                    let text_l = msg.text.to_ascii_lowercase();
+                    if links && !text_l.contains("https://") && !text_l.contains("http://") {
+                        continue;
+                    }
+                    if !q.is_empty() && !text_l.contains(&q) && !msg.sender.to_ascii_lowercase().contains(&q) {
+                        continue;
+                    }
+                    hits.push(GlobalSearchHit {
+                        network: net_id.clone(),
+                        buffer: buf.name.clone(),
+                        sender: msg.sender.clone(),
+                        text: msg.text.clone(),
+                        timestamp: msg.timestamp,
+                        from_disk: false,
+                    });
+                    if hits.len() >= max_hits * 2 {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    let log_dir = state.logging.lock().map(|s| s.dir.clone()).ok();
+    if let Some(dir) = log_dir {
+        let nf = network.clone();
+        let bf = buffer.clone();
+        let disk_q = if q.is_empty() && links { "http".to_string() } else { q.clone() };
+        let disk_hits = tokio::task::spawn_blocking(move || {
+            ChatLog::new(dir).search_logs(&disk_q, nf.as_deref(), bf.as_deref(), max_hits).unwrap_or_default()
+        }).await.unwrap_or_default();
+
+        for dh in disk_hits {
+            let line_l = dh.text.to_ascii_lowercase();
+            if links && !line_l.contains("https://") && !line_l.contains("http://") {
+                continue;
+            }
+            if let Some(ref sf) = s_filter {
+                if !line_l.starts_with(&format!("<{sf}")) && !line_l.contains(sf) {
+                    continue;
+                }
+            }
+            let ts = dh.secs * 1000;
+            let dup = hits.iter().any(|h| {
+                h.network.eq_ignore_ascii_case(&dh.network)
+                    && h.buffer.eq_ignore_ascii_case(&dh.target)
+                    && (h.timestamp / 1000) == dh.secs
+                    && dh.text.contains(&h.text)
+            });
+            if !dup {
+                hits.push(GlobalSearchHit {
+                    network: dh.network,
+                    buffer: dh.target,
+                    sender: String::new(),
+                    text: dh.text,
+                    timestamp: ts,
+                    from_disk: true,
+                });
+            }
+        }
+    }
+
+    hits.sort_by(|a, b| b.timestamp.cmp(&a.timestamp));
+    hits.truncate(max_hits);
+    Ok(hits)
 }
 
 #[tauri::command]
@@ -2176,11 +2374,20 @@ async fn open_query(
     state: State<'_, Arc<AppSharedState>>,
     app_handle: tauri::AppHandle,
 ) -> Result<(), String> {
-    let was_new = {
+    let (was_new, sync_lines) = {
         let mut app_st = state.app_state.lock().await;
-        open_query_buffer(&mut app_st, &network, &target)
-            .ok_or_else(|| format!("Network '{}' not found", network))?
+        let was_new = open_query_buffer(&mut app_st, &network, &target)
+            .ok_or_else(|| format!("Network '{}' not found", network))?;
+        let lines = ircv3_sync_lines_for_buffer(&mut app_st, &network, &target.to_lowercase(), true);
+        (was_new, lines)
     };
+    if !sync_lines.is_empty() {
+        if let Some(client) = state.clients.lock().await.get(&network).cloned() {
+            for line in &sync_lines {
+                let _ = client.send_irc_line(line).await;
+            }
+        }
+    }
     if was_new && auto_keyx.unwrap_or(true) {
         trigger_auto_dh1080(state.inner().as_ref(), &app_handle, &network, &target).await;
     }
@@ -2245,18 +2452,122 @@ fn set_active_buffer_state(app_st: &mut AppState, network: &str, buffer: &str) -
     true
 }
 
+/// Builds automatic IRCv3 `CHATHISTORY` and `MARKREAD` commands for a buffer or event.
+fn ircv3_sync_lines_for_buffer(app_st: &mut AppState, network: &str, buffer_key: &str, is_switch: bool) -> Vec<String> {
+    let mut lines = Vec::new();
+    let Some(net) = app_st.networks.get_mut(network) else { return lines; };
+    if !net.connected || buffer_key == "status" {
+        return lines;
+    }
+    let has_ch = net.caps.iter().any(|c| c == "chathistory" || c == "draft/chathistory");
+    let has_rm = net.caps.iter().any(|c| c == "draft/read-marker");
+    let ch_max = net.chathistory_max;
+    let Some(buf) = net.buffers.get_mut(buffer_key) else { return lines; };
+
+    if has_ch && !buf.history_loaded {
+        buf.history_loaded = true;
+        let limit = if ch_max > 0 { ch_max.min(50) } else { 50 };
+        lines.push(format!("CHATHISTORY LATEST {} * {limit}", buf.name));
+    }
+    if has_rm {
+        let newest_ts = buf.messages.iter().rev().find(|m| !m.from_log && m.timestamp > 0).map(|m| m.timestamp).unwrap_or(0);
+        if newest_ts > buf.last_read_ts && (is_switch || newest_ts - buf.last_read_ts >= 5_000) {
+            buf.last_read_ts = newest_ts;
+            lines.push(format!("MARKREAD {} timestamp={}", buf.name, format_server_time_ms(newest_ts)));
+        } else if is_switch && buf.last_read_ts == 0 && !buf.is_channel {
+            lines.push(format!("MARKREAD {}", buf.name));
+        }
+    }
+    lines
+}
+
+fn ircv3_event_lines(app_st: &mut AppState, network: &str, event: &IrcEvent) -> Vec<String> {
+    let mut lines = Vec::new();
+    match event {
+        IrcEvent::Connected { .. } => {
+            let Some(net) = app_st.networks.get(network) else { return lines; };
+            if net.caps.iter().any(|c| c == "chathistory" || c == "draft/chathistory") {
+                let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64;
+                let week_ago = now.saturating_sub(7 * 86_400 * 1000);
+                lines.push(format!(
+                    "CHATHISTORY TARGETS timestamp={} timestamp={} 20",
+                    format_server_time_ms(week_ago),
+                    format_server_time_ms(now + 60_000)
+                ));
+            }
+            if net.caps.iter().any(|c| c == "soju.im/bouncer-networks") {
+                lines.push("BOUNCER LISTNETWORKS".to_string());
+            }
+        }
+        IrcEvent::Join { channel, nick, .. } => {
+            let is_own = app_st.networks.get(network).is_some_and(|n| nick.eq_ignore_ascii_case(&n.nick));
+            if is_own {
+                lines.extend(ircv3_sync_lines_for_buffer(app_st, network, &channel.to_lowercase(), false));
+            }
+        }
+        IrcEvent::HistoryTargets { targets, .. } => {
+            let mut to_fetch = Vec::new();
+            if let Some(net) = app_st.networks.get_mut(network) {
+                let has_ch = net.caps.iter().any(|c| c == "chathistory" || c == "draft/chathistory");
+                let has_rm = net.caps.iter().any(|c| c == "draft/read-marker");
+                let limit = if net.chathistory_max > 0 { net.chathistory_max.min(30) } else { 30 };
+                if has_ch {
+                    for (t, _) in targets.iter().take(10) {
+                        let key = t.to_lowercase();
+                        if let Some(buf) = net.buffers.get_mut(&key) {
+                            if !buf.is_channel && !buf.history_loaded {
+                                buf.history_loaded = true;
+                                to_fetch.push(format!("CHATHISTORY LATEST {} * {limit}", buf.name));
+                                if has_rm && buf.last_read_ts == 0 {
+                                    to_fetch.push(format!("MARKREAD {}", buf.name));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            lines.extend(to_fetch);
+        }
+        IrcEvent::Message { target, sender, timestamp, .. } => {
+            let shown_key = app_st.networks.get(network).and_then(|n| {
+                let is_shown_net = app_st.active_network.as_deref() == Some(network);
+                let key = if n.buffers.contains_key(&target.to_lowercase()) {
+                    target.to_lowercase()
+                } else {
+                    sender.to_lowercase()
+                };
+                (is_shown_net && n.active_buffer == key && !sender.eq_ignore_ascii_case(&n.nick) && *timestamp > 0).then_some(key)
+            });
+            if let Some(key) = shown_key {
+                lines.extend(ircv3_sync_lines_for_buffer(app_st, network, &key, false));
+            }
+        }
+        _ => {}
+    }
+    lines
+}
+
 #[tauri::command]
 async fn set_active_buffer(
     network: String,
     buffer: String,
     state: State<'_, Arc<AppSharedState>>,
 ) -> Result<(), String> {
-    let mut app_st = state.app_state.lock().await;
-    if set_active_buffer_state(&mut app_st, &network, &buffer) {
-        Ok(())
-    } else {
-        Err(format!("Network '{}' not found", network))
+    let sync_lines = {
+        let mut app_st = state.app_state.lock().await;
+        if !set_active_buffer_state(&mut app_st, &network, &buffer) {
+            return Err(format!("Network '{}' not found", network));
+        }
+        ircv3_sync_lines_for_buffer(&mut app_st, &network, &buffer.to_lowercase(), true)
+    };
+    if !sync_lines.is_empty() {
+        if let Some(client) = state.clients.lock().await.get(&network).cloned() {
+            for line in &sync_lines {
+                let _ = client.send_irc_line(line).await;
+            }
+        }
     }
+    Ok(())
 }
 
 #[tauri::command]
@@ -2430,11 +2741,12 @@ async fn process_event(state: &AppSharedState, app: Option<&tauri::AppHandle>, n
             }
         }
     }
-    // Lines to send after the state update: rejoins and an invite join. Computed under the lock.
+    // Lines to send after the state update: rejoins, invite joins, and IRCv3 chathistory/read-marker/bouncer sync.
     let (join_lines, own_nick) = {
         let mut app_st = state.app_state.lock().await;
         app_st.handle_event(event);
-        let lines = rejoin_lines(&app_st, network, event);
+        let mut lines = rejoin_lines(&app_st, network, event);
+        lines.extend(ircv3_event_lines(&mut app_st, network, event));
         (lines, app_st.networks.get(network).map(|net| net.nick.clone()).unwrap_or_default())
     };
     if !join_lines.is_empty() {
@@ -4273,8 +4585,12 @@ async fn main() {
             send_message,
             send_chat_lines,
             send_reaction,
+            redact_message,
+            load_older_chathistory,
+            search_all_history,
             send_raw,
             avatar::fetch_avatar,
+            avatar::fetch_link_preview,
             set_fish_key,
             tls_fingerprint,
             set_allow_self_signed,
@@ -5368,6 +5684,11 @@ quit", &nicks, "").await.is_err());
             enabled: true,
             caps: Vec::new(),
             monitor_online: Vec::new(),
+            metadata: BTreeMap::new(),
+            bouncer_networks: BTreeMap::new(),
+            server_icon: None,
+            chathistory_max: 0,
+            msgreftypes: Vec::new(),
         });
 
         // ensure_query_buffer does NOT switch active_buffer

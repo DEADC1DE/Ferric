@@ -4,7 +4,19 @@ All notable changes to Ferric are documented in this file.
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-14
+
+### Added
+- IRCv3 `BATCH` engine (`chathistory`, `draft/chathistory-targets`, nested `draft/multiline` + `multiline-concat`).
+- Automatic `CHATHISTORY` loading on channel join and query open, with `Load more` paging and `draft/event-playback`.
+- `draft/message-redaction` (`REDACT` / `/redact` and context-menu delete), `draft/read-marker` (`MARKREAD` + unread divider), and `+unreact`.
+- Expanded `draft/metadata-2` (`display-name`, `color`, `status`, `pronouns`, `bot`, `homepage`, `avatar`) and `/setdisplay`, `/setstatus`, `/setpronouns`, `/setcolor`.
+- `draft/channel-rename` (`RENAME` / `/rename`), `draft/pre-away`, `draft/account-registration` (`/register`, `/verify`), `draft/network-icon` (`005 ICON`), `soju.im/bouncer-networks` (`/bouncer`), `+channel-context`, and `oper` tag.
+- Global search across all saved logs (**Ctrl+Shift+F** / `/search`) and opt-in SSRF-safe link, image, and YouTube previews.
+- Updated `README.md` feature overview, shortcuts, and command reference.
+
 ### Fixed
+- Unresolved `+reply` / `+draft/reply` references no longer display a raw `msgid` fallback when the original message is missing.
 - Options that were shown but did nothing now work:
   - Connect: reconnect on/off, retry count and delay, perform on connect, invisible mode (+i), default port for `/server`.
   - IRC: skip the MOTD on connect, flash the taskbar on channel messages.
