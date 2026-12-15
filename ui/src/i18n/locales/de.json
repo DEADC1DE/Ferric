@@ -1251,6 +1251,8 @@
     "ua.banReason": "Grund",
     "ua.run": "Ausführen",
     "modern.setServerIcon": "Server-Icon setzen…",
+    "modern.loadServerIcon": "Icon von {host} laden",
+    "modern.loadServerIconFailed": "Das Icon konnte nicht von {host} geladen werden.",
     "modern.removeServerIcon": "Server-Icon entfernen",
     "modern.setServerAbbr": "Kürzel festlegen…",
     "modern.removeServerAbbr": "Kürzel zurücksetzen",

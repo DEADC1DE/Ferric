@@ -9,6 +9,7 @@ async function openIrcv3MockUi(page) {
         local: {
           id: "local",
           server: "irc.test:6697",
+          server_icon: "https://icons.test/net.png",
           nick: "Tester",
           connected: true,
           active_buffer: "#room",
@@ -41,7 +42,7 @@ async function openIrcv3MockUi(page) {
                 {
                   id: 1,
                   sender: "Alice",
-                  text: "First read message",
+                  text: "First read message\nsecond line\nthird line",
                   timestamp: 1700000001000,
                   msgid: "msg-1",
                   is_oper: true,
@@ -110,6 +111,7 @@ async function openIrcv3MockUi(page) {
           return null;
         }
         if (cmd === "send_reaction" || cmd === "redact_message" || cmd === "load_older_chathistory" || cmd === "send_raw") return true;
+        if (cmd === "fetch_avatar") return "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
         if (cmd === "fetch_link_preview") {
           return {
             url: args.url,
@@ -187,4 +189,53 @@ test("IRCv3 metadata, redaction, reaction unreact, opt-in preview, global search
   // soju Bouncer Networks modal opens via Tools menu
   await page.locator('[data-menu-action="open-bouncer"]').evaluate((el) => el.click());
   await expect(page.locator(".ircv3-bouncer-list")).toContainText("OFTC");
+});
+
+test("a network icon is loaded only on request and then kept", async ({ page }) => {
+  await openIrcv3MockUi(page);
+  const fetched = () => page.evaluate(() => window.__testTauri.calls.filter((c) => c.cmd === "fetch_avatar").map((c) => c.args.url));
+  const network = page.locator("#m-rail .m-network").first();
+  await expect(network).toBeVisible();
+  await expect(page.locator(".msg-row").first()).toBeVisible();
+  expect(await fetched()).toEqual([]);
+
+  await network.click({ button: "right" });
+  const load = page.locator('#context-menu [data-rail-ctx="load"]');
+  await expect(load).toContainText("icons.test");
+  await load.click();
+  await expect(network.locator("img.m-network-icon")).toBeVisible();
+  expect(await fetched()).toEqual(["https://icons.test/net.png"]);
+
+  await page.reload();
+  await expect(network.locator("img.m-network-icon")).toBeVisible();
+  expect(await fetched()).toEqual([]);
+});
+
+test("a multiline message keeps its line breaks and /register its whole password", async ({ page }) => {
+  await openIrcv3MockUi(page);
+  const lines = await page.locator(".msg-row", { hasText: "First read message" }).locator(".msg-content").evaluate((el) => {
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    return new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size;
+  });
+  expect(lines).toBe(3);
+
+  await page.locator("#chat-input").fill("/register alice a@example.org my long password");
+  await page.locator("#chat-input").press("Enter");
+  await expect.poll(() => page.evaluate(() => window.__testTauri.calls.find((c) => c.cmd === "send_raw")?.args.raw))
+    .toBe("REGISTER alice a@example.org :my long password");
+});
+
+test("with an IRC proxy nothing is fetched around it", async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem("ferric-options", JSON.stringify({ proxyConnection: "Both", proxyHostname: "127.0.0.1", proxyPort: "9050" }));
+    localStorage.setItem("ferric.trustedPreviewHosts.v1", JSON.stringify(["example.org"]));
+  });
+  await openIrcv3MockUi(page);
+  await expect(page.locator(".msg-row", { hasText: "pic.png" })).toBeVisible();
+  await expect(page.locator(".msg-previews")).toHaveCount(0);
+  await page.locator("#m-rail .m-network").first().click({ button: "right" });
+  await expect(page.locator('#context-menu [data-rail-ctx="set"]')).toBeVisible();
+  await expect(page.locator('#context-menu [data-rail-ctx="load"]')).toHaveCount(0);
+  expect(await page.evaluate(() => window.__testTauri.calls.map((c) => c.cmd).filter((cmd) => cmd === "fetch_avatar" || cmd === "fetch_link_preview"))).toEqual([]);
 });

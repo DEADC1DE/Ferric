@@ -82,8 +82,8 @@ export function requestLinkPreview(url, { invoke, onUpdate }) {
     });
 }
 
-export function renderMessagePreviewsHtml(msg, { isTauri, invoke, onUpdate }) {
-  if (!isTauri || msg.redacted || msg.is_notice || msg.sender === "*") return "";
+export function renderMessagePreviewsHtml(msg, { canFetch, invoke, onUpdate }) {
+  if (!canFetch || msg.redacted || msg.is_notice || msg.sender === "*") return "";
   const urls = extractHttpsUrls(msg.text);
   if (!urls.length) return "";
   const cards = [];

@@ -204,6 +204,29 @@ fn might_be_fish(text: &str) -> bool {
     action_inner(text).is_some_and(looks_encrypted)
 }
 
+/// The lines of a multiline batch, with every `multiline-concat` part added to the line before it.
+fn join_concat_lines(parts: Vec<(String, bool)>) -> Vec<String> {
+    let mut lines: Vec<String> = Vec::new();
+    for (part, concat) in parts {
+        match lines.last_mut().filter(|_| concat) {
+            Some(last) => last.push_str(&part),
+            None => lines.push(part),
+        }
+    }
+    lines
+}
+
+/// `reveal_fish_text` for a multiline message. Each line is encrypted on its own, so each is
+/// decrypted on its own; a message without encrypted lines is read as one text.
+fn reveal_multiline(lines: &[String], key: Option<&str>, prefs: &FishPrefs) -> (String, bool, bool) {
+    if !lines.iter().any(|l| might_be_fish(l)) {
+        return reveal_fish_text(&lines.join("\n"), None, prefs);
+    }
+    let shown: Vec<_> = lines.iter().map(|l| reveal_fish_text(l, key, prefs)).collect();
+    let text = shown.iter().map(|(text, ..)| text.as_str()).collect::<Vec<_>>().join("\n");
+    (text, shown.iter().any(|s| s.1), shown.first().is_some_and(|s| s.2))
+}
+
 /// NOTICE and TOPIC lines the FiSH switches apply to. Anything else is sent unchanged.
 pub(crate) fn fish_command_parts(line: &str) -> Option<(&str, &str, &str)> {
     let line = line.trim_start();
@@ -1123,6 +1146,9 @@ impl IrcClient {
                 wire.push(wire_line(&format!("@batch=ml{id} {line}"))?);
             }
             wire.push(wire_line(&format!("BATCH -ml{id}"))?);
+            // The server sends the batch back as one message, so it is shown as one.
+            let whole = echoes.iter().map(|(text, _)| text.as_str()).collect::<Vec<_>>().join("\n");
+            echoes = vec![(whole, false)];
         } else {
             for line in lines {
                 wire.push(wire_line(&format!("{reply_tag}{line}"))?);
@@ -1543,21 +1569,15 @@ async fn run_client_loops<R, W>(
                                     msgid, reply_to, is_bot, is_oper, is_notice, lines, parent_batch,
                                 } => {
                                     if !target.is_empty() && !lines.is_empty() {
-                                        let mut joined = String::new();
-                                        for (i, (part, concat)) in lines.into_iter().enumerate() {
-                                            if i > 0 && !concat {
-                                                joined.push('\n');
-                                            }
-                                            joined.push_str(&part);
-                                        }
+                                        let lines = join_concat_lines(lines);
                                         let prefs = fish_prefs.lock().map(|p| p.clone()).unwrap_or_default();
                                         let own = own_nick.lock().map(|n| n.clone()).unwrap_or_default();
-                                        let (display_text, is_encrypted, is_action) = if prefs.process_incoming && might_be_fish(&joined) {
-                                            let key = resolve_fish_key(&fish_keys, &fish_network, &config.network, &target, &sender, &own, chantypes.as_deref()).await;
-                                            reveal_fish_text(&joined, key.as_deref(), &prefs)
+                                        let key = if prefs.process_incoming && lines.iter().any(|l| might_be_fish(l)) {
+                                            resolve_fish_key(&fish_keys, &fish_network, &config.network, &target, &sender, &own, chantypes.as_deref()).await
                                         } else {
-                                            reveal_fish_text(&joined, None, &prefs)
+                                            None
                                         };
+                                        let (display_text, is_encrypted, is_action) = reveal_multiline(&lines, key.as_deref(), &prefs);
                                         if let Some(ActiveBatch::Chathistory { items, .. }) = parent_batch.as_ref().and_then(|pid| active_batches.get_mut(pid)) {
                                             if items.len() < 2000 {
                                                 items.push(HistoryItem {
@@ -2159,7 +2179,7 @@ async fn run_client_loops<R, W>(
                             let own = own_nick.lock().map(|n| n.clone()).unwrap_or_default();
                             let own_echo = is_own_echo(cap_enabled.contains("echo-message"), &sender, &own);
                             if !own_echo {
-                                let target = resolve_context_target(raw_target, &own, false, &msg, chantypes.as_deref());
+                                let target = raw_target.clone();
                                 let now = msg.tags.get("time").and_then(|t| parse_server_time(t)).unwrap_or_else(now_unix_ms);
                                 if let Some(status) = msg
                                     .tags
@@ -2649,11 +2669,33 @@ mod tests {
         assert!(client.send_chat_lines("#room", &texts, None, Some("multiline")).await.is_err());
         assert_eq!(rx.try_recv().unwrap(), "PING a\r\n");
         assert!(rx.try_recv().is_err());
-        client.send_chat_lines("#room", &texts, None, Some("multiline")).await.unwrap();
+        let echoes = client.send_chat_lines("#room", &texts, None, Some("multiline")).await.unwrap();
+        assert_eq!(echoes, [("hello one\nhello two".to_string(), false)]);
         assert!(rx.try_recv().unwrap().starts_with("BATCH +ml"));
         assert!(rx.try_recv().unwrap().ends_with("PRIVMSG #room :hello one\r\n"));
         assert!(rx.try_recv().unwrap().ends_with("PRIVMSG #room :hello two\r\n"));
         assert!(rx.try_recv().unwrap().starts_with("BATCH -ml"));
+    }
+
+    #[test]
+    fn every_line_of_an_encrypted_multiline_message_is_decrypted() {
+        let key = "cbc:test-only";
+        let enc = |text: &str| crate::FishCipher::new(key).encrypt(text).unwrap();
+        let (first, second) = (enc("line one"), enc("line two"));
+        let (head, tail) = second.split_at(second.len() / 2);
+        let parts = vec![(first, false), (head.to_string(), false), (tail.to_string(), true), ("plain".to_string(), false)];
+        let shown = super::reveal_multiline(&super::join_concat_lines(parts), Some(key), &Default::default());
+        assert_eq!(shown, ("line one\nline two\nplain".to_string(), true, false));
+    }
+
+    #[tokio::test]
+    async fn a_private_message_never_names_its_own_channel() {
+        let raw = "@+draft/channel-context=#room;+channel-context=#room :Eve!u@h PRIVMSG tester :psst";
+        let msg = crate::protocol::IrcMessage::parse(raw).unwrap();
+        let line = super::decode_live_chat_line(
+            &msg, "tester", "tester", None, &Default::default(), &Default::default(), &Default::default(), "net",
+        ).await;
+        assert_eq!(line.target, "tester");
     }
 
     #[tokio::test]
@@ -3311,28 +3353,6 @@ async fn resolve_fish_key(
     find_fish_key(&keys, config_network, &active_fish_network, &key_target).cloned()
 }
 
-fn resolve_context_target(
-    raw_target: &str,
-    own: &str,
-    is_notice: bool,
-    msg: &IrcMessage,
-    chantypes: Option<&str>,
-) -> String {
-    if is_notice || raw_target.eq_ignore_ascii_case(own) {
-        if let Some(ctx) = msg
-            .tags
-            .get("+channel-context")
-            .or_else(|| msg.tags.get("+draft/channel-context"))
-            .filter(|c| is_channel_name_with(crate::text::strip_status_prefix(c, chantypes), chantypes))
-        {
-            if is_notice || !raw_target.eq_ignore_ascii_case(ctx) {
-                return ctx.clone();
-            }
-        }
-    }
-    raw_target.to_string()
-}
-
 #[allow(clippy::too_many_arguments)]
 async fn decode_live_chat_line(
     msg: &IrcMessage,
@@ -3345,7 +3365,9 @@ async fn decode_live_chat_line(
     config_network: &str,
 ) -> DecodedChatLine {
     let is_notice = msg.command == "NOTICE";
-    let target = resolve_context_target(raw_target, own, is_notice, msg, chantypes);
+    // `+channel-context` is not followed: any stranger can set it, and a private message shown in a
+    // channel reads as said there and gets answered in public.
+    let target = raw_target.to_string();
     let text = msg.params.get(1).cloned().unwrap_or_default();
     let sender = msg.prefix.as_ref().map(|p| p.nick.clone()).unwrap_or_default();
     let sender_host = msg.prefix.as_ref().and_then(|p| p.host.clone());

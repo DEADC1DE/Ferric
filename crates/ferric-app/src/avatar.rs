@@ -55,6 +55,8 @@ fn thumbnail(data: Vec<u8>) -> Option<String> {
     thumbnail_sized(data, 96, 96)
 }
 
+const PREVIEW_USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+
 async fn download_limited(url: &str, max_bytes: usize, max_url_len: usize) -> Option<(String, Vec<u8>)> {
     if url.len() > max_url_len {
         return None;
@@ -81,6 +83,7 @@ async fn download_limited(url: &str, max_bytes: usize, max_url_len: usize) -> Op
     let client = reqwest::Client::builder()
         .no_proxy()
         .https_only(true)
+        .user_agent(PREVIEW_USER_AGENT)
         .redirect(reqwest::redirect::Policy::none())
         .resolve_to_addrs(host, &addresses)
         .build()
@@ -156,13 +159,44 @@ fn youtube_video_id(raw_url: &str) -> Option<String> {
     }
 }
 
+fn decode_numeric_entities(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(idx) = rest.find("&#") {
+        out.push_str(&rest[..idx]);
+        let after = &rest[idx + 2..];
+        if let Some(semi) = after.find(';') {
+            let code = &after[..semi];
+            let parsed = if let Some(hex) = code.strip_prefix('x').or_else(|| code.strip_prefix('X')) {
+                (!hex.is_empty() && hex.len() <= 6)
+                    .then(|| u32::from_str_radix(hex, 16).ok())
+                    .flatten()
+            } else {
+                (!code.is_empty() && code.len() <= 7)
+                    .then(|| code.parse::<u32>().ok())
+                    .flatten()
+            };
+            if let Some(ch) = parsed.and_then(char::from_u32).filter(|c| !c.is_control()) {
+                out.push(ch);
+                rest = &after[semi + 1..];
+                continue;
+            }
+        }
+        out.push_str("&#");
+        rest = after;
+    }
+    out.push_str(rest);
+    out
+}
+
 fn decode_entities(s: &str) -> String {
-    s.replace("&amp;", "&")
+    decode_numeric_entities(s)
         .replace("&lt;", "<")
         .replace("&gt;", ">")
         .replace("&quot;", "\"")
-        .replace("&#39;", "'")
-        .replace("&#x27;", "'")
+        .replace("&apos;", "'")
+        .replace("&nbsp;", " ")
+        .replace("&amp;", "&")
         .trim()
         .to_string()
 }
@@ -206,6 +240,17 @@ fn extract_title(html: &str) -> Option<String> {
     let close = lower[open_end..].find("</title>")? + open_end;
     let text = decode_entities(&html[open_end..close]);
     (!text.is_empty()).then(|| text.chars().take(180).collect())
+}
+
+/// True when `image` lies on the host of `page`, or one of the two is a subdomain of the other. The
+/// user agreed to contact that site only, so a page cannot send Ferric to any other host.
+fn same_site(page: &str, image: &str) -> bool {
+    let host = |url: &str| {
+        let host = reqwest::Url::parse(url).ok()?.domain()?.to_ascii_lowercase();
+        Some(host.strip_prefix("www.").unwrap_or(&host).to_string())
+    };
+    let (Some(page), Some(image)) = (host(page), host(image)) else { return false };
+    page == image || image.ends_with(&format!(".{page}")) || page.ends_with(&format!(".{image}"))
 }
 
 #[tauri::command]
@@ -271,7 +316,7 @@ pub async fn fetch_link_preview(url: String) -> Result<LinkPreview, String> {
         let site_name = extract_meta(&html, "og:site_name");
         let og_image = extract_meta(&html, "og:image");
         let thumb = match og_image {
-            Some(img_url) if img_url.starts_with("https://") => {
+            Some(img_url) if same_site(&url, &img_url) => {
                 match tokio::time::timeout(Duration::from_secs(6), download_limited(&img_url, MAX_PREVIEW_BYTES, 1024)).await {
                     Ok(Some((_, img_bytes))) => {
                         tokio::task::spawn_blocking(move || thumbnail_sized(img_bytes, 420, 280)).await.ok().flatten()
@@ -300,6 +345,17 @@ pub async fn fetch_link_preview(url: String) -> Result<LinkPreview, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_preview_image_comes_from_the_page_site_only() {
+        assert!(same_site("https://example.org/a", "https://example.org/pic.png"));
+        assert!(same_site("https://www.example.org/a", "https://cdn.example.org/pic.png"));
+        assert!(same_site("https://en.example.org/a", "https://example.org/pic.png"));
+        assert!(!same_site("https://example.org/a", "https://tracker.test/pic.png"));
+        assert!(!same_site("https://example.org/a", "https://badexample.org/pic.png"));
+        assert!(!same_site("https://example.org/a", "/pic.png"));
+    }
+
     #[test]
     fn avatar_images_are_bounded_and_reencoded() {
         for addr in [
@@ -320,5 +376,9 @@ mod tests {
             let result = thumbnail(out.into_inner());
             assert_eq!(result.is_some(), width == 128);
         }
+        assert_eq!(
+            decode_entities("sheriff&#039;s &amp; &quot;cops&quot; &#x27;89&#x27; &apos;ok&apos;"),
+            "sheriff's & \"cops\" '89' 'ok'"
+        );
     }
 }

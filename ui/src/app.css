@@ -1216,6 +1216,7 @@ summary:focus-visible,
 .msg-tag-who,
 .msg-content {
   user-select: text;
+  white-space: pre-line; /* a multiline message keeps its line breaks */
 }
 
 /* Stand-ins for the rows out of the DOM: their heights make the scrollbar cover the whole scrollback. */

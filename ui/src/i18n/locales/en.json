@@ -1251,6 +1251,8 @@
     "ua.banReason": "Reason",
     "ua.run": "Run",
     "modern.setServerIcon": "Set server icon…",
+    "modern.loadServerIcon": "Load icon from {host}",
+    "modern.loadServerIconFailed": "The icon could not be loaded from {host}.",
     "modern.removeServerIcon": "Remove server icon",
     "modern.setServerAbbr": "Set abbreviation…",
     "modern.removeServerAbbr": "Reset abbreviation",

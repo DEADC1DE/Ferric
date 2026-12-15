@@ -4,6 +4,19 @@ All notable changes to Ferric are documented in this file.
 
 ## [Unreleased]
 
+### Changed
+- A network's own icon (`005 ICON`) is no longer loaded by itself, because that shows your address to a host the network chose. Right-click the network in the rail to load it; it is then kept.
+- A link preview loads its picture only from the site of the link. With an IRC proxy set up, link previews are off, because they would not use it.
+- `+channel-context` is ignored: anyone could use it to make a private message appear in a channel.
+
+### Fixed
+- Global search returns the newest matches, not the oldest, and its sender and mention filters also apply to saved logs.
+- Server history no longer repeats lines that are already shown from the log or that you sent as one multiline message.
+- Loading older messages into a full window leaves no gap.
+- Messages missed while disconnected are requested again after a reconnect.
+- Every line of a FiSH-encrypted multiline message is decrypted, and multiline messages keep their line breaks.
+- `/register` sends a password with spaces complete.
+
 ## [0.4.0] - 2026-12-14
 
 ### Added

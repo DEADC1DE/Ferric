@@ -154,15 +154,15 @@ impl ChatLog {
         Ok(out.into())
     }
 
-    /// Searches across saved `.log` files on disk, returning up to `limit` newest matches.
+    /// Searches the last `READ_TAIL_BYTES` of every saved `.log` file and returns the `limit` newest
+    /// lines that `keep(network, text)` accepts, newest first.
     pub fn search_logs(
         &self,
-        query: &str,
+        keep: impl Fn(&str, &str) -> bool,
         network_filter: Option<&str>,
         target_filter: Option<&str>,
         limit: usize,
     ) -> io::Result<Vec<LoggedSearchHit>> {
-        let q = query.trim().to_ascii_lowercase();
         let cap = limit.clamp(1, 200);
         let mut hits: Vec<LoggedSearchHit> = Vec::new();
         let Ok(nets) = fs::read_dir(&self.base_dir) else {
@@ -213,22 +213,20 @@ impl ChatLog {
                 if start > 0 {
                     lines.next();
                 }
-                for line in lines {
-                    let Some((secs, rest)) = parse_line_time(line) else {
-                        continue;
-                    };
-                    if q.is_empty() || rest.to_ascii_lowercase().contains(&q) {
-                        hits.push(LoggedSearchHit {
+                // Newest first, at most `cap` per file: more of one file can never be in the result.
+                hits.extend(
+                    lines
+                        .rev()
+                        .filter_map(parse_line_time)
+                        .filter(|(_, rest)| keep(&net_name, rest))
+                        .take(cap)
+                        .map(|(secs, rest)| LoggedSearchHit {
                             network: net_name.clone(),
                             target: target.clone(),
                             secs,
                             text: rest.to_string(),
-                        });
-                        if hits.len() >= cap * 4 {
-                            break;
-                        }
-                    }
-                }
+                        }),
+                );
             }
         }
         hits.sort_by(|a, b| b.secs.cmp(&a.secs));
@@ -550,12 +548,24 @@ mod tests {
         let dir = TempDir::new();
         let log = write_log(&dir, "net1", "#alpha", "2024-01-01 10:00:00 <alice> check https://example.org\n");
         let _ = write_log(&dir, "net2", "#beta", "2024-01-01 10:01:00 <bob> ordinary line\n");
-        let all = log.search_logs("https://", None, None, 10).unwrap();
+        let has = |word: &'static str| move |_: &str, text: &str| text.contains(word);
+        let all = log.search_logs(has("https://"), None, None, 10).unwrap();
         assert_eq!(all.len(), 1);
         assert_eq!(all[0].network, "net1");
         assert_eq!(all[0].target, "#alpha");
-        let filtered = log.search_logs("line", Some("net2"), Some("#alpha"), 10).unwrap();
+        let filtered = log.search_logs(has("line"), Some("net2"), Some("#alpha"), 10).unwrap();
         assert!(filtered.is_empty());
         assert_eq!(format_server_time_ms(1_795_341_600_250), "2026-11-22T10:00:00.250Z");
+    }
+
+    #[test]
+    fn search_logs_returns_the_newest_matches_of_all_files() {
+        let dir = TempDir::new();
+        let many: String = (0..50).map(|i| format!("2024-01-01 10:00:{i:02} <alice> needle {i}\n")).collect();
+        let log = write_log(&dir, "net", "#busy", &many);
+        let _ = write_log(&dir, "net", "#quiet", "2025-01-01 10:00:00 <bob> needle newest\n");
+        let found = log.search_logs(|_, text| text.contains("needle"), None, None, 3).unwrap();
+        let texts: Vec<&str> = found.iter().map(|hit| hit.text.as_str()).collect();
+        assert_eq!(texts, ["<bob> needle newest", "<alice> needle 49", "<alice> needle 48"]);
     }
 }

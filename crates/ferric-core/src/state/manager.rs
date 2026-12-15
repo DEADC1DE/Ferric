@@ -1,8 +1,8 @@
 use serde::{Deserialize, Serialize};
 use std::collections::hash_map::DefaultHasher;
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::hash::{Hash, Hasher};
-use crate::connection::event::IrcEvent;
+use crate::connection::event::{HistoryItem, IrcEvent};
 use crate::protocol::{IrcMessage, StyledSpan};
 use crate::text::{is_channel_name_with, strip_status_prefix};
 
@@ -291,6 +291,8 @@ pub const MAX_TOPIC_HISTORY: usize = 50;
 
 /// A buffer keeps at most this many messages; the oldest are dropped first.
 pub const MAX_BUFFER_MESSAGES: usize = 2000;
+/// How far a line from the server history and the same line stored here may be apart.
+const HISTORY_CLOCK_SKEW_MS: u64 = 5_000;
 
 /// A network keeps at most this many query buffers.
 pub const MAX_QUERY_BUFFERS: usize = 200;
@@ -390,6 +392,40 @@ impl BufferState {
             }
         }
         self.messages.push_back(message);
+    }
+
+    /// The lines of a server history batch this buffer does not hold yet, oldest first. A line that
+    /// is here without a msgid (read from the log, or sent by us) takes over the server's msgid.
+    fn new_history_lines<'a>(&mut self, items: &'a [HistoryItem]) -> Vec<&'a HistoryItem> {
+        let mut known: HashSet<String> = self.messages.iter().filter_map(|m| m.msgid.clone()).collect();
+        let mut taken: HashSet<u64> = HashSet::new();
+        let mut fresh = Vec::new();
+        for item in items {
+            if item.msgid.as_ref().is_some_and(|id| known.contains(id)) {
+                continue;
+            }
+            // The log has the local time and no line breaks, so the two can differ a little.
+            let same = self.messages.iter_mut().find(|m| {
+                (m.msgid.is_none() || item.msgid.is_none())
+                    && m.timestamp.abs_diff(item.timestamp) <= HISTORY_CLOCK_SKEW_MS
+                    && m.sender.eq_ignore_ascii_case(&item.sender)
+                    && m.text.replace('\n', " ") == item.text.replace('\n', " ")
+                    && !taken.contains(&m.id)
+            });
+            if let Some(line) = same {
+                taken.insert(line.id);
+                if line.msgid.is_none() && item.msgid.is_some() {
+                    line.msgid.clone_from(&item.msgid);
+                    self.changed_ids.insert(line.id);
+                    self.edit_revision = self.edit_revision.wrapping_add(1);
+                }
+            } else {
+                fresh.push(item);
+            }
+            known.extend(item.msgid.clone());
+        }
+        fresh.sort_by_key(|item| item.timestamp);
+        fresh
     }
 }
 
@@ -1243,6 +1279,8 @@ impl AppState {
                 for buf in net.buffers.values_mut() {
                     buf.users.clear();
                     buf.invalidate_lists_hash();
+                    // The next join or switch asks the server for what was missed meanwhile.
+                    buf.history_loaded = false;
                 }
                 // Options > IRC: without "keep open" the channel windows close, unless they are
                 // kept to be rejoined on the next connect.
@@ -2121,75 +2159,61 @@ impl AppState {
                 let is_chan = is_channel_name_with(&stripped, chantypes.as_deref());
                 let buf_key = stripped.to_lowercase();
                 let mut next_id = self.next_msg_id;
-                let mut inserted = 0usize;
-                let mut sort_needed = false;
                 let net_active = self.active_network.as_deref() == Some(network);
-                {
-                    let net = self.ensure_network(network);
-                    let own = net.nick.clone();
-                    if !is_chan && buf_key != "status" {
-                        net.make_room_for_query(&buf_key);
+                let net = self.ensure_network(network);
+                let own = net.nick.clone();
+                if !is_chan && buf_key != "status" {
+                    net.make_room_for_query(&buf_key);
+                }
+                let is_shown = net_active && net.active_buffer == buf_key;
+                let buffer = net.buffers.entry(buf_key.clone()).or_insert_with(|| BufferState {
+                    name: stripped.clone(),
+                    is_channel: is_chan,
+                    topic: (!is_chan).then(|| format!("Private conversation with {}", stripped)),
+                    ..Default::default()
+                });
+                buffer.history_loaded = true;
+                buffer.history_exhausted = *end_of_history;
+                let lines = buffer.new_history_lines(items);
+                let sort_needed = buffer.messages.back().zip(lines.first()).is_some_and(|(old, new)| new.timestamp < old.timestamp);
+                for item in lines {
+                    next_id += 1;
+                    let from_other = !item.sender.eq_ignore_ascii_case(&own);
+                    let is_highlight = from_other && mentions_nick(&item.text, &own);
+                    if !is_shown && buffer.last_read_ts > 0 && item.timestamp > buffer.last_read_ts && from_other && item.sender != "*" {
+                        buffer.unread_count += 1;
+                        buffer.highlight_count += u32::from(is_highlight);
                     }
-                    let is_shown = net_active && net.active_buffer == buf_key;
-                    let buffer = net.buffers.entry(buf_key.clone()).or_insert_with(|| BufferState {
-                        name: stripped.clone(),
-                        is_channel: is_chan,
-                        topic: (!is_chan).then(|| format!("Private conversation with {}", stripped)),
+                    buffer.messages.push_back(ChatMessage {
+                        id: next_id,
+                        sender: item.sender.clone(),
+                        text: item.text.clone(),
+                        is_notice: item.is_notice,
+                        is_action: item.is_action,
+                        is_encrypted: item.is_encrypted,
+                        is_highlight,
+                        timestamp: item.timestamp,
+                        msgid: item.msgid.clone(),
+                        reply_to: item.reply_to.clone(),
+                        is_bot: item.is_bot,
+                        is_oper: item.is_oper,
+                        reactions: item.reactions.clone(),
+                        redacted: item.redacted,
+                        redact_reason: item.redact_reason.clone(),
                         ..Default::default()
                     });
-                    buffer.history_loaded = true;
-                    buffer.history_exhausted = *end_of_history;
-                    let max_existing_ts = buffer.messages.back().map(|m| m.timestamp).unwrap_or(0);
-                    for item in items {
-                        let dup = item.msgid.as_ref().is_some_and(|mid| {
-                            buffer.messages.iter().any(|m| m.msgid.as_deref() == Some(mid.as_str()))
-                        }) || buffer.messages.iter().any(|m| {
-                            (m.timestamp / 1000) == (item.timestamp / 1000)
-                                && m.sender.eq_ignore_ascii_case(&item.sender)
-                                && m.text == item.text
-                        });
-                        if dup {
-                            continue;
-                        }
-                        if item.timestamp < max_existing_ts {
-                            sort_needed = true;
-                        }
-                        next_id += 1;
-                        let is_hl = !item.sender.eq_ignore_ascii_case(&own) && mentions_nick(&item.text, &own);
-                        if !is_shown && buffer.last_read_ts > 0 && item.timestamp > buffer.last_read_ts && !item.sender.eq_ignore_ascii_case(&own) && item.sender != "*" {
-                            buffer.unread_count += 1;
-                            if is_hl {
-                                buffer.highlight_count += 1;
-                            }
-                        }
-                        buffer.push_message(ChatMessage {
-                            id: next_id,
-                            sender: item.sender.clone(),
-                            text: item.text.clone(),
-                            spans: Vec::new(),
-                            event: None,
-                            is_notice: item.is_notice,
-                            is_action: item.is_action,
-                            is_encrypted: item.is_encrypted,
-                            is_highlight: is_hl,
-                            timestamp: item.timestamp,
-                            from_log: false,
-                            msgid: item.msgid.clone(),
-                            reply_to: item.reply_to.clone(),
-                            is_bot: item.is_bot,
-                            is_oper: item.is_oper,
-                            reactions: item.reactions.clone(),
-                            redacted: item.redacted,
-                            redact_reason: item.redact_reason.clone(),
-                        });
-                        inserted += 1;
-                    }
-                    if sort_needed && inserted > 0 {
-                        buffer.messages.make_contiguous().sort_by_key(|m| (m.timestamp, m.id));
+                }
+                if sort_needed {
+                    buffer.messages.make_contiguous().sort_by_key(|m| (m.timestamp, m.id));
+                }
+                // Sorted first, so a full window drops the oldest lines and keeps no gap.
+                while buffer.messages.len() > MAX_BUFFER_MESSAGES {
+                    if let Some(old) = buffer.messages.pop_front() {
+                        buffer.changed_ids.remove(&old.id);
                     }
                 }
                 self.next_msg_id = next_id;
-                if sort_needed && inserted > 0 {
+                if sort_needed {
                     self.sent_to_ui.remove(&(network.clone(), buf_key));
                 }
             }
@@ -3848,8 +3872,9 @@ mod query_focus_tests {
 
 #[cfg(test)]
 mod ircv3_tests {
-    use super::AppState;
+    use super::{AppState, HistoryItem, MAX_BUFFER_MESSAGES};
     use crate::connection::IrcEvent;
+    use crate::state::ChatMessage;
     use std::collections::BTreeMap;
 
     #[test]
@@ -3962,6 +3987,82 @@ mod ircv3_tests {
             targets: vec!["alice".into()],
         });
         assert_eq!(st.networks["net"].monitor_online, vec!["Charlie"]);
+    }
+
+    fn history_room(lines: &[(&str, u64, Option<&str>, bool)]) -> AppState {
+        let mut st = AppState::new();
+        st.handle_event(&IrcEvent::Connected { network: "net".into(), server: "irc.test".into() });
+        join_room(&mut st);
+        let room = st.networks.get_mut("net").unwrap().buffers.get_mut("#room").unwrap();
+        room.messages.clear();
+        for (i, (text, timestamp, msgid, from_log)) in lines.iter().enumerate() {
+            room.push_message(ChatMessage {
+                id: 1000 + i as u64,
+                sender: "Alice".into(),
+                text: text.to_string(),
+                timestamp: *timestamp,
+                msgid: msgid.map(str::to_string),
+                from_log: *from_log,
+                ..Default::default()
+            });
+        }
+        st.next_msg_id = 10_000;
+        st
+    }
+
+    fn join_room(st: &mut AppState) {
+        st.handle_event(&IrcEvent::Join {
+            network: "net".into(), channel: "#room".into(), nick: "FerricUser".into(), host: None, address: None,
+        });
+    }
+
+    fn history(st: &mut AppState, lines: &[(String, u64, String)]) {
+        let items = lines.iter().map(|(text, timestamp, msgid)| HistoryItem {
+            sender: "Alice".into(), target: "#room".into(), text: text.clone(), timestamp: *timestamp,
+            msgid: Some(msgid.clone()), is_notice: false, is_action: false, is_encrypted: false,
+            sender_host: None, reply_to: None, is_bot: false, is_oper: false,
+            reactions: BTreeMap::new(), redacted: false, redact_reason: None,
+        }).collect();
+        st.handle_event(&IrcEvent::HistoryBatch { network: "net".into(), target: "#room".into(), items, end_of_history: false });
+    }
+
+    #[test]
+    fn server_history_does_not_repeat_lines_from_the_log_or_our_own_multiline_message() {
+        let mut st = history_room(&[("hi", 101_000, None, true), ("a b", 102_000, None, true), ("lol", 103_000, Some("m3"), false)]);
+        history(&mut st, &[
+            ("hi".into(), 99_800, "m1".into()),
+            ("a\nb".into(), 102_400, "m2".into()),
+            ("lol".into(), 103_000, "m3".into()),
+            // Said twice within a second: two messages, not one.
+            ("lol".into(), 103_500, "m4".into()),
+        ]);
+        let got: Vec<_> = st.networks["net"].buffers["#room"].messages.iter().map(|m| (m.text.as_str(), m.msgid.as_deref().unwrap())).collect();
+        assert_eq!(got, [("hi", "m1"), ("a b", "m2"), ("lol", "m3"), ("lol", "m4")]);
+    }
+
+    #[test]
+    fn older_history_leaves_no_gap_in_a_full_window() {
+        let lines: Vec<(String, u64, String)> = (0..MAX_BUFFER_MESSAGES as u64 - 10)
+            .map(|i| (format!("new {i}"), 1_000_000 + i * 10_000, format!("n{i}"))).collect();
+        let mut st = history_room(&[]);
+        history(&mut st, &lines);
+        let older: Vec<(String, u64, String)> = (0..50).map(|i| (format!("old {i}"), 1_000 + i * 10_000, format!("o{i}"))).collect();
+        history(&mut st, &older);
+        let msgs = &st.networks["net"].buffers["#room"].messages;
+        assert_eq!(msgs.len(), MAX_BUFFER_MESSAGES);
+        let around: Vec<&str> = msgs.iter().skip(8).take(4).map(|m| m.text.as_str()).collect();
+        assert_eq!(around, ["old 48", "old 49", "new 0", "new 1"]);
+    }
+
+    #[test]
+    fn a_reconnect_asks_for_the_history_again() {
+        let mut st = history_room(&[]);
+        history(&mut st, &[]);
+        assert!(st.networks["net"].buffers["#room"].history_loaded);
+        st.handle_event(&IrcEvent::Disconnected { network: "net".into(), reason: "gone".into() });
+        st.handle_event(&IrcEvent::Connected { network: "net".into(), server: "irc.test".into() });
+        join_room(&mut st);
+        assert!(!st.networks["net"].buffers["#room"].history_loaded);
     }
 
     #[test]
