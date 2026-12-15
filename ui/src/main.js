@@ -815,7 +815,9 @@ function mountAppShell() {
   updateModern = mountModern({
     state, networks: sortedNetworks, activate: activateBuffer, find: openLogFind,
     profile: showAvatar, connect: openConnectDialog, refresh: renderSoon,
-    fetchIcon: (url) => (isTauri ? invoke("fetch_avatar", { url }) : Promise.reject(new Error("desktop only"))),
+    canFetchIcon: canFetchDirectly,
+    fetchIcon: (url) => invoke("fetch_avatar", { url }),
+    notify: pushStatusNotice,
   });
   applyI18n(app);
   applyTheme(activeTheme, false);
@@ -887,7 +889,7 @@ function mountAppShell() {
       const trustHost = previewLoadBtn.dataset.trustHost;
       const url = previewLoadBtn.dataset.previewUrl;
       if (trustHost) trustPreviewHost(trustHost);
-      if (url && isTauri) {
+      if (url && canFetchDirectly()) {
         requestLinkPreview(url, {
           invoke,
           onUpdate: () => {
@@ -1269,7 +1271,7 @@ function showAvatar(nick) {
     const current = state.networks[net.id];
     if (current && isTauri) syncAvatars(current, invoke);
     refreshAvatars(net.id, nick || net.current_nick || net.nick);
-  }, isTauri && !proxySettings.enabled);
+  }, canFetchDirectly());
 }
 
 function attachDelegatedHandlers() {
@@ -4128,7 +4130,7 @@ function buildMessageRow(msg, nickColor, modePrefix) {
     reactionsHtml = `<div class="msg-reactions">${pills}</div>`;
   }
   const previewsHtml = renderMessagePreviewsHtml(msg, {
-    isTauri,
+    canFetch: canFetchDirectly(),
     invoke,
     onUpdate: () => { rowHtmlCache.clear(); renderSoon(); },
   });
@@ -5133,7 +5135,7 @@ async function handleUserInput(text, networkId = state.active_network) {
         if (!pass || !validIrcToken(acct) || !validIrcToken(email)) {
           pushStatusNotice(net.id, "Usage: /register <account|*> <email|*> <password>", net.active_buffer);
         } else if (isTauri) {
-          await invoke("send_raw", { network: net.id, raw: `REGISTER ${acct} ${email} ${pass}` });
+          await invoke("send_raw", { network: net.id, raw: `REGISTER ${acct} ${email} :${pass}` });
         }
         break;
       }
@@ -6765,6 +6767,9 @@ const proxySettings = {
   port: textSetting(appOptions.proxyPort, 5),
   username: textSetting(appOptions.proxyUserId, 255),
 };
+
+// Pictures and previews are fetched without the IRC proxy, so with a proxy set up they stay off.
+const canFetchDirectly = () => isTauri && !proxySettings.enabled;
 
 let proxyPassword = appOptions.proxyPassword || "";
 let identdError = "";

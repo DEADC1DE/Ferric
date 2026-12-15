@@ -287,11 +287,10 @@ fn format_log_line(sender: &str, text: &str, is_action: bool) -> String {
     }
 }
 
-/// The chat message a log line stands for, read back from `format_log_line`'s form ("<nick> text" or
-/// "* nick text"). Any other line shows as a notice.
-fn message_from_log_line(line: &ferric_core::logging::LoggedLine) -> ferric_core::state::ChatMessage {
-    let text = line.text.as_str();
-    let (sender, body, is_action, is_notice) = if let Some(rest) = text.strip_prefix("* ") {
+/// Sender, text, "is an action" and "is a notice" of a line in `format_log_line`'s form ("<nick> text"
+/// or "* nick text"). Any other line is a notice.
+fn split_log_line(text: &str) -> (&str, &str, bool, bool) {
+    if let Some(rest) = text.strip_prefix("* ") {
         match rest.split_once(' ') {
             Some((nick, body)) => (nick, body, true, false),
             None => ("*", text, false, true),
@@ -303,7 +302,12 @@ fn message_from_log_line(line: &ferric_core::logging::LoggedLine) -> ferric_core
         }
     } else {
         ("*", text, false, true)
-    };
+    }
+}
+
+/// The chat message a log line stands for.
+fn message_from_log_line(line: &ferric_core::logging::LoggedLine) -> ferric_core::state::ChatMessage {
+    let (sender, body, is_action, is_notice) = split_log_line(&line.text);
     ferric_core::state::ChatMessage {
         id: 0,
         sender: sender.to_string(),
@@ -1326,6 +1330,24 @@ struct GlobalSearchHit {
     from_disk: bool,
 }
 
+/// What a search looks for, the same for open windows and log files. All texts are lowercase.
+struct SearchFilter {
+    query: String,
+    sender: String,
+    links: bool,
+    mentions: bool,
+}
+
+impl SearchFilter {
+    fn accepts(&self, sender: &str, text: &str, highlight: bool, own: &str) -> bool {
+        let (sender, text) = (sender.to_ascii_lowercase(), text.to_ascii_lowercase());
+        (self.query.is_empty() || text.contains(&self.query) || sender.contains(&self.query))
+            && sender.contains(&self.sender)
+            && (!self.links || text.contains("https://") || text.contains("http://"))
+            && (!self.mentions || highlight || (!own.is_empty() && text.contains(own)))
+    }
+}
+
 #[tauri::command]
 async fn search_all_history(
     query: String,
@@ -1337,12 +1359,15 @@ async fn search_all_history(
     limit: Option<usize>,
     state: State<'_, Arc<AppSharedState>>,
 ) -> Result<Vec<GlobalSearchHit>, String> {
-    let q = query.trim().to_ascii_lowercase();
-    let s_filter = sender.as_deref().map(|s| s.trim().to_ascii_lowercase()).filter(|s| !s.is_empty());
-    let links = links_only.unwrap_or(false);
-    let mentions = mentions_only.unwrap_or(false);
+    let filter = SearchFilter {
+        query: query.trim().to_ascii_lowercase(),
+        sender: sender.unwrap_or_default().trim().to_ascii_lowercase(),
+        links: links_only.unwrap_or(false),
+        mentions: mentions_only.unwrap_or(false),
+    };
     let max_hits = limit.unwrap_or(100).clamp(1, 200);
     let mut hits: Vec<GlobalSearchHit> = Vec::new();
+    let mut own_nicks: HashMap<String, String> = HashMap::new();
 
     {
         let app_st = state.app_state.lock().await;
@@ -1352,44 +1377,30 @@ async fn search_all_history(
                     continue;
                 }
             }
-            let own = net.nick.clone();
+            let own = net.nick.to_ascii_lowercase();
+            own_nicks.insert(net_id.to_ascii_lowercase(), own.clone());
             for (buf_key, buf) in &net.buffers {
                 if let Some(ref bf) = buffer {
                     if !bf.is_empty() && !buf_key.eq_ignore_ascii_case(bf) && !buf.name.eq_ignore_ascii_case(bf) {
                         continue;
                     }
                 }
-                for msg in buf.messages.iter().rev() {
-                    if msg.redacted {
-                        continue;
-                    }
-                    if let Some(ref sf) = s_filter {
-                        if !msg.sender.to_ascii_lowercase().contains(sf) {
-                            continue;
-                        }
-                    }
-                    if mentions && !msg.is_highlight && (own.is_empty() || !msg.text.to_ascii_lowercase().contains(&own.to_ascii_lowercase())) {
-                        continue;
-                    }
-                    let text_l = msg.text.to_ascii_lowercase();
-                    if links && !text_l.contains("https://") && !text_l.contains("http://") {
-                        continue;
-                    }
-                    if !q.is_empty() && !text_l.contains(&q) && !msg.sender.to_ascii_lowercase().contains(&q) {
-                        continue;
-                    }
-                    hits.push(GlobalSearchHit {
-                        network: net_id.clone(),
-                        buffer: buf.name.clone(),
-                        sender: msg.sender.clone(),
-                        text: msg.text.clone(),
-                        timestamp: msg.timestamp,
-                        from_disk: false,
-                    });
-                    if hits.len() >= max_hits * 2 {
-                        break;
-                    }
-                }
+                // Newest first, at most `max_hits` per window, so one busy window cannot crowd out the rest.
+                hits.extend(
+                    buf.messages
+                        .iter()
+                        .rev()
+                        .filter(|msg| !msg.redacted && filter.accepts(&msg.sender, &msg.text, msg.is_highlight, &own))
+                        .take(max_hits)
+                        .map(|msg| GlobalSearchHit {
+                            network: net_id.clone(),
+                            buffer: buf.name.clone(),
+                            sender: msg.sender.clone(),
+                            text: msg.text.clone(),
+                            timestamp: msg.timestamp,
+                            from_disk: false,
+                        }),
+                );
             }
         }
     }
@@ -1398,27 +1409,22 @@ async fn search_all_history(
     if let Some(dir) = log_dir {
         let nf = network.clone();
         let bf = buffer.clone();
-        let disk_q = if q.is_empty() && links { "http".to_string() } else { q.clone() };
         let disk_hits = tokio::task::spawn_blocking(move || {
-            ChatLog::new(dir).search_logs(&disk_q, nf.as_deref(), bf.as_deref(), max_hits).unwrap_or_default()
+            let keep = |net: &str, line: &str| {
+                let (sender, body, ..) = split_log_line(line);
+                let own = own_nicks.get(&net.to_ascii_lowercase()).map_or("", String::as_str);
+                filter.accepts(sender, body, false, own)
+            };
+            ChatLog::new(dir).search_logs(keep, nf.as_deref(), bf.as_deref(), max_hits).unwrap_or_default()
         }).await.unwrap_or_default();
 
         for dh in disk_hits {
-            let line_l = dh.text.to_ascii_lowercase();
-            if links && !line_l.contains("https://") && !line_l.contains("http://") {
-                continue;
-            }
-            if let Some(ref sf) = s_filter {
-                if !line_l.starts_with(&format!("<{sf}")) && !line_l.contains(sf) {
-                    continue;
-                }
-            }
             let ts = dh.secs * 1000;
             let dup = hits.iter().any(|h| {
                 h.network.eq_ignore_ascii_case(&dh.network)
                     && h.buffer.eq_ignore_ascii_case(&dh.target)
                     && (h.timestamp / 1000) == dh.secs
-                    && dh.text.contains(&h.text)
+                    && dh.text.contains(&h.text.replace('\n', " "))
             });
             if !dup {
                 hits.push(GlobalSearchHit {
@@ -2135,10 +2141,6 @@ async fn intercept_dh1080<R: tauri::Runtime>(
         if !allowed {
             return true; // over the limit: drop silently
         }
-        {
-            let mut app_st = state.app_state.lock().await;
-            ensure_query_buffer(&mut app_st, network, sender);
-        }
     }
     // An ECB exchange must not replace a CBC key the user already has: that would weaken the
     // channel without a word. The exchange is dropped and the user is told.
@@ -2163,6 +2165,10 @@ async fn intercept_dh1080<R: tauri::Runtime>(
             dh1080_status(state, app, network, sender, line).await;
             return true;
         }
+    }
+    if msg.kind == Dh1080Kind::Init {
+        let mut app_st = state.app_state.lock().await;
+        ensure_query_buffer(&mut app_st, network, sender);
     }
     let pending = match msg.kind {
         Dh1080Kind::Init => None,
@@ -4978,6 +4984,7 @@ mod tests {
 
         assert!(intercept_dh1080(&state, app.handle(), &client, &offer).await);
         assert_eq!(client.get_fish_key("alice").await.as_deref(), Some("cbc:oldkey"));
+        assert!(!state.app_state.lock().await.networks["local"].buffers.contains_key("alice"));
 
         // Someone with a key of their own takes the nick.
         store_fish_key(&state, Some("local"), "mallory", "cbc:other").await.unwrap();
@@ -5276,6 +5283,17 @@ mod tests {
         assert_eq!((action.sender.as_str(), action.text.as_str(), action.is_action), ("bob", "waves", true));
         let other = message_from_log_line(&line("plain text"));
         assert_eq!((other.sender.as_str(), other.text.as_str(), other.is_notice), ("*", "plain text", true));
+    }
+
+    #[test]
+    fn the_search_filters_apply_to_sender_text_links_and_mentions() {
+        let filter = |query: &str, sender: &str, links, mentions| SearchFilter { query: query.into(), sender: sender.into(), links, mentions };
+        assert!(filter("hello", "", false, false).accepts("Bob", "Hello there", false, "me"));
+        assert!(filter("bob", "", false, false).accepts("Bob", "hi", false, "me"));
+        assert!(!filter("", "bob", false, false).accepts("Ann", "bob said hi", false, "me"));
+        assert!(!filter("", "", true, false).accepts("Bob", "http is a protocol", false, "me"));
+        assert!(filter("", "", false, true).accepts("Bob", "ping Me", false, "me"));
+        assert!(!filter("", "", false, true).accepts("Bob", "ping all", false, ""));
     }
 
     /// The newest log lines from before this run go in front of a window once, and only for the kinds
