@@ -5,6 +5,13 @@
 <h1 align="center">IRC for people who never /quit</h1>
 
 <p align="center">
+  <a href="https://github.com/DEADC1DE/Ferric/actions/workflows/ui-tests.yml"><img src="https://github.com/DEADC1DE/Ferric/actions/workflows/ui-tests.yml/badge.svg" alt="UI tests"></a>
+  <a href="https://github.com/DEADC1DE/Ferric/releases"><img src="https://img.shields.io/github/v/release/DEADC1DE/Ferric?display_name=tag&sort=semver" alt="Latest release"></a>
+  <a href="https://github.com/DEADC1DE/Ferric/releases"><img src="https://img.shields.io/github/downloads/DEADC1DE/Ferric/total" alt="Downloads"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/DEADC1DE/Ferric" alt="MIT License"></a>
+</p>
+
+<p align="center">
   Ferric brings your networks, FiSH keys and scripts together in one desktop client for <strong>Windows and Linux</strong>.<br>
   <strong><a href="https://github.com/DEADC1DE/Ferric/releases">Download Ferric</a></strong> &nbsp; · &nbsp;
   <a href="#quick-start">Quick start</a> &nbsp; · &nbsp;
@@ -123,6 +130,20 @@ Select text to copy it. Hold **Ctrl** while selecting to preserve IRC formatting
 Unknown slash commands may be forwarded to the server. Keep passwords and keys out of raw commands.
 
 </details>
+
+## How Ferric compares
+
+Ferric is aimed at people who liked the classic mIRC and HexChat workflow but want an actively developed, native client that keeps up with modern IRCv3.
+
+| | Ferric | mIRC | HexChat | WeeChat | Halloy |
+| --- | --- | --- | --- | --- | --- |
+| Interface | Native desktop (Rust + Tauri) | Native desktop | Native desktop (GTK) | Terminal | Native desktop (Rust + iced) |
+| Platforms | Windows, Linux | Windows | Windows, Unix-like | Linux, macOS, BSD | Windows, macOS, Linux |
+| License | Free, MIT | Commercial (30-day trial) | Free, discontinued | Free, GPL-3.0 | Free, GPL-3.0 |
+| Built-in FiSH | ECB, CBC, DH1080 | Via script or DLL | Via plugin | Via plugin or script | Not built in |
+| Scripting | `.mrc` scripts and aliases, Python | mIRC scripting | Scripting plugins | Plugins in many languages | Not built in |
+
+HexChat 2.16.2 was its final release. WeeChat and Irssi are terminal clients; Halloy is a newer native desktop client. The table reflects publicly documented features as of December 2026 — corrections are welcome via an issue.
 
 ## Scripting
 
