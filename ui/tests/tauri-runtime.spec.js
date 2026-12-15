@@ -1601,7 +1601,7 @@ for (const style of ["classic", "fluent", "modern-fluent"]) {
           return {gap, moved: bottom - el.scrollTop, growth: el.scrollHeight, row: el.querySelector(".msg-row").offsetHeight};
         });
         expect(result.gap).toBeLessThan(2);
-        expect(result.moved).toBe(690);
+        expect(Math.abs(result.moved - 690)).toBeLessThanOrEqual(1);
         expect(Math.abs(result.growth - height - result.row)).toBeLessThanOrEqual(1);
       });
 

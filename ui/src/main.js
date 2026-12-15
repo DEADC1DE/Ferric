@@ -518,7 +518,7 @@ const state = {
   nickColors: readViewFlag("nickColors", true),
   showNicklistAvatars: readViewFlag("showNicklistAvatars", true),
   showChatAvatars: readViewFlag("showChatAvatars", false),
-  logColumns: readViewFlag("logColumns", true),
+  logColumns: readViewFlag("logColumns", false),
   showServerBadges: readViewFlag("showServerBadges", true),
   showChannelBadges: readViewFlag("showChannelBadges", true),
   collapsedNets: {},

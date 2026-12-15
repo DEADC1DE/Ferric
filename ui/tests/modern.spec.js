@@ -48,6 +48,8 @@ test("the own nick and the other styles offer no favourite", async ({ page }) =>
 });
 
 test("the log is a table whose columns line up, and copied text keeps its spaces", async ({ page }) => {
+  await page.evaluate(() => localStorage.setItem("ferric-log-columns", "on"));
+  await page.reload();
   const edges = await page.evaluate(() => {
     const left = (el) => Math.round(el.getBoundingClientRect().left);
     const rows = [...document.querySelectorAll(".msg-row")];
@@ -156,18 +158,18 @@ test("the news ticker runs across the title bar, the server info and the search 
   await expect(page.locator(".app-status #toolbar-rss")).toHaveCount(0);
 });
 
-test("log columns can be switched off in Options and the choice is kept", async ({ page }) => {
-  await expect(page.locator(".m-columns")).toBeVisible();
-  await expect(page.locator("#app")).not.toHaveClass(/no-log-columns/);
+test("log columns default to off, can be switched in Options, and the choice is kept", async ({ page }) => {
+  await expect(page.locator("#app")).toHaveClass(/no-log-columns/);
+  await expect(page.locator(".m-columns")).toBeHidden();
   await page.getByRole("button", { name: "Options", exact: true }).click();
   await page.locator('.options-tree [data-page="display"]').click();
-  await page.locator("#options-log-columns").uncheck();
+  await page.locator("#options-log-columns").check();
   await page.locator("#options-ok").click();
-  await expect(page.locator("#app")).toHaveClass(/no-log-columns/);
-  await expect(page.locator(".m-columns")).toBeHidden();
+  await expect(page.locator(".m-columns")).toBeVisible();
+  await expect(page.locator("#app")).not.toHaveClass(/no-log-columns/);
   await page.reload();
-  await expect(page.locator("#app")).toHaveClass(/no-log-columns/);
-  await expect(page.locator(".m-columns")).toBeHidden();
+  await expect(page.locator(".m-columns")).toBeVisible();
+  await expect(page.locator("#app")).not.toHaveClass(/no-log-columns/);
 });
 
 test("the address book rank colors apply in Modern, and a plain nick keeps its own color", async ({ page }) => {
