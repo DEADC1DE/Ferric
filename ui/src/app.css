@@ -4908,30 +4908,30 @@ input[type="checkbox"] {
   background-color: var(--col-background, var(--paper));
 }
 
-:root[data-style="fluent"]:not([data-auto-scheme]) .sidebar {
+:root[data-style="fluent"]:not([data-auto-sidebar]) .sidebar {
   background: var(--col-treebar-bg, var(--sidebar));
 }
 
-:root[data-style="fluent"]:not([data-auto-scheme]) .nicklist {
+:root[data-style="fluent"]:not([data-auto-nicklist]) .nicklist {
   background: var(--col-listbox-bg, var(--sidebar));
 }
 
-:root[data-style="fluent"]:not([data-auto-scheme]) .input-area {
+:root[data-style="fluent"]:not([data-auto-input]) .input-area {
   background: var(--col-editbox-bg, var(--field));
 }
 
-:root[data-style="fluent"]:not([data-auto-scheme]) .chat-input {
+:root[data-style="fluent"]:not([data-auto-input]) .chat-input {
   color: var(--col-editbox, var(--text));
 }
 
 /* The list rows read these variables, so a saved scheme's list text colors reach them.
    Unread, highlight and selection colors have their own rules and stay. */
-:root:not([data-auto-scheme]) .sidebar {
+:root:not([data-auto-sidebar]) .sidebar {
   --text: var(--col-treebar);
   color: var(--col-treebar);
 }
 
-:root:not([data-auto-scheme]) .nicklist {
+:root:not([data-auto-nicklist]) .nicklist {
   --text: var(--col-listbox);
   --nicklist-text: var(--col-listbox);
   color: var(--col-listbox);

@@ -242,6 +242,39 @@ test("Saving a color scheme in Modern applies chat, listbox, and editbox colors"
   await expect(page.locator(".input-row")).toHaveCSS("background-color", "rgb(0, 0, 0)");
 });
 
+test("changing only the chat background in Modern leaves sidebar, nicklist and input on the theme style", async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem("ferric-ui-style", "modern-fluent");
+    localStorage.setItem("ferric-theme", "dark");
+    localStorage.removeItem("ferric-color-schemes");
+    localStorage.removeItem("ferric-active-color-scheme");
+  });
+  await page.goto("/");
+  const targets = [
+    ["#messages-log", "backgroundColor"],
+    [".sidebar", "backgroundColor"],
+    [".sidebar", "color"],
+    ["#nicklist", "backgroundColor"],
+    ["#nicklist", "color"],
+    [".input-row", "backgroundColor"],
+    [".network-header .network-name", "color"],
+  ];
+  const read = (selector, prop) => page.locator(selector).first().evaluate((el, p) => getComputedStyle(el)[p], prop);
+  const before = {};
+  for (const [selector, prop] of targets) before[selector + prop] = await read(selector, prop);
+
+  await page.locator("#m-logo").click();
+  await page.getByRole("button", { name: "Colors", exact: true }).click();
+  await page.locator(".color-box-chat").evaluate((el) => el.click());
+  await page.locator('.color-swatch[data-color="#000000"]').first().click();
+  await page.locator("#btn-colors-ok").click();
+
+  await expect(page.locator("#messages-log")).toHaveCSS("background-color", "rgb(0, 0, 0)");
+  for (const [selector, prop] of targets.slice(1)) {
+    expect(await read(selector, prop)).toBe(before[selector + prop]);
+  }
+});
+
 for (const style of ["classic", "fluent", "modern-fluent"]) {
   test(`a saved color scheme paints the surfaces in the ${style} style`, async ({ page }) => {
     await page.addInitScript((style) => {

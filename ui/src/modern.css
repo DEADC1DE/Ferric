@@ -90,18 +90,18 @@
 :root[data-style="modern-fluent"][data-auto-scheme] #app :is(.messages-log, .chat-container) {
   background-color: var(--paper);
 }
-:root[data-style="modern-fluent"]:not([data-auto-scheme]) #app .sidebar {
+:root[data-style="modern-fluent"]:not([data-auto-sidebar]) #app .sidebar {
   background: var(--col-treebar-bg, var(--sidebar));
   color: var(--col-treebar, var(--muted));
 }
-:root[data-style="modern-fluent"]:not([data-auto-scheme]) #app .nicklist {
+:root[data-style="modern-fluent"]:not([data-auto-nicklist]) #app .nicklist {
   background: var(--col-listbox-bg, var(--sidebar));
   color: var(--col-listbox, var(--text));
 }
-:root[data-style="modern-fluent"]:not([data-auto-scheme]) #app .input-row {
+:root[data-style="modern-fluent"]:not([data-auto-input]) #app .input-row {
   background: var(--col-editbox-bg, var(--field));
 }
-:root[data-style="modern-fluent"]:not([data-auto-scheme]) #app .input-row .chat-input {
+:root[data-style="modern-fluent"]:not([data-auto-input]) #app .input-row .chat-input {
   color: var(--col-editbox, var(--text));
 }
 
@@ -607,7 +607,7 @@
     color: var(--col-treebar, var(--text));
     font: 600 13.5px var(--sans);
   }
-  :root[data-auto-scheme] & .network-header .network-name {
+  :root[data-auto-sidebar] & .network-header .network-name {
     color: var(--text);
   }
   .net-state {
@@ -670,7 +670,7 @@
     cursor: pointer;
     transition: none;
   }
-  :root[data-auto-scheme] & .channel-item {
+  :root[data-auto-sidebar] & .channel-item {
     color: var(--muted);
   }
   .chan-icon {
@@ -1104,7 +1104,7 @@
     letter-spacing: 0;
     text-transform: none;
   }
-  :root[data-auto-scheme] & .nicklist-header {
+  :root[data-auto-nicklist] & .nicklist-header {
     color: var(--text);
   }
   #nicklist-count,

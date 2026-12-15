@@ -284,12 +284,26 @@ export function getActiveColorScheme() {
   return activeSchemeName ? colorSchemes[activeSchemeName] || DEFAULT_SCHEME_4400 : themeScheme();
 }
 
+// Surfaces whose look switches from the theme default to scheme colors only when
+// one of their own colors differs from the theme default. Editing another color
+// (for example just the chat background) must leave these panels alone.
+const PANEL_COLOR_KEYS = {
+  sidebar: ["treebar", "treebar_bg"],
+  nicklist: ["listbox", "listbox_bg"],
+  input: ["editbox", "editbox_bg"],
+};
+
 export function applyActiveColorScheme() {
   const scheme = getActiveColorScheme();
   if (!scheme || !scheme.colors) return;
   const root = document.documentElement;
   // Modern supplies its own chat surface until a scheme is explicitly saved.
   root.toggleAttribute("data-auto-scheme", !activeSchemeName);
+  const base = themeScheme().colors;
+  for (const [panel, keys] of Object.entries(PANEL_COLOR_KEYS)) {
+    const untouched = keys.every((key) => (scheme.colors[key] ?? base[key]) === base[key]);
+    root.toggleAttribute(`data-auto-${panel}`, untouched);
+  }
   for (const [key, val] of Object.entries(scheme.colors)) {
     root.style.setProperty(`--col-${key.replace(/_/g, "-")}`, val);
   }
