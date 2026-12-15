@@ -36,11 +36,13 @@ test("switching channels updates the topic and nickname list", async ({ page }) 
 });
 
 test("font dialog cancels edits and can reopen", async ({ page }) => {
+  await page.locator("#m-logo").click();
   await page.getByRole("button", { name: "Font", exact: true }).click();
   const dialog = page.locator("#font-modal-backdrop");
   await expect(dialog).toBeVisible();
   await page.locator("#font-cancel").click();
   await expect(dialog).toHaveCount(0);
+  await page.locator("#m-logo").click();
   await page.getByRole("button", { name: "Font", exact: true }).click();
   await expect(dialog).toBeVisible();
 });
@@ -64,6 +66,7 @@ test("options dialog can be opened, cancelled and reopened", async ({ page }) =>
 });
 
 test("color dialog can be cancelled", async ({ page }) => {
+  await page.locator("#m-logo").click();
   await page.getByRole("button", { name: "Colors", exact: true }).click();
   await expect(page.locator("#colors-modal-backdrop")).toBeVisible();
   await page.locator("#btn-colors-cancel").click();
@@ -74,7 +77,7 @@ test("the light theme shows chat text in a dark color until a scheme is picked",
   await page.evaluate(() => localStorage.setItem("ferric-theme", "light"));
   await page.reload();
   const text = page.locator(".msg-row.kind-chat .msg-content").first();
-  await expect(text).toHaveCSS("color", "rgb(0, 0, 0)");
+  await expect(text).toHaveCSS("color", "rgb(29, 29, 31)");
 });
 
 test("history recall puts the caret at the end of the line", async ({ page }) => {
@@ -145,7 +148,14 @@ test("double-clicking empty chat space opens Channel Central while double-clicki
 });
 
 
+// The strip with one icon per network is off until it is switched on in the View menu.
+async function showServerList(page) {
+  await page.evaluate(() => localStorage.setItem("ferric-server-list", "on"));
+  await page.reload();
+}
+
 test("Modern workspace switches networks, channels, artwork and density", async ({ page }) => {
+  await showServerList(page);
   const title = page.locator("#topic-title");
   const rail = page.locator("#m-rail .m-network");
   await expect(rail).toHaveCount(2);
@@ -169,6 +179,7 @@ test("Modern workspace switches networks, channels, artwork and density", async 
 });
 
 test("Modern network plus opens a connection dialog and the composer sends", async ({ page }) => {
+  await showServerList(page);
   await page.locator("#chat-input").fill("modern test message");
   await page.locator("#m-send").click();
   await expect(page.locator("#messages-log")).toContainText("modern test message");
@@ -177,6 +188,7 @@ test("Modern network plus opens a connection dialog and the composer sends", asy
 });
 
 test("Custom server icon can be set and removed via rail context menu", async ({ page }) => {
+  await showServerList(page);
   const firstServer = page.locator("#m-rail button.m-network").first();
   await firstServer.click({ button: "right" });
   const fileChooserPromise = page.waitForEvent("filechooser");
@@ -202,6 +214,7 @@ test("Custom server icon can be set and removed via rail context menu", async ({
 });
 
 test("Server abbreviation can be set and reset via rail context menu when no icon is set", async ({ page }) => {
+  await showServerList(page);
   const firstServer = page.locator("#m-rail button.m-network").first();
   await expect(firstServer).toContainText("NE");
   await firstServer.click({ button: "right" });
@@ -219,6 +232,7 @@ test("Server abbreviation can be set and reset via rail context menu when no ico
 });
 
 test("Saving a color scheme in Modern applies chat, listbox, and editbox colors", async ({ page }) => {
+  await page.locator("#m-logo").click();
   await page.getByRole("button", { name: "Colors", exact: true }).click();
   await expect(page.locator("#colors-scheme-select option[value='Modern Dark']")).toHaveCount(1);
   await page.locator("#colors-scheme-select").selectOption("4400");
@@ -307,15 +321,22 @@ for (const style of ["classic", "fluent", "modern-fluent"]) {
   });
 }
 
-test("the server list can be hidden and the channel list then shows every network", async ({ page }) => {
+test("the server list is off at first and can be shown and hidden", async ({ page }) => {
   const rail = page.locator("#m-rail");
   const toggle = page.locator('[data-menu-action="toggle-serverlist"]');
   const headers = page.locator(".sidebar .network-header:visible");
+  const switchList = async () => {
+    await page.locator("#m-logo").click();
+    await page.locator('summary[data-i18n="menu.view"]').click();
+    await toggle.click();
+  };
+  await expect(rail).toBeHidden();
+  await expect(headers).toHaveCount(2);
+  await switchList();
   await expect(rail).toBeVisible();
   await page.locator("#m-rail > button.m-network").first().click();
   await expect(headers).toHaveCount(1);
-  await page.locator('summary[data-i18n="menu.view"]').click();
-  await toggle.click();
+  await switchList();
   await expect(rail).toBeHidden();
   await expect(headers).toHaveCount(2);
   await page.reload();

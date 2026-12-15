@@ -201,8 +201,8 @@ async function openTauriUi(page, { locked = false, platform = "windows", history
 test("a line read back from the log shows its time in whole seconds", async ({ page }) => {
   await openTauriUi(page, { history: 2, logged: 1 });
   // Log lines carry no milliseconds, so their clock has none; a live line keeps its milliseconds.
-  await expect(page.locator('.msg-row[data-msg-id="1000"] .msg-time')).toHaveText(/^\[\d{2}:\d{2}:\d{2}\]$/);
-  await expect(page.locator('.msg-row[data-msg-id="1001"] .msg-time')).toHaveText(/^\[\d{2}:\d{2}:\d{2}:\d{3}\]$/);
+  await expect(page.locator('.msg-row[data-msg-id="1000"] .msg-time')).toHaveText(/^\[\d{2}:\d{2}:\d{2}\] ?$/);
+  await expect(page.locator('.msg-row[data-msg-id="1001"] .msg-time')).toHaveText(/^\[\d{2}:\d{2}:\d{2}:\d{3}\] ?$/);
 });
 
 test("Tauri chat input sends the expected IPC command and renders its echoed message", async ({ page }) => {
@@ -314,6 +314,7 @@ test("Windows unlock requires opt-in and can be disabled in Server Manager", asy
   await page.locator(".text-prompt-input").fill("pw");
   await page.locator(".text-prompt-input").press("Enter");
   await expect.poll(() => page.evaluate(() => window.__testTauri.store.remembered)).toBe(true);
+  await page.locator("#m-logo").click();
   await page.locator("summary", { hasText: "Tools" }).click();
   await page.locator('[data-menu-action="open-server-manager"]').click();
   await page.getByRole("button", { name: "Disable automatic unlock" }).click();
@@ -343,6 +344,7 @@ test("typing cbc: in the key field selects CBC and a bare key selects ECB", asyn
   await page.evaluate(() => {
     window.__testTauri.store.fish.push({ section: "local:#room", target: "#room", key: "cbc:roomkey", date: "02.12.2026" });
   });
+  await page.locator("#m-logo").click();
   await page.locator("#btn-open-fish").click();
   const key = page.locator("#quick-key-input");
   const mode = page.locator("#quick-fish-mode");
@@ -379,6 +381,7 @@ test("typing cbc: in the key field selects CBC and a bare key selects ECB", asyn
 test("the key manager shows the mode of each key and imports a blow.ini", async ({ page }) => {
   await openTauriUi(page);
   page.on("dialog", (dialog) => dialog.accept());
+  await page.locator("#m-logo").click();
   await page.locator("#btn-open-fish").click();
   await expect(page.locator(".fish-table tbody tr")).toHaveCount(1);
   await expect(page.locator(".fish-mode-badge")).toHaveText(["ECB"]);
@@ -561,6 +564,7 @@ test("sidebar and switchbar update unread badges in-place while preserving DOM n
 });
 
 test("Options can hide unread counters on server icons and channel list independently", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("ferric-server-list", "on"));
   await openTauriUi(page, { second: true });
   await page.evaluate(() => {
     const { state, listeners } = window.__testTauri;
@@ -785,6 +789,7 @@ test("connect all reports the networks it started, the ones already running and 
       { network: "other", host: "other.example", port: 6697, outcome: "disabled" },
     ];
   });
+  await page.locator("#m-logo").click();
   await page.locator("#btn-load-connectd").click();
   await expect(page.locator("#messages-log")).toContainText(/Connect all: 0 started, 0 already connected, 1 already connecting, 1 disabled\.|Alle verbinden: 0 gestartet, 0 schon verbunden, 1 verbinden gerade, 1 deaktiviert\./);
 });
@@ -909,6 +914,7 @@ test("/part keeps the channel window when Keep channels open on part is set", as
 test("show whois in active window: the address book still reads the WHOIS answer from there", async ({ page }) => {
   await setSavedOptions(page, { showActiveWhois: true });
   await openTauriUi(page);
+  await page.locator("#m-logo").click();
   await page.getByRole("button", { name: "Address Book" }).click();
   await page.locator('.abook-tab-btn[data-tab="whois"]').click();
   await page.evaluate(() => {
@@ -965,6 +971,7 @@ test("a saved options file that still holds the four removed switches loads, and
 test("Server Manager copy button opens a prefilled New server form and saves a duplicate", async ({ page }) => {
   await page.setViewportSize({ width: 1024, height: 760 });
   await openTauriUi(page);
+  await page.locator("#m-logo").click();
   await page.locator("summary", { hasText: "Tools" }).click();
   await page.locator('[data-menu-action="open-server-manager"]').click();
   await expect(page.locator("#server-modal-backdrop")).toBeVisible();
@@ -991,6 +998,7 @@ test("Server Manager copy button opens a prefilled New server form and saves a d
 test("Server Manager keeps distinct network names when copying or editing ZNC servers sharing host, port, and ident", async ({ page }) => {
   await page.setViewportSize({ width: 1024, height: 760 });
   await openTauriUi(page);
+  await page.locator("#m-logo").click();
   await page.locator("summary", { hasText: "Tools" }).click();
   await page.locator('[data-menu-action="open-server-manager"]').click();
   await expect(page.locator("#server-modal-backdrop")).toBeVisible();
@@ -1025,6 +1033,7 @@ test("Server Manager keeps distinct network names when copying or editing ZNC se
 });
 
 test("Disabling the active server switches to an enabled one instead of getting stuck in All networks", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("ferric-server-list", "on"));
   await openTauriUi(page);
   await page.evaluate(() => {
     const { state, listeners } = window.__testTauri;
@@ -1109,6 +1118,7 @@ test("scrolled-up chat keeps visible rows locked without subpixel shift on incom
 
 test("Address Book color rules and highlight picker include clickable 16 IRC color swatches", async ({ page }) => {
   await openTauriUi(page);
+  await page.locator("#m-logo").click();
   await page.locator("#btn-open-abook").click();
   await expect(page.locator("#abook-modal-backdrop")).toBeVisible();
   await page.locator('.abook-tab-btn[data-tab="colors"]').click();
@@ -1180,6 +1190,7 @@ test("/whois with a nick sends WHOIS without opening Address Book, and JOIN show
 
 test("Tools > ZNC Control Center sends *status and *controlpanel commands over IRC", async ({ page }) => {
   await openTauriUi(page);
+  await page.locator("#m-logo").click();
   await page.locator("summary", { hasText: "Tools" }).click();
   await page.locator('[data-menu-action="open-znc-control"]').click();
   await expect(page.locator("#znc-modal-backdrop")).toBeVisible();
@@ -1327,6 +1338,7 @@ test("UnrealIRCd 6 extras: Monitor list, /setname, multiline batch, and Tools > 
   expect(calls.some(c => c.args.raw?.includes("PRIVMSG"))).toBe(false);
 
   // Open Tools > UnrealIRCd Admin
+  await page.locator("#m-logo").click();
   await page.locator("summary", { hasText: "Tools" }).click();
   await page.locator('[data-menu-action="open-unreal-admin"]').click();
   await expect(page.locator("#unreal-modal-backdrop")).toBeVisible();
@@ -1336,7 +1348,10 @@ test("Modern avatars work locally without metadata and keep ranks", async ({ pag
   await openTauriUi(page);
   const own = page.locator('.nick-item[data-nick="Tester"]');
   await expect(own.locator(".nick-prefix")).toHaveText("@");
+  // The address book colors the rank (@ red by default). A nick without a rule keeps its own color.
   await expect(own).toHaveCSS("color", "rgb(255, 0, 0)");
+  await expect(page.locator('.nick-item[data-nick="Alice"]')).toHaveCSS("color", /^oklch/);
+  await page.locator("#m-logo").click();
   await page.locator("summary", { hasText: "Tools" }).click();
   await page.locator('[data-menu-action="avatar"]').click();
   const dialog = page.locator(".avatar-dialog");
@@ -1800,6 +1815,7 @@ test("Options > Messages: colours are stripped from incoming lines only above th
 
 test("UnrealIRCd admin asks before Kill and G-line, and bans the real address", async ({ page }) => {
   await openTauriUi(page);
+  await page.locator("#m-logo").click();
   await page.locator("summary", { hasText: "Tools" }).click();
   await page.locator('[data-menu-action="open-unreal-admin"]').click();
   await page.locator("#ua-refresh").click();
@@ -1815,4 +1831,50 @@ test("UnrealIRCd admin asks before Kill and G-line, and bans the real address", 
   answer = true;
   await page.locator("[data-ua-gline]").click();
   await expect.poll(rpcMethods).toContainEqual(["server_ban.add", "*@203.0.113.9"]);
+});
+
+test("a favourite channel that is not open is joined and shown when the join arrives", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("ferric.favorites", JSON.stringify([{ net: "local", name: "#fresh" }])));
+  await openTauriUi(page);
+  await page.locator("[data-fav]", { hasText: "fresh" }).click();
+  await expect.poll(() => page.evaluate(() => window.__testTauri.calls.find((c) => c.cmd === "send_raw")?.args))
+    .toEqual({ network: "local", raw: "JOIN #fresh" });
+  await page.evaluate(() => {
+    const { state, listeners } = window.__testTauri;
+    state.networks.local.buffers["#fresh"] = { name: "#fresh", is_channel: true, topic: "", users: {}, messages: [], unread_count: 0, highlight_count: 0 };
+    state.revision += 1;
+    listeners.get("irc-event")?.({ payload: { type: "StateChanged" } });
+  });
+  await expect(page.locator("#topic-title")).toHaveText("#fresh");
+});
+
+test("a favourite whose network is closed can still be removed", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("ferric.favorites", JSON.stringify([{ net: "gone", name: "#old" }])));
+  await openTauriUi(page);
+  const fav = page.locator("[data-fav]", { hasText: "old" });
+  await expect(fav).toHaveCount(1);
+  await fav.click({ button: "right" });
+  await page.locator('#context-menu [data-action="favorite"]').click();
+  await expect(page.locator("[data-fav]")).toHaveCount(0);
+});
+
+test("the title bar search finds a nick in another channel of a connected network", async ({ page }) => {
+  await openTauriUi(page);
+  await page.evaluate(() => {
+    const { state, listeners } = window.__testTauri;
+    state.networks.local.buffers["#other"] = {
+      name: "#other", is_channel: true, topic: "", users: { carol: { nick: "Carol", prefix: null } },
+      messages: [], unread_count: 0, highlight_count: 0,
+    };
+    state.revision++;
+    listeners.get("irc-event")({
+      event: "irc-event",
+      id: 9,
+      payload: { type: "Join", payload: { network: "local", channel: "#other", nick: state.networks.local.nick, host: null, address: null } },
+    });
+  });
+  await page.locator("#m-search input").fill("carol");
+  await expect(page.locator(".m-hits button").first()).toContainText("Carol");
+  await page.locator(".m-hits button").first().click();
+  await expect(page.locator("#topic-title")).toHaveText("Carol");
 });

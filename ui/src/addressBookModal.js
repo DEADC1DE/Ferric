@@ -1211,13 +1211,21 @@ function getCachedRegex(pattern, flags = "i") {
   return re;
 }
 
-export function matchNickColor(user, ownNick = "") {
+const isUntouchedRule = (rule) => DEFAULT_NICK_COLOR_RULES.some((d) =>
+  d.id === rule.id && d.pattern === rule.pattern && d.mode === rule.mode && d.color === String(rule.color || "").toLowerCase());
+
+// The shipped white fallbacks ("No mode" and $me). Modern passes them over so nicks without a rule keep their own color.
+const isShippedFallback = (rule) => isUntouchedRule(rule) && (rule.mode === "none" || rule.pattern === "$me");
+
+/** The color a rule gives this nick, or null. `skipFallback` passes over the shipped white fallbacks; every other rule applies. */
+export function matchNickColor(user, ownNick = "", skipFallback = false) {
   if (!state.colors || !state.colors.enabled || !state.colors.rules) return null;
   const nick = user.nick || "";
   const prefix = user.prefix || "";
   const isMe = ownNick && nick.toLowerCase() === ownNick.toLowerCase();
 
   for (const rule of state.colors.rules) {
+    if (skipFallback && isShippedFallback(rule)) continue;
     if (rule.pattern === "$me" || rule.id === "me" || rule.label === "$me") {
       if (isMe) {
         // Default $me (#ffffff) should not override channel mode colors or break light-theme contrast.
