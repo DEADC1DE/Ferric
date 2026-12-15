@@ -43,7 +43,8 @@ import {
   setWhoisInfo
 } from "./addressBookModal.js";
 
-import { mountModern, rankLabel, rankGroup } from "./modern.js";
+import { mountModern, rankLabel, rankGroup, chooseFavoriteIcon } from "./modern.js";
+import { isChannelName, isFavorite, nameHue, toggleFavorite } from "./favorites.js";
 import { avatarHtml, avatarVersion, avatarEvent, editAvatar, syncAvatars } from "./avatars.js";
 import {
   renderMessagePreviewsHtml,
@@ -58,6 +59,8 @@ import {
 // Check if running inside Tauri
 const isTauri = window.__TAURI_INTERNALS__ !== undefined;
 let invoke = async () => { };
+// A channel joined from a favourite is shown once the join arrives. Ignored after 30 s.
+let pendingJoin = null;
 let listen = async () => { };
 // The Scripts Editor is created when it is first opened: it brings its own editor library,
 // which the rest of the interface does not need.
@@ -114,6 +117,7 @@ const VIEW_FLAG_KEYS = {
   nickColors: "ferric-nick-colors",
   showNicklistAvatars: "ferric-nicklist-avatars",
   showChatAvatars: "ferric-chat-avatars",
+  logColumns: "ferric-log-columns",
   showServerBadges: "ferric-server-badges",
   showChannelBadges: "ferric-channel-badges",
 };
@@ -503,7 +507,8 @@ const state = {
   showMenubar: readViewFlag("showMenubar", true),
   showToolbar: readViewFlag("showToolbar", true),
   showTreebar: readViewFlag("showTreebar", true),
-  showServerList: readViewFlag("showServerList", true),
+  // Modern hides the server strip until it is switched on; the other styles keep showing it.
+  showServerList: readViewFlag("showServerList", activeUiStyle !== "modern-fluent"),
   compact: readViewFlag("compact", false),
   // Window state is not persisted: the window always starts normal.
   fullscreen: false,
@@ -513,6 +518,7 @@ const state = {
   nickColors: readViewFlag("nickColors", true),
   showNicklistAvatars: readViewFlag("showNicklistAvatars", true),
   showChatAvatars: readViewFlag("showChatAvatars", false),
+  logColumns: readViewFlag("logColumns", true),
   showServerBadges: readViewFlag("showServerBadges", true),
   showChannelBadges: readViewFlag("showChannelBadges", true),
   collapsedNets: {},
@@ -621,7 +627,6 @@ function mountAppShell() {
   app.innerHTML = `
     <div class="m-top">
     <header class="app-menu-bar" role="menubar" aria-label="Application menu" data-i18n-aria-label="menu.aria">
-      <div class="app-brand"><svg class="modern-only" viewBox="0 0 32 32" width="28" height="28" aria-hidden="true"><path fill="currentColor" d="M2 28 12 4h19l-3 7H17l-1.6 4H26l-3 7H12.5L10 28Z"/></svg>Ferric</div>
       <details class="menu-dropdown">
         <summary role="menuitem" data-i18n="menu.file">File</summary>
         <div class="menu-popover" role="menu">
@@ -818,6 +823,10 @@ function mountAppShell() {
     canFetchIcon: canFetchDirectly,
     fetchIcon: (url) => invoke("fetch_avatar", { url }),
     notify: pushStatusNotice,
+    query: (network, nick) => void openQuery(network, nick),
+    join: (network) => void runReferencePopupAction({ action: "join" }, { network }),
+    openFavorite, searchHistory: openGlobalSearch, isTauri,
+    clock: () => formatClock(Date.now()),
   });
   applyI18n(app);
   applyTheme(activeTheme, false);
@@ -866,7 +875,7 @@ function mountAppShell() {
   initContextMenu();
   rssManager.init();
   // Double-clicking the topic bar opens Channel Central for the active channel.
-  document.querySelector(".topic-bar")?.addEventListener("dblclick", openChannelCentralForActive);
+  document.querySelector(".topic-heading")?.addEventListener("dblclick", openChannelCentralForActive);
   // The empty part of the chat (the log itself, not a message row) does the same.
   // A click in the chat puts the cursor in the message box, unless the click ends a text selection.
   const messagesLog = document.getElementById("messages-log");
@@ -1241,9 +1250,10 @@ function flushAvatars() {
   changedAvatars.clear();
 }
 
-function openGlobalSearch() {
+function openGlobalSearch(query = "") {
   if (!isTauri) return;
   openGlobalSearchDialog({
+    query,
     activeNetwork: state.active_network,
     invoke,
     onJump: (netId, bufName, ts) => {
@@ -1288,7 +1298,7 @@ function attachDelegatedHandlers() {
     // Activate on pointer down so a re-render between down and up cannot swallow the click.
     nav.addEventListener("mousedown", (e) => {
       if (e.button !== 0 || e.ctrlKey) return;
-      if (e.target.closest(".btn-close-buf") || e.target.closest(".tree-box")) return;
+      if (e.target.closest(".btn-close-buf, .tree-box, .m-join")) return;
       const item = e.target.closest(".channel-item");
       if (item) {
         e.preventDefault(); // keep focus in the input line
@@ -1321,7 +1331,7 @@ function attachDelegatedHandlers() {
     });
 
     nav.addEventListener("dblclick", (e) => {
-      if (e.target.closest(".btn-close-buf") || e.target.closest(".tree-box")) return;
+      if (e.target.closest(".btn-close-buf, .tree-box, .m-join")) return;
       const item = e.target.closest(".channel-item");
       const buf = item && state.networks[item.dataset.net]?.buffers?.[(item.dataset.buf || "").toLowerCase()];
       if (!buf) return;
@@ -1462,7 +1472,8 @@ function attachStaticHandlers() {
     // Alt+M also brings the menubar back: with it hidden the View menu is out of reach.
     if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && event.code === "KeyM") {
       event.preventDefault();
-      toggleViewFlag("showMenubar");
+      if (activeUiStyle === "modern-fluent") document.getElementById("m-logo")?.click();
+      else toggleViewFlag("showMenubar");
     }
     // Alt+R opens the script editor.
     if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && event.code === "KeyR") {
@@ -1868,7 +1879,7 @@ let viewMenuSig = null;
 function syncViewMenu() {
   const sig = [
     state.showMenubar, state.showToolbar, state.showTreebar, state.showSwitchbar, state.compact,
-    state.showServerList, activeUiStyle,
+    state.showServerList, activeUiStyle, state.logColumns,
     state.fullscreen, state.onTop, state.doNotDisturb, isTauri,
     Boolean(state.networks[state.active_network]),
   ].join("|");
@@ -1882,6 +1893,7 @@ function syncViewMenu() {
     app.classList.toggle("hide-treebar", !state.showTreebar);
     app.classList.toggle("hide-rail", !state.showServerList);
     app.classList.toggle("compact", state.compact);
+    app.classList.toggle("no-log-columns", !state.logColumns);
   }
   const checks = {
     "toggle-menubar": state.showMenubar,
@@ -1901,6 +1913,8 @@ function syncViewMenu() {
   const disabled = {
     // The server list is the icon strip of the Modern style.
     "toggle-serverlist": activeUiStyle !== "modern-fluent",
+    // Modern keeps the menus behind its logo.
+    "toggle-menubar": activeUiStyle === "modern-fluent",
     "toggle-fullscreen": state.compact || !isTauri,
     "set-compact": state.fullscreen,
     "avatar": !state.networks[state.active_network],
@@ -2545,6 +2559,11 @@ async function syncOnce() {
       } else if (!net.active_buffer || !net.buffers[net.active_buffer]) {
         net.active_buffer = Object.keys(net.buffers)[0] || "status";
       }
+      // A channel joined from a favourite is shown, as the backend does for a join from the status window.
+      if (pendingJoin && pendingJoin.net === net.id && net.buffers[pendingJoin.key] && Date.now() - pendingJoin.at < 30000) {
+        net.active_buffer = pendingJoin.key;
+        pendingJoin = null;
+      }
 
       for (const [key, buf] of Object.entries(net.buffers)) {
         const mark = `${net.id}/${key}`;
@@ -3132,17 +3151,15 @@ function updateSidebar() {
     // The network's status window is the network entry itself (as in the classic client), so it gets no row of its own.
     const entries = listedBuffers(net).filter((buf) => buf.name.toLowerCase() !== "status");
     if (activeUiStyle === "modern-fluent") entries.sort((a,b) => Number(b.is_channel) - Number(a.is_channel));
-    const rows = entries.map((buf, index) => {
+    const rows = entries.map((buf) => {
       const isActive = isCurNet && net.active_buffer === buf.name.toLowerCase();
       const isQuery = !buf.is_channel && buf.name.toLowerCase() !== "status";
       const iconClass = buf.is_channel ? "icon-chan" : (isQuery ? "icon-query" : "icon-status");
-      const displayName = activeUiStyle === "modern-fluent" ? buf.name : (buf.is_channel ? buf.name.replace(/^#+/, "") : buf.name);
+      const displayName = buf.is_channel ? buf.name.replace(activeUiStyle === "modern-fluent" ? /^#/ : /^#+/, "") : buf.name;
       const activity = buf.highlight_count > 0 ? "act-highlight" : (buf.unread_count > 0 ? "act-unread" : "act-idle");
       const attention = state.attention.has(`${net.id}/${buf.name.toLowerCase()}`);
 
-      const section = activeUiStyle === "modern-fluent" && (!index || entries[index-1].is_channel !== buf.is_channel)
-        ? `<div class="m-section" data-i18n="${buf.is_channel ? "modern.channels" : "modern.direct"}">${t(buf.is_channel ? "modern.channels" : "modern.direct")}</div>` : "";
-      return `${section}
+      return `
           <div class="channel-item ${activity} ${isActive ? "active" : ""} ${attention ? "is-attention" : ""}" tabindex="0" data-net="${escapeHtml(net.id)}" data-buf="${escapeHtml(buf.name)}">
             <span class="chan-label"><span class="chan-icon ${iconClass}" aria-hidden="true"></span><span class="chan-name">${escapeHtml(displayName)}</span></span>
             <div class="channel-right">
@@ -3163,6 +3180,7 @@ function updateSidebar() {
           <button type="button" class="tree-box" data-toggle-net="${escapeHtml(net.id)}" aria-expanded="${isCollapsed ? "false" : "true"}" aria-label="${isCollapsed ? "Expand" : "Collapse"} ${escapeHtml(net.id)}"></button>
           <span class="network-name">${escapeHtml(networkTitle(net))}</span>
           <span class="net-state ${net.connected ? "is-on" : "is-off"}" title="${escapeHtml(net.connected ? t("net.stateOn") : t("net.stateOff"))}"></span>
+          ${activeUiStyle === "modern-fluent" ? `<button type="button" class="m-join" data-net="${escapeHtml(net.id)}" title="${escapeHtml(t("tb.join"))}" aria-label="${escapeHtml(t("tb.join"))}"></button>` : ""}
         </div>
         <div class="tree-children"${isCollapsed ? " hidden" : ""}>${rows}</div>
       </div>
@@ -4084,11 +4102,18 @@ function buildMessageRow(msg, nickColor, modePrefix) {
     contentHtml = escapeHtml(msg.redact_reason ? t("msg.redactedReason", { reason: msg.redact_reason }) : t("msg.redacted"));
   }
 
+  // Modern shows the log as a table. The gaps stand inside the cells there, so the columns line up
+  // and copied text still has its spaces.
+  const table = activeUiStyle === "modern-fluent";
+  let hasNick = false;
   let lead = "";
   if (kind === "join") lead = `<span class="msg-tag" style="color: var(--col-join)">(${escapeHtml(t("msg.tagJoin"))})</span> `;
   else if (kind === "quit") lead = `<span class="msg-tag" style="color: var(--col-quit)">(${escapeHtml(t("msg.tagQuit"))})</span> `;
   else if (kind === "notice") lead = `<span class="msg-tag" style="color: var(--col-notice)">(${escapeHtml(t("msg.tagNotice"))})</span> ${escapeHtml(t("msg.from"))} <span class="msg-tag-who" style="color: var(--col-notice)">(${escapeHtml(msg.sender)})</span> `;
-  else if (kind === "action") lead = `<span class="msg-sender" data-nick="${escapeHtml(msg.sender)}" style="color: var(--col-action)">* ${escapeHtml(senderMeta?.display_name || msg.sender)}</span> `;
+  else if (kind === "action") {
+    hasNick = true;
+    lead = `<span class="msg-sender" data-nick="${escapeHtml(msg.sender)}" style="color: var(--col-action)">* ${escapeHtml(senderMeta?.display_name || msg.sender)}${table ? " </span>" : "</span> "}`;
+  }
   else if (kind === "chat") {
     const showModes = typeof appOptions === "undefined" || appOptions.prefixShowModes !== false;
     const prefix = showModes ? modePrefix : "";
@@ -4102,8 +4127,8 @@ function buildMessageRow(msg, nickColor, modePrefix) {
       const disp = senderMeta?.display_name;
       const showDisp = disp && disp.toLowerCase() !== String(msg.sender || "").toLowerCase();
       const name = escapeHtml(prefix) + (showDisp ? `${escapeHtml(disp)}<span class="msg-display-nick">(${escapeHtml(msg.sender)})</span>` : escapeHtml(msg.sender));
-      const label = activeUiStyle === "modern-fluent" && !state.compact ? name : `(${name})`;
-      lead = `${chatAvatar}<span class="msg-sender" data-nick="${escapeHtml(msg.sender)}" style="color: ${escapeHtml(finalNickColor)}">${label}</span> `;
+      hasNick = true;
+      lead = `${chatAvatar}<span class="msg-sender" data-nick="${escapeHtml(msg.sender)}" style="color: ${escapeHtml(finalNickColor)}">${table ? `${name} </span>` : `(${name})</span> `}`;
     } else if (chatAvatar) {
       lead = chatAvatar;
     }
@@ -4111,7 +4136,8 @@ function buildMessageRow(msg, nickColor, modePrefix) {
 
   const botBadge = (msg.is_bot || senderMeta?.bot) ? `<span class="msg-bot-badge">${escapeHtml(t("msg.botBadge"))}</span> ` : "";
   const operBadge = msg.is_oper ? `<span class="msg-oper-badge">${escapeHtml(t("msg.operBadge"))}</span> ` : "";
-  const timeSpan = time ? `<span class="msg-time">${parseIrcToHtml(time)}</span> ` : "";
+  const timeSpan = time ? `<span class="msg-time">${parseIrcToHtml(time)}${table ? " </span>" : "</span> "}` : "";
+  if (table) extraClass += `${time ? "" : " no-time"}${hasNick ? "" : " no-nick"}`;
   let replyQuote = "";
   if (msg.reply_to && !msg.redacted) {
     const orig = (buf?.messages || []).find((m) => m.msgid === msg.reply_to);
@@ -4138,7 +4164,7 @@ function buildMessageRow(msg, nickColor, modePrefix) {
   // Part and topic lines take their saved colour from Options > Colors.
   const contentColour = kind === "part" ? "var(--col-part)" : kind === "topic" ? "var(--col-topic)" : "";
   const contentAttr = contentColour ? ` style="color: ${contentColour}"` : "";
-  return `<div class="msg-row${extraClass}" data-msg-id="${escapeHtml(String(msg.id ?? ""))}"${msgIdAttr}>${replyQuote}${timeSpan}${botBadge}${operBadge}${lead}<span class="msg-content"${contentAttr}>${contentHtml}</span>${reactionsHtml}${previewsHtml}</div>`;
+  return `<div class="msg-row${extraClass}" data-msg-id="${escapeHtml(String(msg.id ?? ""))}"${msgIdAttr}>${replyQuote}${timeSpan}${table ? `${lead}${botBadge}${operBadge}` : `${botBadge}${operBadge}${lead}`}<span class="msg-content"${contentAttr}>${contentHtml}</span>${reactionsHtml}${previewsHtml}</div>`;
 }
 
 // Nick list selection: lowercased nicks of one buffer. `key` ties it to that buffer, so a
@@ -4301,14 +4327,20 @@ const NICK_COLOR_RULES = [
   { test: () => true, color: "var(--nicklist-text)" },
 ];
 
+// Modern groups the nick list by rank, so the color is free to tell people apart.
+function modernNickColor(nick) {
+  return `oklch(var(--nick-l) var(--nick-c) ${nameHue(nick)})`;
+}
+
 function nickColorFor(user) {
   if (!state.nickColors) return "var(--nicklist-text)";
   const net = state.networks[state.active_network];
   const ownNick = net ? (net.current_nick || net.nick) : "";
-  const abColor = matchNickColor(user, ownNick);
+  const abColor = matchNickColor(user, ownNick, activeUiStyle === "modern-fluent");
   if (abColor) return abColor;
   const metaColor = entityMeta(net, user.nick)?.color;
   if (metaColor) return metaColor;
+  if (activeUiStyle === "modern-fluent") return modernNickColor(user.nick);
   return NICK_COLOR_RULES.find((rule) => rule.test(user))?.color || "var(--nicklist-text)";
 }
 
@@ -4326,14 +4358,14 @@ function senderColor(sender) {
   const net = state.networks[state.active_network];
   const ownNick = net ? (net.current_nick || net.nick) : "";
   if (user) {
-    const abColor = matchNickColor(user, ownNick);
+    const abColor = matchNickColor(user, ownNick, activeUiStyle === "modern-fluent");
     if (abColor) return abColor;
-    if (user.prefix) return NICK_COLOR_RULES.find((rule) => rule.test(user))?.color || "var(--nicklist-text)";
+    if (user.prefix && activeUiStyle !== "modern-fluent") return NICK_COLOR_RULES.find((rule) => rule.test(user))?.color || "var(--nicklist-text)";
   } else {
-    const abColor = matchNickColor({ nick: sender, prefix: "" }, ownNick);
+    const abColor = matchNickColor({ nick: sender, prefix: "" }, ownNick, activeUiStyle === "modern-fluent");
     if (abColor) return abColor;
   }
-  return entityMeta(net, sender)?.color || "var(--text)";
+  return entityMeta(net, sender)?.color || (activeUiStyle === "modern-fluent" ? modernNickColor(sender) : "var(--text)");
 }
 
 const USER_RANKS = { "~": 5, "&": 4, "@": 3, "%": 2, "+": 1 };
@@ -4343,6 +4375,47 @@ function compareUsers(a, b) {
   const rB = USER_RANKS[b.prefix] || 0;
   if (rA !== rB) return rB - rA;
   return nickCollator.compare(a.nick, b.nick);
+}
+
+// A favourite opens its window. A channel that is not open is joined, a person gets a query.
+async function openFavorite(networkId, name) {
+  const net = state.networks[networkId];
+  if (!net) return;
+  const buf = net.buffers[name.toLowerCase()];
+  if (buf && !buf.left) {
+    activateBuffer(networkId, buf.name);
+  } else if (!isChannelName(name)) {
+    await openQuery(networkId, name);
+    activateBuffer(networkId, name);
+  } else if (isTauri && net.connected && validIrcToken(name)) {
+    pendingJoin = { net: networkId, key: name.toLowerCase(), at: Date.now() };
+    try {
+      await invoke("send_raw", { network: networkId, raw: `JOIN ${name}` });
+    } catch (error) {
+      pendingJoin = null;
+      pushStatusNotice(networkId, String(error));
+    }
+  } else {
+    activateBuffer(networkId, "status");
+    pushStatusNotice(networkId, t("fav.notConnected", { name }));
+  }
+}
+
+// The menu entry for a channel or nick, or null where a favourite makes no sense. A favourite
+// can always be removed, even when its network has been closed or it is the own nick.
+function favoriteItem(networkId, name) {
+  if (activeUiStyle !== "modern-fluent" || !validIrcToken(name) || name.toLowerCase() === "status") return null;
+  if (isFavorite(networkId, name)) return { labelKey: "fav.remove", action: "favorite", name };
+  const net = state.networks[networkId];
+  if (!net || name.toLowerCase() === String(net.current_nick || net.nick || "").toLowerCase()) return null;
+  return { labelKey: "fav.add", action: "favorite", name };
+}
+
+function favoriteItemHtml(networkId, name) {
+  const item = favoriteItem(networkId, name);
+  return item
+    ? `<div class="context-menu-item" data-action="favorite" data-net="${escapeHtml(networkId)}" data-target="${escapeHtml(name)}">${escapeHtml(t(item.labelKey))}</div>`
+    : "";
 }
 
 // Query management
@@ -5593,6 +5666,7 @@ async function runReferencePopupAction(item, context) {
     case "join": { const value = ask(t("prompt.join")).trim(); if (validIrcToken(value)) await raw(`JOIN ${value}`); break; }
     case "part": { const channel = getChannel(); if (validIrcToken(channel)) await raw(`PART ${channel}`); break; }
     case "query": { const nick = getNick(); if (validIrcToken(nick) && context.network) await openQuery(context.network, nick); break; }
+    case "favorite": toggleFavorite(context.network, item.name); renderSoon(); break;
     case "channel-modes": { const channel = getChannel(); if (validIrcToken(channel)) await raw(`MODE ${channel}`); break; }
     case "whois": { const nick = getNick(); if (validIrcToken(nick)) await raw(`WHOIS ${nick}`); break; }
     case "reply-msg": {
@@ -5915,6 +5989,9 @@ function showReferencePopup(menu, kind, context, x, y) {
   if (!source) return false;
   // Hide OWNER/PROTECT when the network's PREFIX has no such letter.
   let items = filterPopupItems(source, modes);
+  const favorite = ["nicklist", "query", "channel"].includes(kind)
+    ? favoriteItem(context.network, kind === "channel" ? context.channel : context.nick) : null;
+  if (favorite) items = [favorite, { separator: true }, ...items];
   if (context.msgid && hasCap(state.networks[context.network], "message-tags")) {
     const net = state.networks[context.network];
     const ownLower = String(net?.nick || "").toLowerCase();
@@ -6081,7 +6158,7 @@ function handleContextMenu(e) {
   // ends a text selection, uses the menu below, which has the nick actions and Copy Selected Text.
   const hasSelection = Boolean(window.getSelection()?.toString());
   // With a text selection, only a click on a nick list entry or the menu bar still gets its popup.
-  if (!e.target.closest(".channel-item") && !e.target.closest(".msg-sender") && (!hasSelection || e.target.closest(".nick-item, .app-menu-bar"))) {
+  if (!e.target.closest(".channel-item, [data-fav]") && !e.target.closest(".msg-sender") && (!hasSelection || e.target.closest(".nick-item, .app-menu-bar"))) {
     const nickItem = e.target.closest(".nick-item");
     const senderItem = e.target.closest(".msg-sender");
     const nick = nickItem ? nickItem.dataset.nick : senderItem ? senderItem.dataset.nick : "";
@@ -6118,27 +6195,33 @@ function handleContextMenu(e) {
   let itemsHtml = "";
 
   // 1. Channel or Query item in sidebar
-  const chanItem = e.target.closest(".channel-item");
+  const chanItem = e.target.closest(".channel-item, [data-fav]");
   if (chanItem) {
     const netId = chanItem.dataset.net;
     const bufName = chanItem.dataset.buf;
     const isChan = bufName.startsWith("#");
+    // A favourite can stand for a window that is not open.
+    const openBuf = state.networks[netId]?.buffers?.[bufName.toLowerCase()];
+    const isOpen = Boolean(openBuf && !openBuf.left);
 
     itemsHtml = `
       <div class="context-menu-header">${escapeHtml(bufName)}</div>
+      ${favoriteItemHtml(netId, bufName)}
+      ${isChannelName(bufName) && isFavorite(netId, bufName) && activeUiStyle === "modern-fluent" ? `
+      <div class="context-menu-item" data-action="favorite-icon" data-net="${escapeHtml(netId)}" data-target="${escapeHtml(bufName)}">${escapeHtml(t("fav.icon"))}</div>` : ""}
       <div class="context-menu-item" data-action="fish" data-net="${escapeHtml(netId)}" data-target="${escapeHtml(bufName)}">
         <span>FiSH</span> <span>${t("ctx.fishKey")}</span>
       </div>
       <div class="context-menu-item" data-action="copy" data-text="${escapeHtml(bufName)}">
         ${t("ctx.copyName")}
       </div>
-      <div class="context-menu-item" data-action="clear" data-net="${escapeHtml(netId)}" data-buf="${escapeHtml(bufName)}">
+      ${isOpen ? `<div class="context-menu-item" data-action="clear" data-net="${escapeHtml(netId)}" data-buf="${escapeHtml(bufName)}">
         ${t("ctx.clearBuffer")}
       </div>
       <div class="context-menu-separator"></div>
       <div class="context-menu-item danger" data-action="close" data-net="${escapeHtml(netId)}" data-buf="${escapeHtml(bufName)}">
         ${isChan ? t("ctx.partChannel") : t("ctx.closeQuery")}
-      </div>
+      </div>` : ""}
     `;
   } else {
     // 2. Nick in nicklist or sender in chat message
@@ -6150,6 +6233,7 @@ function handleContextMenu(e) {
       const isChannel = activeBuf && activeBuf.is_channel;
       itemsHtml = `
         <div class="context-menu-header">${escapeHtml(targetNick)}</div>
+        ${favoriteItemHtml(state.active_network, targetNick)}
         <div class="context-menu-item" data-action="query" data-nick="${escapeHtml(targetNick)}">
           ${t("ctx.queryPrivate")}
         </div>
@@ -6239,6 +6323,15 @@ function handleContextMenu(e) {
         case "fish": {
           const tgt = item.dataset.target;
           openFishModal(tgt || null);
+          break;
+        }
+        case "favorite": {
+          toggleFavorite(item.dataset.net, item.dataset.target);
+          renderSoon();
+          break;
+        }
+        case "favorite-icon": {
+          chooseFavoriteIcon(item.dataset.net, item.dataset.target, renderSoon);
           break;
         }
         case "query": {
@@ -7759,8 +7852,8 @@ function renderOptionsPage() {
   }
   if (state.optionsPage === "themes") {
     const presets = [
-      { id: "modern-fluent-dark", style: "modern-fluent", theme: "dark", bg: "linear-gradient(135deg, #191a25 55%, #ff9e84 55%)" },
-      { id: "modern-fluent-light", style: "modern-fluent", theme: "light", bg: "linear-gradient(135deg, #fffdfe 55%, #aa4029 55%)" },
+      { id: "modern-fluent-dark", style: "modern-fluent", theme: "dark", bg: "linear-gradient(135deg, #1a1b1e 55%, #fb923c 55%)" },
+      { id: "modern-fluent-light", style: "modern-fluent", theme: "light", bg: "linear-gradient(135deg, #fbfbfb 55%, #c2410c 55%)" },
       { id: "fluent-dark", style: "fluent", theme: "dark", bg: "linear-gradient(135deg, #1c1f24 55%, #0078d4 55%)" },
       { id: "fluent-light", style: "fluent", theme: "light", bg: "linear-gradient(135deg, #f3f5f8 55%, #0067c0 55%)" },
       { id: "classic-dark", style: "classic", theme: "dark", bg: "linear-gradient(135deg, #000000 55%, #1f78d1 55%)" },
@@ -7812,6 +7905,7 @@ function renderOptionsPage() {
         <label class="options-toggle"><input id="options-show-nicklist" type="checkbox" ${state.showNicklist ? "checked" : ""} /> ${t("opt.showNickList")}</label>
         <label class="options-toggle"><input id="options-show-nicklist-avatars" type="checkbox" ${state.showNicklistAvatars ? "checked" : ""} /> ${t("opt.showNicklistAvatars")}</label>
         <label class="options-toggle"><input id="options-show-chat-avatars" type="checkbox" ${state.showChatAvatars ? "checked" : ""} /> ${t("opt.showChatAvatars")}</label>
+        <label class="options-toggle"><input id="options-log-columns" type="checkbox" ${state.logColumns ? "checked" : ""} /> ${t("opt.logColumns")}</label>
         <label class="options-toggle"><input id="options-show-switchbar" type="checkbox" ${state.showSwitchbar ? "checked" : ""} /> ${t("opt.showSwitchbar")}</label>
         <label class="options-toggle"><input id="options-show-server-badges" type="checkbox" ${state.showServerBadges ? "checked" : ""} /> ${t("opt.showServerBadges")}</label>
         <label class="options-toggle"><input id="options-show-channel-badges" type="checkbox" ${state.showChannelBadges ? "checked" : ""} /> ${t("opt.showChannelBadges")}</label>
@@ -8248,6 +8342,12 @@ function renderOptionsModal() {
     state.showNicklistAvatars = event.target.checked;
     rendered.nickSrc = null;
     saveViewFlag("showNicklistAvatars");
+    render();
+  });
+  document.getElementById("options-log-columns")?.addEventListener("change", (event) => {
+    state.logColumns = event.target.checked;
+    clearRowCaches();
+    saveViewFlag("logColumns");
     render();
   });
   document.getElementById("options-show-chat-avatars")?.addEventListener("change", (event) => {

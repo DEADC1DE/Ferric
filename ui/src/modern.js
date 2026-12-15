@@ -5,9 +5,20 @@ import { avatarHtml, avatarVersion } from "./avatars.js";
 import { paintSkyline } from "./skyline.js";
 import { pickAndCropImage } from "./imageCropModal.js";
 import { askText } from "./textPrompt.js";
+import { FAVORITE_ICONS, favoriteIcon, favoritesHtml, setFavoriteIcon } from "./favorites.js";
+import { mountTitleBar } from "./titleBar.js";
 import "./modern.css";
 
 const paths = {
+  logo: "M3 22 10 4h12l-2 5h-7l-1 4h6l-2 5H10l-1.500 4Z",
+  back: "M20 12H5m6-6-6 6 6 6",
+  forward: "M4 12h15m-6-6 6 6-6 6",
+  panel: "M3 5h18v14H3zM9 5v14",
+  chevron: "m9 5 7 7-7 7",
+  pin: "M9 3h6M10 3v6l-3 4h10l-3-4V3M12 13v8",
+  minimize: "M5 12h14",
+  maximize: "M5 5h14v14H5z",
+  close: "M5 5l14 14M19 5 5 19",
   search: "M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0M15 15l6 6",
   all: "M4 4h6v6H4z M14 4h6v6h-6z M4 14h6v6H4z M14 14h6v6h-6z",
   photo: "M3 4h18v16H3z M3 16l5-5 4 4 3-3 6 6M15 8h.1",
@@ -88,6 +99,26 @@ function chooseScene(key, refresh) {
   dialog.showModal();
 }
 
+export function chooseFavoriteIcon(net, name, refresh) {
+  const dialog = picker(t("fav.icon"));
+  const list = dialog.querySelector("section");
+  list.className = "m-icon-choice";
+  for (const id of Object.keys(FAVORITE_ICONS)) {
+    const choice = document.createElement("button");
+    choice.type = "button";
+    choice.dataset.icon = id;
+    choice.setAttribute("aria-label", id);
+    choice.innerHTML = favoriteIcon(id);
+    choice.onclick = () => {
+      setFavoriteIcon(net, name, id);
+      dialog.close();
+      refresh();
+    };
+    list.append(choice);
+  }
+  dialog.showModal();
+}
+
 let serverIconsVersion = 0;
 function createStoredMap(storageKey) {
   let cached = null;
@@ -116,7 +147,9 @@ const defaultServerAbbr = (title) => title.replace(/^irc\./i, "").slice(0, 2).to
 const formatServerAbbr = (value) => String(value || "").trim().slice(0, 3);
 
 // Mounted once. Existing commands own the actual IRC actions and shortcuts.
-export function mountModern({ state, networks, activate, find, profile, connect, refresh, canFetchIcon, fetchIcon, notify }) {
+export function mountModern({ state, networks, activate, find, profile, connect, refresh, canFetchIcon, fetchIcon, notify,
+  query, join, openFavorite, searchHistory, clock, isTauri }) {
+  const titleBar = mountTitleBar({ state, networks, activate, query, searchHistory, button, action, isTauri });
   const saveServerIcon = (netId, dataUrl) => {
     serverIconsStore.save({ ...serverIconsStore.load(), [netId]: dataUrl });
     railStructKey = "";
@@ -260,10 +293,25 @@ export function mountModern({ state, networks, activate, find, profile, connect,
     // Rows stay in place while nothing changes, so the blinking does not restart.
     if (rows.length !== nav.children.length || rows.some((row, i) => nav.children[i] !== row)) nav.replaceChildren(...rows);
   };
-  sidebar.prepend(nav);
+  const favorites = document.createElement("section");
+  favorites.className = "modern-only m-favorites";
+  favorites.innerHTML = `<h2>${icon("pin")}<span data-i18n="fav.title">${escapeHtml(t("fav.title"))}</span></h2><div class="m-fav-grid"></div>`;
+  const favoriteGrid = favorites.querySelector(".m-fav-grid");
+  favoriteGrid.addEventListener("click", (e) => {
+    const fav = e.target.closest("[data-fav]");
+    if (fav) openFavorite(fav.dataset.net, fav.dataset.buf);
+  });
+  sidebar.prepend(nav, favorites);
+  byId("nav-section").addEventListener("click", (e) => {
+    const plus = e.target.closest(".m-join");
+    if (plus) join(plus.dataset.net);
+  });
   const me = button("users", "avatar.menu", () => profile());
   me.id = "m-me";
-  sidebar.append(me);
+  const foot = document.createElement("div");
+  foot.className = "modern-only m-foot";
+  foot.append(me, button("btn-open-options", "tb.options", () => action("open-options")));
+  sidebar.append(foot);
   const send = button("send", "modern.send", () => {
     const input = byId("chat-input");
     input.focus();
@@ -278,7 +326,24 @@ export function mountModern({ state, networks, activate, find, profile, connect,
   const canvas = document.createElement("canvas");
   canvas.className = "modern-only m-art";
   canvas.setAttribute("aria-hidden", "true");
-  topic.prepend(canvas);
+  const art = document.createElement("div");
+  art.className = "modern-only m-art-box";
+  art.append(canvas);
+  byId("nicklist").prepend(art);
+  const crumb = button("forward", "ws.servers", () => {
+    if (state.networks[state.active_network]) activate(state.active_network, "status");
+  });
+  crumb.classList.add("m-crumb");
+  crumb.innerHTML = "<span></span>" + icon("chevron");
+  document.querySelector(".topic-heading").prepend(crumb);
+  const log = byId("messages-log");
+  const columns = document.createElement("div");
+  columns.className = "modern-only m-columns";
+  columns.innerHTML = ["modern.colTime", "modern.colNick", "modern.colMessage"]
+    .map((key) => `<span data-i18n="${key}">${escapeHtml(t(key))}</span>`).join("");
+  log.before(columns);
+  let favoritesKey = "",
+    clockLength = -1;
   let sceneKey = "",
     lastSceneNet,
     lastSceneBuf,
@@ -297,13 +362,17 @@ export function mountModern({ state, networks, activate, find, profile, connect,
       refresh();
     }),
   );
+  // The picture opens the same choice. The button in the topic bar is the way there by keyboard.
+  art.dataset.i18nTitle = "modern.picture";
+  art.title = photo.title;
+  art.onclick = () => photo.click();
   const density = button("lines", "menu.compact", () => action(state.compact ? "set-normal" : "set-compact"));
   const people = button("users", "menu.toggleNicklist", () => action("toggle-nicklist"));
   document
     .querySelector(".topic-actions")
     .append(photo, density, button("search", "find.placeholder", find), people);
   const draw = (force = false) => {
-    if (!modern() || !topic.classList.contains("m-sky")) return;
+    if (!modern() || art.hidden) return;
     const prefix = `${sceneKey}|${look}|`;
     if (!force && paintKey.startsWith(prefix)) return;
     const w = canvas.clientWidth;
@@ -314,9 +383,27 @@ export function mountModern({ state, networks, activate, find, profile, connect,
     paintKey = id;
     paintSkyline(canvas, sceneKey, looks.indexOf(look));
   };
-  new ResizeObserver(() => draw(true)).observe(topic);
+  new ResizeObserver(() => draw(true)).observe(art);
   return (nets, net, buf) => {
+    titleBar.setActive(modern());
     if (!modern()) return;
+    titleBar.update(net, buf);
+    const crumbText = net && buf && buf.name.toLowerCase() !== "status" ? networkTitle(net) : "";
+    crumb.hidden = !crumbText;
+    if (crumb.firstChild.textContent !== crumbText) crumb.firstChild.textContent = crumbText;
+    columns.hidden = !buf;
+    // The time column is as wide as the clock format the user chose. Color codes take no room.
+    const shown = clock().replace(/\x03(\d{1,2}(,\d{1,2})?)?|[\x00-\x1f]/g, "").length;
+    if (shown !== clockLength) {
+      clockLength = shown;
+      document.documentElement.style.setProperty("--m-time", shown ? `calc(${shown}ch + 10px)` : "0px");
+      columns.firstChild.hidden = !shown;
+    }
+    const favoritesNow = favoritesHtml(state.networks, `${net?.id}/${net?.active_buffer}`, networkTitle);
+    if (favoritesNow !== favoritesKey) {
+      favoritesKey = favoritesNow;
+      favoriteGrid.innerHTML = favoritesNow;
+    }
     const netId = net?.id;
     const bufLower = buf?.name?.toLowerCase();
     if (!sceneKey || lastSceneNet !== netId || lastSceneBuf !== bufLower) {
@@ -337,7 +424,7 @@ export function mountModern({ state, networks, activate, find, profile, connect,
       density.setAttribute("aria-pressed", String(state.compact));
       density.title = densityTitle;
       people.setAttribute("aria-pressed", String(state.showNicklist));
-      topic.classList.toggle("m-sky", !!buf && !state.compact && look !== "off");
+      art.hidden = !buf || state.compact || look === "off";
     }
     draw();
     const pending = [];

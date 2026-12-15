@@ -188,7 +188,7 @@ export function openProfileMetadataDialog({ net, invoke, refresh, openAvatar }) 
   dialog.showModal();
 }
 
-export function openGlobalSearchDialog({ activeNetwork, invoke, onJump }) {
+export function openGlobalSearchDialog({ query = "", activeNetwork, invoke, onJump }) {
   if (document.querySelector(".ircv3-modal")) return;
   const dialog = document.createElement("dialog");
   dialog.className = "ircv3-modal ircv3-search-modal";
@@ -250,6 +250,10 @@ export function openGlobalSearchDialog({ activeNetwork, invoke, onJump }) {
   document.body.append(dialog);
   dialog.showModal();
   form.elements.query.focus();
+  if (query) {
+    form.elements.query.value = query;
+    form.requestSubmit();
+  }
 }
 
 export function openBouncerNetworksDialog({ net, invoke, getNet }) {

@@ -192,6 +192,7 @@ test("IRCv3 metadata, redaction, reaction unreact, opt-in preview, global search
 });
 
 test("a network icon is loaded only on request and then kept", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("ferric-server-list", "on"));
   await openIrcv3MockUi(page);
   const fetched = () => page.evaluate(() => window.__testTauri.calls.filter((c) => c.cmd === "fetch_avatar").map((c) => c.args.url));
   const network = page.locator("#m-rail .m-network").first();
@@ -227,6 +228,7 @@ test("a multiline message keeps its line breaks and /register its whole password
 });
 
 test("with an IRC proxy nothing is fetched around it", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("ferric-server-list", "on"));
   await page.addInitScript(() => {
     localStorage.setItem("ferric-options", JSON.stringify({ proxyConnection: "Both", proxyHostname: "127.0.0.1", proxyPort: "9050" }));
     localStorage.setItem("ferric.trustedPreviewHosts.v1", JSON.stringify(["example.org"]));
