@@ -12,15 +12,16 @@
   <a href="CHANGELOG.md">Changelog</a>
 </p>
 
-![Modern Fluent in dark mode with three networks, a channel skyline, unread messages and a nick list grouped by IRC rank](assets/screenshots/workspace.png)
+![Modern Fluent in dark mode with a custom title bar, favorites, two networks, a channel skyline, unread messages and a nick list grouped by IRC rank](assets/screenshots/workspace.png)
 
-**[Ferric v0.4.1](CHANGELOG.md)** adds full IRCv3 history, message redaction, read markers, metadata profiles, bouncer network management, global log search (`Ctrl+Shift+F`), and opt-in link/media previews. In Modern Fluent, pick a skyline for each channel or switch to compact mode. The screenshots use fictional networks, nicks and conversations.
+**[Ferric v0.4.1](CHANGELOG.md)** introduces the refreshed **Modern Fluent** workspace (custom title bar with `Ctrl+P` quick finder, back/forward history, favorites grid, and optional server rail under **View → Server list**) alongside full IRCv3 history, message redaction, read markers, metadata profiles, bouncer network management, global log search (`Ctrl+Shift+F`), and opt-in link/media previews. Pick a skyline for each channel or switch to compact mode. The screenshots use fictional networks, nicks and conversations.
 
-## Three networks. One ping with your name on it.
+## Two networks. One ping with your name on it.
 
-You’re halfway up the scrollback in `#pixel-jam` when a friend sends you a private message on another network. The red badge tells you where. Finish reading first. Ferric keeps your place as new lines arrive.
+You’re halfway up the scrollback in `#Demo` when a friend sends you a private message. The unread banner at the top of the sidebar tells you right away. Finish reading first—Ferric keeps your place as new lines arrive.
 
-- **Jump straight to a conversation.** Queries with unread messages are listed at the top of the sidebar until you open them.
+- **Jump straight to a conversation.** Queries with unread messages appear at the top of the sidebar until you open them, and you can pin channels or nicks to **Favorites** via right-click.
+- **Navigate fast.** Use **Ctrl+P** in the Modern Fluent bar to jump to any channel, nick, or message, and step back or forward through windows you visited.
 - **Spot an op at a glance.** The nick list groups people by rank and keeps the familiar `~ & @ % +` prefixes. Double-click a nick to start a query.
 - **Find that one line.** Press **Ctrl+F**, type the fragment you remember and hit **F3** to step through matches, or press **Ctrl+Shift+F** (`/search`) to search across all saved logs.
 
@@ -84,6 +85,7 @@ Remote pictures load only when you request a preview. The image host sees your I
 | **Alt+M** / **Alt+R** | Toggle the menu bar / Open the Scripts Editor |
 | **Ctrl+B** / **Ctrl+I** / **Ctrl+U** | Bold / italic / underline |
 | **Ctrl+K** / **Ctrl+O** | Pick an IRC color / reset formatting |
+| **Ctrl+P** | Quick finder for channels, nicks, and text (Modern Fluent) |
 | **Ctrl+F** / **F3** | Search open window / next match |
 | **Ctrl+Shift+F** | Search across all saved logs (`/search`) |
 
