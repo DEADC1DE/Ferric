@@ -14,7 +14,7 @@
 
 ![Modern Fluent in dark mode with three networks, a channel skyline, unread messages and a nick list grouped by IRC rank](assets/screenshots/workspace.png)
 
-**[Ferric v0.4.0](CHANGELOG.md)** adds full IRCv3 history, message redaction, read markers, metadata profiles, bouncer network management, global log search (`Ctrl+Shift+F`), and opt-in link/media previews. In Modern Fluent, pick a skyline for each channel or switch to compact mode. The screenshots use fictional networks, nicks and conversations.
+**[Ferric v0.4.1](CHANGELOG.md)** adds full IRCv3 history, message redaction, read markers, metadata profiles, bouncer network management, global log search (`Ctrl+Shift+F`), and opt-in link/media previews. In Modern Fluent, pick a skyline for each channel or switch to compact mode. The screenshots use fictional networks, nicks and conversations.
 
 ## Three networks. One ping with your name on it.
 
