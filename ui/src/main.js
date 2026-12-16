@@ -3023,7 +3023,7 @@ function render({ pinLog = false } = {}) {
     if (input.placeholder !== placeholder) input.placeholder = placeholder;
     if (input.disabled) input.disabled = false;
   }
-  updateTypingIndicator(activeBuf, net ? (net.current_nick || net.nick || "") : "");
+  const typingChanged = updateTypingIndicator(activeBuf, net ? (net.current_nick || net.nick || "") : "");
   if (pendingReply && (pendingReply.network !== state.active_network || pendingReply.bufferKey !== net?.active_buffer)) {
     clearPendingReply();
   }
@@ -3036,7 +3036,7 @@ function render({ pinLog = false } = {}) {
 
   // All writes are done: restore scroll offsets and focus, then stick the log to the bottom.
   flushRestores();
-  if (scrollLog && logEl) {
+  if ((scrollLog || (typingChanged && logWasAtBottom)) && logEl) {
     // Layout is fresh after reading scrollHeight, so measuring the newest rows costs no extra pass.
     logEl.scrollTop = logEl.scrollHeight;
     syncRowEstimate(logEl);
@@ -4020,11 +4020,12 @@ function notifyTyping(isTyping) {
 
 function updateTypingIndicator(activeBuf, ownNick) {
   const el = document.getElementById("typing-indicator");
-  if (!el) return;
+  if (!el) return false;
+  const prev = el.textContent;
   const typing = activeBuf?.typing;
   if (!typing) {
     setText(el, "");
-    return;
+    return prev !== "";
   }
   let now = 0;
   let ownLower = "";
@@ -4047,6 +4048,7 @@ function updateTypingIndicator(activeBuf, ownNick) {
     next = t("ws.typingMany");
   }
   setText(el, next);
+  return prev !== next;
 }
 
 async function sendReaction(net, buf, msgid, emoji, remove = false) {

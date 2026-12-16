@@ -93,7 +93,7 @@ async function openIrcv3MockUi(page) {
       revision: 1,
     };
 
-    window.__testTauri = { calls: [], state };
+    window.__testTauri = { calls: [], state, emit: (ev, payload) => listeners.get(ev)?.({ payload }) };
     window.__TAURI_INTERNALS__ = {
       callbacks,
       transformCallback(cb) {
@@ -240,4 +240,34 @@ test("with an IRC proxy nothing is fetched around it", async ({ page }) => {
   await expect(page.locator('#context-menu [data-rail-ctx="set"]')).toBeVisible();
   await expect(page.locator('#context-menu [data-rail-ctx="load"]')).toHaveCount(0);
   expect(await page.evaluate(() => window.__testTauri.calls.map((c) => c.cmd).filter((cmd) => cmd === "fetch_avatar" || cmd === "fetch_link_preview"))).toEqual([]);
+});
+
+test("typing indicator keeps the bottom message unclipped", async ({ page }) => {
+  await openIrcv3MockUi(page);
+  await page.evaluate(() => {
+    const { state, emit } = window.__testTauri;
+    const buf = state.networks.local.buffers["#room"];
+    for (let i = 0; i < 60; i++) {
+      buf.messages.push({
+        id: 200 + i, timestamp: 1700001000000 + i * 1000, sender: "bob",
+        text: `line ${i}`, is_notice: false, is_action: false, is_highlight: false,
+      });
+    }
+    state.revision++;
+    emit("irc-event", { type: "StateChanged" });
+  });
+  await expect(page.locator(".msg-row", { hasText: "line 59" })).toBeVisible();
+  await page.evaluate(() => {
+    const { state, emit } = window.__testTauri;
+    state.networks.local.buffers["#room"].typing = { bob: Date.now() + 10000 };
+    state.revision++;
+    emit("irc-event", { type: "StateChanged" });
+  });
+  await expect(page.locator("#typing-indicator")).toContainText("bob");
+  const clipped = await page.evaluate(() => {
+    const log = document.getElementById("messages-log");
+    const last = [...log.querySelectorAll(".msg-row")].at(-1);
+    return last.getBoundingClientRect().bottom - log.getBoundingClientRect().bottom;
+  });
+  expect(clipped).toBeLessThanOrEqual(1);
 });

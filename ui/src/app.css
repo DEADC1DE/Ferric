@@ -5666,7 +5666,7 @@ input[type="checkbox"] {
   color: var(--dim);
   min-height: 0;
   line-height: 1.3;
-  padding: 2px 2px 0;
+  padding: 0 4px 4px;
 }
 .typing-indicator:empty {
   display: none;
