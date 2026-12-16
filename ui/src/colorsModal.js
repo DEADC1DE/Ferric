@@ -8,38 +8,23 @@ export const DEFAULT_SCHEME_4400 = {
   name: "4400",
   colors: {
     action: "#00fc00",
-    ctcp: "#00ffff",
+    background: "#000000",
+    editbox: "#ffffff",
+    editbox_bg: "#000000",
     highlight: "#00ffff",
     info: "#c8c8c8",
-    info2: "#b0b0b0",
-    invite: "#d0d0d0",
     join: "#40ff40",
-    kick: "#ff4d4d",
-    mode: "#33e5e5",
-    nickname: "#33e5e5",
+    listbox: "#ffffff",
+    listbox_bg: "#000000",
     normal: "#ffffff",
     notice: "#e0e0e0",
-    notify: "#d0d0d0",
-    other: "#ffffff",
     own: "#ffffff",
     part: "#b8b8b8",
     quit: "#ff4d4d",
     topic: "#d0d0d0",
-    wallops: "#c8c8c8",
-    whois: "#c8c8c8",
-    listbox: "#ffffff",
-    listbox_bg: "#000000",
-    gray: "#b0b0b0",
-    title: "#c8c8c8",
     treebar: "#ffffff",
     treebar_bg: "#000000",
-    mdi: "#000000",
-    mdi_bg: "#dcdcdc",
-    editbox: "#ffffff",
-    editbox_bg: "#000000",
-    inactive: "#ffffff",
-    inactive_bg: "#000000",
-    background: "#000000",
+    accent: "#78c4ff",
   }
 };
 
@@ -47,38 +32,23 @@ export const DEFAULT_SCHEME_CLASSIC = {
   name: "Classic",
   colors: {
     action: "#7f0000",
-    ctcp: "#00007f",
+    background: "#ffffff",
+    editbox: "#000000",
+    editbox_bg: "#ffffff",
     highlight: "#ff0000",
     info: "#00007f",
-    info2: "#00007f",
-    invite: "#00007f",
     join: "#009300",
-    kick: "#ff0000",
-    mode: "#7f0000",
-    nickname: "#00007f",
+    listbox: "#000000",
+    listbox_bg: "#ffffff",
     normal: "#000000",
     notice: "#7f0000",
-    notify: "#7f0000",
-    other: "#00007f",
     own: "#000000",
     part: "#7f0000",
     quit: "#00007f",
     topic: "#00007f",
-    wallops: "#7f0000",
-    whois: "#00007f",
-    listbox: "#000000",
-    listbox_bg: "#ffffff",
-    gray: "#7f7f7f",
-    title: "#00007f",
     treebar: "#000000",
     treebar_bg: "#ffffff",
-    mdi: "#000000",
-    mdi_bg: "#808080",
-    editbox: "#000000",
-    editbox_bg: "#ffffff",
-    inactive: "#7f7f7f",
-    inactive_bg: "#ffffff",
-    background: "#ffffff",
+    accent: "#35689d",
   }
 };
 
@@ -87,131 +57,91 @@ export const DEFAULT_SCHEME_DARK = {
   colors: {
     ...DEFAULT_SCHEME_4400.colors,
     action: "#40ff40",
-    join: "#40ff40",
-    quit: "#ff4d4d",
-    kick: "#ff4d4d",
     highlight: "#78c4ff",
+    join: "#40ff40",
   }
 };
 
 export const DEFAULT_SCHEME_MODERN_DARK = {
   name: "Modern Dark",
   colors: {
-    ...DEFAULT_SCHEME_4400.colors,
     action: "#ff93a4",
-    ctcp: "#70dbd3",
+    background: "#1a1b1e",
+    editbox: "#d3d6db",
+    editbox_bg: "#232428",
     highlight: "#fb923c",
     info: "#a0a4ac",
-    info2: "#8b9099",
-    invite: "#ccafff",
     join: "#6ccb5f",
-    kick: "#f07a8c",
-    mode: "#70dbd3",
-    nickname: "#a0a4ac",
+    listbox: "#d3d6db",
+    listbox_bg: "#17181b",
     normal: "#d3d6db",
     notice: "#ccafff",
-    notify: "#a0a4ac",
-    other: "#d3d6db",
     own: "#d3d6db",
     part: "#8b9099",
     quit: "#f07a8c",
     topic: "#a0a4ac",
-    wallops: "#a0a4ac",
-    whois: "#70dbd3",
-    listbox: "#d3d6db",
-    listbox_bg: "#17181b",
-    gray: "#8b9099",
-    title: "#d3d6db",
     treebar: "#a0a4ac",
     treebar_bg: "#17181b",
-    mdi: "#d3d6db",
-    mdi_bg: "#17181b",
-    editbox: "#d3d6db",
-    editbox_bg: "#232428",
-    inactive: "#8b9099",
-    inactive_bg: "#17181b",
-    background: "#1a1b1e",
+    accent: "#fb923c",
   }
 };
 
 export const DEFAULT_SCHEME_MODERN_LIGHT = {
   name: "Modern Light",
   colors: {
-    ...DEFAULT_SCHEME_CLASSIC.colors,
     action: "#a52752",
-    ctcp: "#006d71",
+    background: "#fbfbfb",
+    editbox: "#1d1d1f",
+    editbox_bg: "#efeff1",
     highlight: "#c2410c",
     info: "#5b5d63",
-    info2: "#686a71",
-    invite: "#7853b3",
     join: "#107c10",
-    kick: "#a52752",
-    mode: "#006d71",
-    nickname: "#5b5d63",
+    listbox: "#1d1d1f",
+    listbox_bg: "#eeeef0",
     normal: "#1d1d1f",
     notice: "#7853b3",
-    notify: "#5b5d63",
-    other: "#1d1d1f",
     own: "#1d1d1f",
     part: "#686a71",
     quit: "#a52752",
     topic: "#5b5d63",
-    wallops: "#5b5d63",
-    whois: "#006d71",
-    listbox: "#1d1d1f",
-    listbox_bg: "#eeeef0",
-    gray: "#686a71",
-    title: "#1d1d1f",
     treebar: "#5b5d63",
     treebar_bg: "#eeeef0",
-    mdi: "#1d1d1f",
-    mdi_bg: "#eeeef0",
-    editbox: "#1d1d1f",
-    editbox_bg: "#efeff1",
-    inactive: "#686a71",
-    inactive_bg: "#eeeef0",
-    background: "#fbfbfb",
+    accent: "#c2410c",
   }
 };
 
-const STANDARD_16_COLORS = [
-  "#ffffff", "#000000", "#00007f", "#009300", "#ff0000", "#7f0000", "#9c009c", "#fc7f00",
-  "#ffff00", "#00fc00", "#009393", "#00ffff", "#0000fc", "#ff00ff", "#7f7f7f", "#d2d2d2"
+// Only colors the app really paints are shown in the editor.
+const TOKEN_GROUPS = [
+  { id: "chat", labelKey: "colors.groupChat", tokens: ["background", "normal", "own", "info", "highlight"] },
+  { id: "events", labelKey: "colors.groupEvents", tokens: ["action", "notice", "join", "part", "quit", "topic"] },
+  { id: "sidebar", labelKey: "colors.groupSidebar", tokens: ["treebar_bg", "treebar"] },
+  { id: "nicklist", labelKey: "colors.groupNicklist", tokens: ["listbox_bg", "listbox"] },
+  { id: "input", labelKey: "colors.groupInput", tokens: ["editbox_bg", "editbox"] },
+  { id: "app", labelKey: "colors.groupApp", tokens: ["accent"] },
 ];
+const TOKEN_KEYS = TOKEN_GROUPS.flatMap((group) => group.tokens);
 
-function generateMatrixSwatches() {
-  const hues = [0, 30, 60, 90, 120, 160, 190, 220, 240, 270, 300, 330];
-  const lightnessLevels = [15, 26, 38, 50, 64, 78, 90];
-  const swatches = [];
+// Surfaces whose look switches from the theme default to scheme colors only when
+// one of their own colors differs from the theme default. Editing another color
+// (for example just the chat background) must leave these panels alone.
+const PANEL_COLOR_KEYS = {
+  sidebar: ["treebar", "treebar_bg"],
+  nicklist: ["listbox", "listbox_bg"],
+  input: ["editbox", "editbox_bg"],
+};
 
-  for (const l of lightnessLevels) {
-    for (const h of hues) {
-      swatches.push(hslToHex(h, 95, l));
-    }
-  }
+const THEME_ACCENTS = {
+  "modern-fluent": { dark: "#fb923c", light: "#c2410c" },
+  fluent: { dark: "#5cc8ff", light: "#0067c0" },
+  classic: { dark: "#78c4ff", light: "#35689d" },
+};
 
-  // Row 8: 12 Grayscale shades
-  const grayLevels = [0, 9, 18, 27, 36, 45, 55, 64, 73, 82, 91, 100];
-  for (const g of grayLevels) {
-    const val = Math.round((g * 255) / 100).toString(16).padStart(2, "0");
-    swatches.push(`#${val}${val}${val}`);
-  }
-
-  return swatches;
-}
-
-function hslToHex(h, s, l) {
-  l /= 100;
-  const a = (s * Math.min(l, 1 - l)) / 100;
-  const f = (n) => {
-    const k = (n + h / 30) % 12;
-    const color = l - a * Math.max(Math.min(k - 3, 9 - k, 1), -1);
-    return Math.round(255 * color).toString(16).padStart(2, "0");
-  };
-  return `#${f(0)}${f(8)}${f(4)}`;
-}
-
-const MATRIX_96_COLORS = generateMatrixSwatches();
+const THEME_PALETTE_VARS = [
+  "--accent", "--text", "--muted", "--dim", "--stamp", "--paper", "--sidebar", "--field",
+  "--chrome", "--blue", "--green", "--red", "--warning", "--action", "--hl-bg", "--hl-bar",
+  "--ev-join", "--ev-quit", "--tree-unread", "--tree-highlight", "--nick-op", "--nick-voice",
+  "--nick-half", "--nick-self"
+];
 
 let colorSchemes = {};
 // The schemes as they were when the dialog opened. Cancel, Escape and closing put them back.
@@ -219,10 +149,12 @@ let snapshotSchemes = null;
 let snapshotActiveScheme = null;
 // "" means no saved choice: the colors are the default of the current theme and style.
 let activeSchemeName = "";
-let selectedTarget = "action";
+let autoCreatedScheme = null;
+let selectedToken = "background";
 let draftColors = {};
 let snapshotColors = {};
 let snapshotColorsScheme = "";
+let themePalette = [];
 let isOpen = false;
 let onColorsChangedCallback = null;
 
@@ -230,47 +162,83 @@ export function setOnColorsChanged(cb) {
   onColorsChangedCallback = cb;
 }
 
-export function initColorSchemes() {
-  try {
-    const saved = localStorage.getItem(STORAGE_SCHEMES_KEY);
-    if (saved) {
-      colorSchemes = JSON.parse(saved);
-    }
-  } catch { }
+function normalizeHex(value) {
+  if (typeof value !== "string") return null;
+  let v = value.trim();
+  if (/^[0-9a-f]{3}$/i.test(v) || /^[0-9a-f]{6}$/i.test(v)) v = "#" + v;
+  if (/^#[0-9a-f]{3}$/i.test(v)) v = "#" + v.slice(1).split("").map((c) => c + c).join("");
+  if (/^#[0-9a-f]{6}$/i.test(v)) return v.toLowerCase();
+  return null;
+}
 
-  if (!colorSchemes || Object.keys(colorSchemes).length === 0) {
-    colorSchemes = {
-      "4400": { ...DEFAULT_SCHEME_4400 },
-      "Classic": { ...DEFAULT_SCHEME_CLASSIC },
-      "Dark": { ...DEFAULT_SCHEME_DARK },
-      "Modern Dark": { ...DEFAULT_SCHEME_MODERN_DARK },
-      "Modern Light": { ...DEFAULT_SCHEME_MODERN_LIGHT },
-    };
-  } else {
-    if (!colorSchemes["Modern Dark"]) colorSchemes["Modern Dark"] = { ...DEFAULT_SCHEME_MODERN_DARK };
-    if (!colorSchemes["Modern Light"]) colorSchemes["Modern Light"] = { ...DEFAULT_SCHEME_MODERN_LIGHT };
-  }
-
-  try {
-    const storedActive = localStorage.getItem(STORAGE_ACTIVE_SCHEME_KEY);
-    const savedActive = storedActive;
-    if (savedActive && colorSchemes[savedActive]) {
-      activeSchemeName = savedActive;
-    }
-  } catch { }
-
-
-  applyActiveColorScheme();
+function themeAccent() {
+  const { style, theme } = document.documentElement.dataset;
+  const table = THEME_ACCENTS[style] || THEME_ACCENTS.classic;
+  return theme === "light" ? table.light : table.dark;
 }
 
 /** The built-in colors of a theme and style, untouched by edits to the saved schemes. */
 function themeScheme() {
   const { theme, style } = document.documentElement.dataset;
-  if (style === "modern-fluent") return theme === "light" ? DEFAULT_SCHEME_MODERN_LIGHT : DEFAULT_SCHEME_MODERN_DARK;
-  return theme === "light" ? DEFAULT_SCHEME_CLASSIC : DEFAULT_SCHEME_4400;
+  const base = style === "modern-fluent"
+    ? (theme === "light" ? DEFAULT_SCHEME_MODERN_LIGHT : DEFAULT_SCHEME_MODERN_DARK)
+    : (theme === "light" ? DEFAULT_SCHEME_CLASSIC : DEFAULT_SCHEME_4400);
+  return { name: base.name, colors: { ...base.colors, accent: themeAccent() } };
 }
 
-/** Call after the theme or style changed: without a saved scheme the colors follow them. */
+function withDefaults(colors) {
+  const base = themeScheme().colors;
+  const result = {};
+  for (const key of TOKEN_KEYS) {
+    result[key] = normalizeHex(colors && colors[key]) || base[key];
+  }
+  return result;
+}
+
+function defaultSchemes() {
+  const copy = (scheme) => ({ name: scheme.name, colors: { ...scheme.colors } });
+  return {
+    "4400": copy(DEFAULT_SCHEME_4400),
+    "Classic": copy(DEFAULT_SCHEME_CLASSIC),
+    "Dark": copy(DEFAULT_SCHEME_DARK),
+    "Modern Dark": copy(DEFAULT_SCHEME_MODERN_DARK),
+    "Modern Light": copy(DEFAULT_SCHEME_MODERN_LIGHT),
+  };
+}
+
+function cloneSchemes(source) {
+  const out = {};
+  for (const [name, scheme] of Object.entries(source || {})) {
+    out[name] = { name: scheme.name || name, colors: { ...(scheme.colors || {}) } };
+  }
+  return out;
+}
+
+export function initColorSchemes() {
+  try {
+    const saved = localStorage.getItem(STORAGE_SCHEMES_KEY);
+    if (saved) colorSchemes = JSON.parse(saved) || {};
+  } catch { }
+
+  if (!colorSchemes || Object.keys(colorSchemes).length === 0) {
+    colorSchemes = defaultSchemes();
+  } else {
+    const defaults = defaultSchemes();
+    for (const name of Object.keys(defaults)) {
+      if (!colorSchemes[name]) colorSchemes[name] = defaults[name];
+    }
+  }
+
+  try {
+    const savedActive = localStorage.getItem(STORAGE_ACTIVE_SCHEME_KEY);
+    if (savedActive && colorSchemes[savedActive]) {
+      activeSchemeName = savedActive;
+    }
+  } catch { }
+
+  applyActiveColorScheme();
+}
+
 export function followThemeScheme() {
   if (activeSchemeName || !Object.keys(colorSchemes).length) return;
   applyActiveColorScheme();
@@ -284,293 +252,464 @@ export function getActiveColorScheme() {
   return activeSchemeName ? colorSchemes[activeSchemeName] || DEFAULT_SCHEME_4400 : themeScheme();
 }
 
-// Surfaces whose look switches from the theme default to scheme colors only when
-// one of their own colors differs from the theme default. Editing another color
-// (for example just the chat background) must leave these panels alone.
-const PANEL_COLOR_KEYS = {
-  sidebar: ["treebar", "treebar_bg"],
-  nicklist: ["listbox", "listbox_bg"],
-  input: ["editbox", "editbox_bg"],
-};
+function panelAuto(colors) {
+  const base = themeScheme().colors;
+  const result = {};
+  for (const [panel, keys] of Object.entries(PANEL_COLOR_KEYS)) {
+    result[panel] = keys.every((key) => (colors[key] || base[key]) === base[key]);
+  }
+  return result;
+}
+
+function applyColors(colors) {
+  const root = document.documentElement;
+  const auto = panelAuto(colors);
+  for (const [panel, untouched] of Object.entries(auto)) {
+    root.toggleAttribute(`data-auto-${panel}`, untouched);
+  }
+  for (const key of TOKEN_KEYS) {
+    const value = colors[key];
+    if (value) root.style.setProperty(`--col-${key.replace(/_/g, "-")}`, value);
+  }
+  if (colors.accent) root.style.setProperty("--accent", colors.accent);
+  else root.style.removeProperty("--accent");
+}
 
 export function applyActiveColorScheme() {
   const scheme = getActiveColorScheme();
   if (!scheme || !scheme.colors) return;
-  const root = document.documentElement;
-  // Modern supplies its own chat surface until a scheme is explicitly saved.
-  root.toggleAttribute("data-auto-scheme", !activeSchemeName);
   const base = themeScheme().colors;
-  for (const [panel, keys] of Object.entries(PANEL_COLOR_KEYS)) {
-    const untouched = keys.every((key) => (scheme.colors[key] ?? base[key]) === base[key]);
-    root.toggleAttribute(`data-auto-${panel}`, untouched);
-  }
-  for (const [key, val] of Object.entries(scheme.colors)) {
-    root.style.setProperty(`--col-${key.replace(/_/g, "-")}`, val);
-  }
+  const raw = scheme.colors;
+  const effective = {};
+  for (const key of TOKEN_KEYS) effective[key] = normalizeHex(raw[key]) || base[key];
+  document.documentElement.toggleAttribute("data-auto-scheme", !activeSchemeName);
+  applyColors(effective);
   if (onColorsChangedCallback) onColorsChangedCallback();
+}
+
+function previewDraft() {
+  document.documentElement.toggleAttribute("data-auto-scheme", !activeSchemeName);
+  applyColors(withDefaults(draftColors));
 }
 
 export function isColorsModalOpen() {
   return isOpen;
 }
 
+function rgbToHex(value) {
+  const hex = normalizeHex(value);
+  if (hex) return hex;
+  const m = /^rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:[,\s/]+([\d.]+))?\s*\)$/.exec(String(value || "").trim());
+  if (!m) return null;
+  const alpha = m[4] === undefined ? 1 : parseFloat(m[4]);
+  if (alpha === 0) return null;
+  return "#" + [m[1], m[2], m[3]].map((n) => Math.round(Number(n)).toString(16).padStart(2, "0")).join("");
+}
+
+function readThemePalette() {
+  const root = document.documentElement;
+  const hadAccent = root.style.getPropertyValue("--accent");
+  if (hadAccent) root.style.removeProperty("--accent");
+  const probe = document.createElement("span");
+  probe.style.cssText = "display:none;position:absolute;pointer-events:none;";
+  document.body.appendChild(probe);
+  const out = [];
+  const seen = new Set();
+  for (const name of THEME_PALETTE_VARS) {
+    probe.style.color = `var(${name})`;
+    const hex = rgbToHex(getComputedStyle(probe).color);
+    if (hex && !seen.has(hex)) {
+      seen.add(hex);
+      out.push(hex);
+    }
+  }
+  probe.remove();
+  if (hadAccent) root.style.setProperty("--accent", hadAccent);
+  return out;
+}
+
 export function openColorsModal() {
   isOpen = true;
-  snapshotSchemes = JSON.parse(JSON.stringify(colorSchemes));
+  snapshotSchemes = cloneSchemes(colorSchemes);
   snapshotActiveScheme = activeSchemeName;
-  selectedTarget = "action";
-  const current = getActiveColorScheme();
-  draftColors = { ...current.colors };
-  snapshotColors = { ...current.colors };
+  autoCreatedScheme = null;
+  if (!TOKEN_KEYS.includes(selectedToken)) selectedToken = "background";
+  draftColors = withDefaults(getActiveColorScheme().colors);
+  snapshotColors = { ...draftColors };
   snapshotColorsScheme = activeSchemeName;
+  themePalette = readThemePalette();
   renderColorsModal();
 }
 
-// Closing without OK drops the scheme changes made in this dialog (Add, Delete, scheme choice).
 export function closeColorsModal({ keepChanges = false } = {}) {
   if (!keepChanges && snapshotSchemes) {
     colorSchemes = snapshotSchemes;
     activeSchemeName = snapshotActiveScheme;
   }
   snapshotSchemes = null;
+  autoCreatedScheme = null;
   isOpen = false;
+  if (!keepChanges) applyActiveColorScheme();
   const container = document.getElementById("modal-container");
   if (container) container.innerHTML = "";
+}
+
+function nextSchemeName() {
+  let n = Object.keys(colorSchemes).length + 1;
+  let name = t("colors.defaultName", { n });
+  while (colorSchemes[name]) {
+    n++;
+    name = t("colors.defaultName", { n });
+  }
+  return name;
+}
+
+function ensureSchemeForEdit() {
+  if (activeSchemeName) return;
+  const name = nextSchemeName();
+  colorSchemes[name] = { name, colors: { ...draftColors } };
+  activeSchemeName = name;
+  autoCreatedScheme = name;
+}
+
+function setDraftColor(key, raw) {
+  const color = normalizeHex(raw);
+  if (!color) return false;
+  ensureSchemeForEdit();
+  draftColors[key] = color;
+  previewDraft();
+  return true;
+}
+
+function syncDetailFields(container) {
+  const value = draftColors[selectedToken] || "";
+  const picker = container.querySelector("#colors-picker");
+  if (picker && normalizeHex(value)) picker.value = normalizeHex(value);
+  const hex = container.querySelector("#colors-hex");
+  if (hex && document.activeElement !== hex) hex.value = value.replace(/^#/, "");
+  const detailSwatch = container.querySelector(".ce-detail-swatch");
+  if (detailSwatch) detailSwatch.style.background = value;
+  const baseColors = themeScheme().colors;
+  const dirty = value !== (baseColors[selectedToken] || value);
+  const title = container.querySelector(".ce-detail-title");
+  if (title) {
+    const badge = title.querySelector(".ce-badge");
+    if (dirty && !badge) {
+      const span = document.createElement("span");
+      span.className = "ce-badge";
+      span.textContent = t("colors.changed");
+      title.appendChild(span);
+    } else if (!dirty && badge) {
+      badge.remove();
+    }
+  }
+  const resetItem = container.querySelector("#btn-colors-reset-item");
+  if (resetItem) resetItem.disabled = !dirty;
+  container.querySelectorAll(".ce-nav-item").forEach((el) => {
+    if (el.dataset.token !== selectedToken) return;
+    const swatch = el.querySelector(".ce-nav-swatch");
+    if (swatch) swatch.style.background = value;
+    const dot = el.querySelector(".ce-nav-dot");
+    if (dirty && !dot) {
+      const mark = document.createElement("span");
+      mark.className = "ce-nav-dot";
+      mark.title = t("colors.changed");
+      el.appendChild(mark);
+    } else if (!dirty && dot) {
+      dot.remove();
+    }
+  });
+  container.querySelectorAll(".ce-swatch").forEach((el) => {
+    el.classList.toggle("is-current", (el.dataset.color || "").toLowerCase() === value.toLowerCase());
+  });
+  const preview = container.querySelector(".ce-preview");
+  if (preview) {
+    const auto = panelAuto(withDefaults(draftColors));
+    for (const [panel, untouched] of Object.entries(auto)) {
+      preview.toggleAttribute(`data-auto-${panel}`, untouched);
+    }
+  }
+  const select = container.querySelector("#colors-scheme-select");
+  if (select && activeSchemeName && select.value !== activeSchemeName) {
+    if (![...select.options].some((option) => option.value === activeSchemeName)) {
+      const option = document.createElement("option");
+      option.value = activeSchemeName;
+      option.textContent = activeSchemeName;
+      select.appendChild(option);
+    }
+    select.value = activeSchemeName;
+  }
+  const del = container.querySelector("#btn-color-scheme-delete");
+  if (del) del.disabled = !activeSchemeName || Object.keys(colorSchemes).length <= 1;
 }
 
 export function renderColorsModal() {
   const container = document.getElementById("modal-container");
   if (!container || !isOpen) return;
 
-  const themeOption = `<option value="" ${activeSchemeName ? "" : "selected"}>${escapeHtml(t("colors.themeDefault"))}</option>`;
-  const schemeOptions = themeOption + Object.keys(colorSchemes).map((name) => {
-    const sel = name === activeSchemeName ? "selected" : "";
-    return `<option value="${escapeHtml(name)}" ${sel}>${escapeHtml(name)}</option>`;
+  const baseColors = themeScheme().colors;
+  const schemeOptions = [
+    `<option value="" ${activeSchemeName ? "" : "selected"}>${escapeHtml(t("colors.themeDefault"))}</option>`,
+    ...Object.keys(colorSchemes).map((name) => `<option value="${escapeHtml(name)}" ${name === activeSchemeName ? "selected" : ""}>${escapeHtml(name)}</option>`)
+  ].join("");
+
+  const navGroups = TOKEN_GROUPS.map((group) => {
+    const items = group.tokens.map((key) => {
+      const colorValue = draftColors[key] || baseColors[key] || "#000000";
+      const changed = (draftColors[key] || baseColors[key]) !== baseColors[key];
+      return `<button type="button" class="ce-nav-item${key === selectedToken ? " is-selected" : ""}" data-token="${key}">
+        <span class="ce-nav-swatch" style="background:${escapeHtml(colorValue)}"></span>
+        <span class="ce-nav-label">${escapeHtml(t(`colors.token.${key}`))}</span>
+        ${changed ? `<span class="ce-nav-dot" title="${escapeHtml(t("colors.changed"))}"></span>` : ""}
+      </button>`;
+    }).join("");
+    return `<div class="ce-nav-group"><div class="ce-nav-heading">${escapeHtml(t(group.labelKey))}</div>${items}</div>`;
   }).join("");
 
-  const c = draftColors;
-  const targetClass = (id) => `color-target-item${selectedTarget === id ? " is-selected" : ""}`;
-  // Clicking the empty area of a preview box selects its background, like the client.
-  const boxClass = (base, bgKey) => `color-preview-box ${base}${selectedTarget === bgKey ? " is-selected" : ""}`;
+  const value = draftColors[selectedToken] || baseColors[selectedToken] || "#000000";
+  const baseValue = baseColors[selectedToken] || value;
+  const dirty = value !== baseValue;
+  const pickerValue = normalizeHex(value) || "#000000";
+  const swatches = themePalette.map((color) => `<button type="button" class="ce-swatch${color === value.toLowerCase() ? " is-current" : ""}" data-color="${color}" style="background:${color}" aria-label="${color}" title="${color}"></button>`).join("");
+  const previewAuto = panelAuto(withDefaults(draftColors));
+  const sample = (key) => escapeHtml(t(`colors.${key}`));
+
+  const previewHtml = `<div class="ce-preview"${previewAuto.sidebar ? " data-auto-sidebar" : ""}${previewAuto.nicklist ? " data-auto-nicklist" : ""}${previewAuto.input ? " data-auto-input" : ""}>
+    <div class="cep-sidebar" data-preview-token="treebar_bg">
+      <div class="cep-net" data-preview-token="treebar">Libera</div>
+      <div class="cep-chan is-active"><span class="cep-accent" data-preview-token="accent"></span><span data-preview-token="treebar">#ferric</span></div>
+      <div class="cep-chan" data-preview-token="treebar">#irc</div>
+      <div class="cep-chan" data-preview-token="treebar">#rust</div>
+    </div>
+    <div class="cep-chat" data-preview-token="background">
+      <div class="cep-topic" data-preview-token="topic"><strong>Topic</strong><span>${sample("sample.topic")}</span></div>
+      <div class="cep-log">
+        <div class="cep-row"><span class="cep-time" data-preview-token="info">20:41</span> <span class="cep-info" data-preview-token="info">${sample("sample.connected")}</span></div>
+        <div class="cep-row"><span class="cep-time" data-preview-token="info">20:41</span> <span class="cep-join" data-preview-token="join">${sample("sample.join")}</span></div>
+        <div class="cep-row"><span class="cep-time" data-preview-token="info">20:42</span> <span class="cep-normal" data-preview-token="normal">${sample("sample.message")}</span></div>
+        <div class="cep-row"><span class="cep-action" data-preview-token="action">${sample("sample.action")}</span></div>
+        <div class="cep-row"><span class="cep-notice" data-preview-token="notice">${sample("sample.notice")}</span></div>
+        <div class="cep-row cep-highlight" data-preview-token="highlight"><span class="cep-time" data-preview-token="info">20:43</span> <span data-preview-token="normal">${sample("sample.highlight")}</span></div>
+        <div class="cep-row"><span class="cep-time" data-preview-token="info">20:43</span> <span class="cep-own" data-preview-token="own">&lt;Du&gt;</span> <span data-preview-token="normal">${sample("sample.own")}</span></div>
+        <div class="cep-row"><span class="cep-time" data-preview-token="info">20:44</span> <span class="cep-part" data-preview-token="part">${sample("sample.part")}</span></div>
+        <div class="cep-row"><span class="cep-time" data-preview-token="info">20:44</span> <span class="cep-quit" data-preview-token="quit">${sample("sample.quit")}</span></div>
+        <div class="cep-row"><span class="cep-time" data-preview-token="info">20:45</span> <span class="cep-topic-change" data-preview-token="topic">${sample("sample.topicChange")}</span></div>
+      </div>
+      <div class="cep-input" data-preview-token="editbox_bg"><span data-preview-token="editbox">${sample("sample.input")}</span><span class="cep-send" data-preview-token="accent">${sample("sample.send")}</span></div>
+    </div>
+    <div class="cep-nicklist" data-preview-token="listbox_bg">
+      <div class="cep-nicklist-head" data-preview-token="listbox">${sample("sample.users")}</div>
+      <div class="cep-nick" data-preview-token="listbox">@Pixel</div>
+      <div class="cep-nick" data-preview-token="listbox">NightOwl</div>
+      <div class="cep-nick" data-preview-token="listbox">Du</div>
+    </div>
+  </div>`;
 
   container.innerHTML = `
     <div class="modal-overlay" id="colors-modal-backdrop">
-      <div class="modal-card colors-dialog" role="dialog" aria-modal="true" aria-labelledby="colors-title">
-        <div class="colors-header">
-          <div class="colors-title" id="colors-title">${t("colors.colors")}</div>
+      <div class="modal-card colors-dialog colors-modal-card ce-card" role="dialog" aria-modal="true" aria-labelledby="colors-title">
+        <div class="ce-header">
+          <div class="ce-heading">
+            <div class="ce-title" id="colors-title">${escapeHtml(t("colors.colors"))}</div>
+            <div class="ce-subtitle">${escapeHtml(t("colors.subtitle"))}</div>
+          </div>
           <button type="button" class="btn-icon-sm" id="btn-colors-close" aria-label="${escapeHtml(t("colors.close"))}">✕</button>
         </div>
-
-        <div class="colors-top-bar">
-          <div class="colors-scheme-row">
-            <label for="colors-scheme-select" style="font-size:12px; font-weight:600;">${t("colors.schemeColon")}</label>
-            <select id="colors-scheme-select" class="form-input form-input-sm" style="flex:1 1 auto; height:24px;">
-              ${schemeOptions}
-            </select>
-          </div>
-          <div class="colors-scheme-buttons">
-            <button type="button" class="btn btn-secondary" id="btn-color-scheme-add">${t("colors.addDots")}</button>
-            <button type="button" class="btn btn-secondary" id="btn-color-scheme-delete" ${!activeSchemeName || Object.keys(colorSchemes).length <= 1 ? "disabled" : ""}>${t("colors.delete")}</button>
+        <div class="ce-top">
+          <label class="ce-scheme-label" for="colors-scheme-select">${escapeHtml(t("colors.schemeColon"))}</label>
+          <select id="colors-scheme-select" class="form-input form-input-sm">${schemeOptions}</select>
+          <div class="ce-scheme-actions">
+            <button type="button" class="btn btn-secondary" id="btn-color-scheme-add">${escapeHtml(t("colors.addDots"))}</button>
+            <button type="button" class="btn btn-secondary" id="btn-color-scheme-delete" ${!activeSchemeName || Object.keys(colorSchemes).length <= 1 ? "disabled" : ""}>${escapeHtml(t("colors.delete"))}</button>
           </div>
         </div>
-
-        <div class="color-preview-container">
-          <!-- Chat Window Box -->
-          <div class="${boxClass("color-box-chat", "background")}" id="preview-box-chat" data-bg-target="background" style="background:${c.background || '#000000'};">
-            <div class="color-preview-col">
-              <div class="${targetClass("action")}" data-target="action" style="color:${c.action};">${t("colors.action")}</div>
-              <div class="${targetClass("ctcp")}" data-target="ctcp" style="color:${c.ctcp};">${t("colors.ctcp")}</div>
-              <div class="${targetClass("highlight")}" data-target="highlight" style="color:${c.highlight};">${t("colors.highlight")}</div>
-              <div class="${targetClass("info")}" data-target="info" style="color:${c.info};">${t("colors.info")}</div>
-              <div class="${targetClass("info2")}" data-target="info2" style="color:${c.info2};">${t("colors.info2")}</div>
-              <div class="${targetClass("invite")}" data-target="invite" style="color:${c.invite};">${t("colors.invite")}</div>
-              <div class="${targetClass("join")}" data-target="join" style="color:${c.join};">${t("colors.join")}</div>
-              <div class="${targetClass("kick")}" data-target="kick" style="color:${c.kick};">${t("colors.kick")}</div>
-              <div class="${targetClass("mode")}" data-target="mode" style="color:${c.mode};">${t("colors.mode")}</div>
-              <div class="${targetClass("nickname")}" data-target="nickname" style="color:${c.nickname};">${t("colors.nickname")}</div>
-              <div class="${targetClass("normal")}" data-target="normal" style="color:${c.normal};">${t("colors.normal")}</div>
-              <div class="${targetClass("notice")}" data-target="notice" style="color:${c.notice};">${t("colors.notice")}</div>
-              <div class="${targetClass("notify")}" data-target="notify" style="color:${c.notify};">${t("colors.notify")}</div>
+        <div class="ce-body">
+          <div class="ce-nav">${navGroups}</div>
+          <div class="ce-detail">
+            <div class="ce-detail-head">
+              <span class="ce-detail-swatch" style="background:${escapeHtml(value)}"></span>
+              <div>
+                <div class="ce-detail-title"><span>${escapeHtml(t(`colors.token.${selectedToken}`))}</span>${dirty ? `<span class="ce-badge">${escapeHtml(t("colors.changed"))}</span>` : ""}</div>
+                <p class="ce-detail-desc">${escapeHtml(t(`colors.token.${selectedToken}.desc`))}</p>
+              </div>
             </div>
-            <div class="color-preview-col">
-              <div class="${targetClass("other")}" data-target="other" style="color:${c.other};">${t("colors.other")}</div>
-              <div class="${targetClass("own")}" data-target="own" style="color:${c.own};">${t("colors.own")}</div>
-              <div class="${targetClass("part")}" data-target="part" style="color:${c.part};">${t("colors.part")}</div>
-              <div class="${targetClass("quit")}" data-target="quit" style="color:${c.quit};">${t("colors.quit")}</div>
-              <div class="${targetClass("topic")}" data-target="topic" style="color:${c.topic};">${t("colors.topic")}</div>
-              <div class="${targetClass("wallops")}" data-target="wallops" style="color:${c.wallops};">${t("colors.wallops")}</div>
-              <div class="${targetClass("whois")}" data-target="whois" style="color:${c.whois};">${t("colors.whois")}</div>
+            <div class="ce-controls">
+              <label class="ce-color-picker" title="${escapeHtml(t("colors.pickColor"))}"><input type="color" id="colors-picker" value="${pickerValue}" aria-label="${escapeHtml(t("colors.pickColor"))}"></label>
+              <label class="ce-hex"><span>#</span><input id="colors-hex" type="text" value="${escapeHtml(value.replace(/^#/, ""))}" maxlength="6" spellcheck="false" autocomplete="off" aria-label="${escapeHtml(t("colors.hexColor"))}"></label>
+              <button type="button" class="btn btn-secondary ce-reset" id="btn-colors-reset-item" ${dirty ? "" : "disabled"}>${escapeHtml(t("colors.resetToken"))}</button>
             </div>
-          </div>
-
-          <!-- Right side boxes -->
-          <div class="color-preview-right">
-            <div class="${boxClass("color-box-listbox", "listbox_bg")}" data-bg-target="listbox_bg" style="background:${c.listbox_bg || '#000000'};">
-              <div class="${targetClass("listbox")}" data-target="listbox" style="color:${c.listbox};">${t("colors.listbox")}</div>
-              <div class="${targetClass("gray")}" data-target="gray" style="color:${c.gray};">${t("colors.gray")}</div>
-              <div class="${targetClass("title")}" data-target="title" style="color:${c.title};">${t("colors.title")}</div>
+            <div class="ce-section">
+              <div class="ce-label">${escapeHtml(t("colors.fromTheme"))}</div>
+              <div class="ce-swatches">${swatches}</div>
             </div>
-            <div class="${boxClass("color-box-treebar", "treebar_bg")}" data-bg-target="treebar_bg" style="background:${c.treebar_bg || '#000000'};">
-              <div class="${targetClass("treebar")}" data-target="treebar" style="color:${c.treebar};">${t("colors.treebar")}</div>
-            </div>
-            <div class="${boxClass("color-box-mdi", "mdi_bg")}" data-bg-target="mdi_bg" style="background:${c.mdi_bg || '#dcdcdc'};">
-              <div class="${targetClass("mdi")}" data-target="mdi" style="color:${c.mdi};">${t("colors.mdi")}</div>
+            <div class="ce-section">
+              <div class="ce-label">${escapeHtml(t("colors.preview"))}</div>
+              ${previewHtml}
             </div>
           </div>
         </div>
-
-        <!-- Bottom row boxes -->
-        <div class="color-preview-bottom">
-          <div class="${boxClass("color-box-editbox", "editbox_bg")}" data-bg-target="editbox_bg" style="background:${c.editbox_bg || '#000000'};">
-            <div class="${targetClass("editbox")}" data-target="editbox" style="color:${c.editbox};">${t("colors.editbox")}</div>
-          </div>
-          <div class="${boxClass("color-box-inactive", "inactive_bg")}" data-bg-target="inactive_bg" style="background:${c.inactive_bg || '#000000'};">
-            <div class="${targetClass("inactive")}" data-target="inactive" style="color:${c.inactive};">${t("colors.inactive")}</div>
-          </div>
-        </div>
-
-        <!-- Palette & Actions Section -->
-        <div class="colors-palette-section">
-          <div class="colors-palette-left">
-            <!-- 16 Standard Colors (2x8) -->
-            <div class="colors-standard-grid">
-              ${STANDARD_16_COLORS.map((col, idx) => `
-                <div class="color-swatch" data-color="${col}" style="background-color:${col};" title="${escapeHtml(t("colors.stdColor", { idx, col }))}"></div>
-              `).join("")}
-            </div>
-
-            <!-- 96 Matrix Colors (8x12) -->
-            <div class="colors-matrix-grid">
-              ${MATRIX_96_COLORS.map((col) => `
-                <div class="color-swatch" data-color="${col}" style="background-color:${col};" title="${col}"></div>
-              `).join("")}
-            </div>
-          </div>
-
-          <div class="colors-actions-right">
-            <button type="button" class="btn btn-secondary" id="btn-colors-default">${t("colors.default")}</button>
-            <button type="button" class="btn btn-secondary" id="btn-colors-undo">${t("colors.undo")}</button>
-            <div style="flex:1 1 auto;"></div>
-            <button type="button" class="btn btn-primary" id="btn-colors-ok">${t("common.ok")}</button>
-            <button type="button" class="btn btn-secondary" id="btn-colors-cancel">${t("common.cancel")}</button>
-            <button type="button" class="btn btn-secondary" id="btn-colors-help">${t("colors.help")}</button>
-          </div>
+        <div class="ce-footer">
+          <button type="button" class="btn btn-secondary" id="btn-colors-default">${escapeHtml(t("colors.default"))}</button>
+          <button type="button" class="btn btn-secondary" id="btn-colors-undo">${escapeHtml(t("colors.undo"))}</button>
+          <div class="ce-spacer"></div>
+          <button type="button" class="btn btn-primary" id="btn-colors-ok">${escapeHtml(t("common.ok"))}</button>
+          <button type="button" class="btn btn-secondary" id="btn-colors-cancel">${escapeHtml(t("common.cancel"))}</button>
+          <button type="button" class="btn btn-secondary" id="btn-colors-help">${escapeHtml(t("colors.help"))}</button>
         </div>
       </div>
     </div>
   `;
 
   attachModalEvents(container);
+  container.querySelectorAll("[data-preview-token]").forEach((el) => {
+    el.classList.toggle("is-selected-token", el.dataset.previewToken === selectedToken);
+  });
 }
 
 function attachModalEvents(container) {
-  // Close / Backdrop
-  const backdrop = container.querySelector("#colors-modal-backdrop");
-  container.querySelector("#btn-colors-close")?.addEventListener("click", closeColorsModal);
-  container.querySelector("#btn-colors-cancel")?.addEventListener("click", closeColorsModal);
+  container.querySelector("#btn-colors-close")?.addEventListener("click", () => closeColorsModal());
+  container.querySelector("#btn-colors-cancel")?.addEventListener("click", () => closeColorsModal());
 
-  // Target item selection
-  container.querySelectorAll(".color-target-item").forEach((el) => {
+  container.querySelectorAll(".ce-nav-item").forEach((el) => {
     el.addEventListener("click", () => {
-      selectedTarget = el.dataset.target;
+      selectedToken = el.dataset.token;
       renderColorsModal();
     });
   });
 
-  // Empty box area selects the box background.
-  container.querySelectorAll("[data-bg-target]").forEach((box) => {
-    box.addEventListener("click", (e) => {
-      if (e.target.closest(".color-target-item")) return;
-      selectedTarget = box.dataset.bgTarget;
+  const preview = container.querySelector(".ce-preview");
+  preview?.addEventListener("click", (e) => {
+    const target = e.target.closest("[data-preview-token]");
+    if (!target) return;
+    const token = target.dataset.previewToken;
+    if (TOKEN_KEYS.includes(token)) {
+      selectedToken = token;
       renderColorsModal();
-    });
+    }
   });
 
-  // Swatch click
-  container.querySelectorAll(".color-swatch").forEach((el) => {
+  const picker = container.querySelector("#colors-picker");
+  picker?.addEventListener("input", (e) => {
+    if (setDraftColor(selectedToken, e.target.value)) syncDetailFields(container);
+  });
+  picker?.addEventListener("change", () => syncDetailFields(container));
+
+  const hex = container.querySelector("#colors-hex");
+  hex?.addEventListener("input", () => {
+    const raw = hex.value.trim();
+    const withHash = raw.startsWith("#") ? raw : "#" + raw;
+    if (withHash.length === 4 || withHash.length === 7) setDraftColor(selectedToken, withHash);
+  });
+  const commitHex = () => {
+    if (!setDraftColor(selectedToken, hex.value)) {
+      hex.value = (draftColors[selectedToken] || "").replace(/^#/, "");
+    }
+    syncDetailFields(container);
+  };
+  hex?.addEventListener("change", commitHex);
+  hex?.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      commitHex();
+    }
+  });
+
+  container.querySelectorAll(".ce-swatch").forEach((el) => {
     el.addEventListener("click", () => {
-      const color = el.dataset.color;
-      if (selectedTarget && color) {
-        // Changing a theme default saves the result as the scheme it came from.
-        if (!activeSchemeName) activeSchemeName = themeScheme().name;
-        draftColors[selectedTarget] = color;
-        // If clicking MDI or Listbox or Editbox, also set appropriate matching text/bg if desired
-        renderColorsModal();
-      }
+      if (setDraftColor(selectedToken, el.dataset.color)) renderColorsModal();
     });
   });
 
-  // Scheme selector
-  const schemeSelect = container.querySelector("#colors-scheme-select");
-  schemeSelect?.addEventListener("change", (e) => {
-    const name = e.target.value;
-    if (!name || colorSchemes[name]) {
-      activeSchemeName = name;
-      draftColors = { ...getActiveColorScheme().colors };
-      // Undo returns to the colors the scheme had when it was chosen, not those of the previous one.
-      snapshotColors = { ...draftColors };
-      snapshotColorsScheme = name;
-      renderColorsModal();
-    }
-  });
-
-  // Add Scheme
-  container.querySelector("#btn-color-scheme-add")?.addEventListener("click", () => {
-    const name = window.prompt(t("colors.newName"), t("colors.defaultName", { n: Object.keys(colorSchemes).length + 1 }));
-    if (name && name.trim()) {
-      const cleanName = name.trim();
-      colorSchemes[cleanName] = {
-        name: cleanName,
-        colors: { ...draftColors },
-      };
-      activeSchemeName = cleanName;
-      renderColorsModal();
-    }
-  });
-
-  // Delete Scheme
-  container.querySelector("#btn-color-scheme-delete")?.addEventListener("click", () => {
-    if (Object.keys(colorSchemes).length <= 1) return;
-    if (window.confirm(t("colors.confirmDelete", { name: activeSchemeName }))) {
-      delete colorSchemes[activeSchemeName];
-      activeSchemeName = "";
-      draftColors = { ...themeScheme().colors };
-      snapshotColors = { ...draftColors };
-      snapshotColorsScheme = "";
-      renderColorsModal();
-    }
-  });
-
-  // Default button
-  container.querySelector("#btn-colors-default")?.addEventListener("click", () => {
-    activeSchemeName = "";
-    draftColors = { ...themeScheme().colors };
+  container.querySelector("#btn-colors-reset-item")?.addEventListener("click", () => {
+    draftColors[selectedToken] = themeScheme().colors[selectedToken] || draftColors[selectedToken];
+    previewDraft();
     renderColorsModal();
   });
 
-  // Undo button
+  container.querySelector("#colors-scheme-select")?.addEventListener("change", (e) => {
+    const name = e.target.value;
+    if (name && !colorSchemes[name]) return;
+    if (autoCreatedScheme && name !== autoCreatedScheme) {
+      delete colorSchemes[autoCreatedScheme];
+      autoCreatedScheme = null;
+    }
+    activeSchemeName = name;
+    draftColors = withDefaults(name ? colorSchemes[name].colors : themeScheme().colors);
+    snapshotColors = { ...draftColors };
+    snapshotColorsScheme = name;
+    previewDraft();
+    renderColorsModal();
+  });
+
+  container.querySelector("#btn-color-scheme-add")?.addEventListener("click", () => {
+    const name = window.prompt(t("colors.newName"), nextSchemeName());
+    if (!name || !name.trim()) return;
+    const clean = name.trim();
+    if (colorSchemes[clean] && !window.confirm(t("colors.confirmReplace", { name: clean }))) return;
+    if (autoCreatedScheme && autoCreatedScheme !== clean) {
+      delete colorSchemes[autoCreatedScheme];
+      autoCreatedScheme = null;
+    }
+    colorSchemes[clean] = { name: clean, colors: { ...draftColors } };
+    activeSchemeName = clean;
+    snapshotColors = { ...draftColors };
+    snapshotColorsScheme = clean;
+    previewDraft();
+    renderColorsModal();
+  });
+
+  container.querySelector("#btn-color-scheme-delete")?.addEventListener("click", () => {
+    if (!activeSchemeName || Object.keys(colorSchemes).length <= 1) return;
+    if (!window.confirm(t("colors.confirmDelete", { name: activeSchemeName }))) return;
+    if (autoCreatedScheme === activeSchemeName) autoCreatedScheme = null;
+    delete colorSchemes[activeSchemeName];
+    activeSchemeName = "";
+    draftColors = withDefaults(themeScheme().colors);
+    snapshotColors = { ...draftColors };
+    snapshotColorsScheme = "";
+    previewDraft();
+    renderColorsModal();
+  });
+
+  container.querySelector("#btn-colors-default")?.addEventListener("click", () => {
+    if (autoCreatedScheme) {
+      delete colorSchemes[autoCreatedScheme];
+      autoCreatedScheme = null;
+    }
+    activeSchemeName = "";
+    draftColors = withDefaults(themeScheme().colors);
+    previewDraft();
+    renderColorsModal();
+  });
+
   container.querySelector("#btn-colors-undo")?.addEventListener("click", () => {
+    if (autoCreatedScheme && snapshotColorsScheme !== autoCreatedScheme) {
+      delete colorSchemes[autoCreatedScheme];
+      autoCreatedScheme = null;
+    }
     activeSchemeName = snapshotColorsScheme;
     draftColors = { ...snapshotColors };
+    previewDraft();
     renderColorsModal();
   });
 
-  // OK button
   container.querySelector("#btn-colors-ok")?.addEventListener("click", () => {
     if (activeSchemeName) {
       colorSchemes[activeSchemeName] = { name: activeSchemeName, colors: { ...draftColors } };
     }
+    if (autoCreatedScheme && activeSchemeName !== autoCreatedScheme) {
+      delete colorSchemes[autoCreatedScheme];
+    }
+    autoCreatedScheme = null;
     try {
       localStorage.setItem(STORAGE_SCHEMES_KEY, JSON.stringify(colorSchemes));
       if (activeSchemeName) localStorage.setItem(STORAGE_ACTIVE_SCHEME_KEY, activeSchemeName);
       else localStorage.removeItem(STORAGE_ACTIVE_SCHEME_KEY);
     } catch { }
-
     applyActiveColorScheme();
     closeColorsModal({ keepChanges: true });
   });
 
-  // Help button
   container.querySelector("#btn-colors-help")?.addEventListener("click", () => {
     window.alert(t("colors.helpText"));
   });

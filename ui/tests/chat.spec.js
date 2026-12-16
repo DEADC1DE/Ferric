@@ -65,6 +65,39 @@ test("options dialog can be opened, cancelled and reopened", async ({ page }) =>
   await expect(dialog).toBeVisible();
 });
 
+test("the settings dialog uses its own groups, shortcuts and saves switches with OK", async ({ page }) => {
+  await page.keyboard.press("Alt+o");
+  const dialog = page.getByRole("dialog", { name: "Options" });
+  await expect(dialog).toBeVisible();
+  await expect(dialog.locator(".os-nav-heading")).toHaveText(["General", "Chat", "Connection"]);
+  await expect(dialog.locator(".os-page-title")).toHaveText("Interface");
+
+  await dialog.locator('.os-card [data-goto-page="themes"]').click();
+  await expect(dialog.locator(".os-page-title")).toHaveText("Themes");
+  await expect(dialog.locator(".os-theme-card")).toHaveCount(6);
+
+  await dialog.locator('.os-nav [data-page="irc-options"]').click();
+  const typing = dialog.locator('[data-opt="sendTypingNotifications"]');
+  await expect(typing).toBeChecked();
+  await typing.uncheck();
+  await dialog.locator("#options-ok").click();
+  await expect(dialog).toHaveCount(0);
+
+  await page.reload();
+  await expect(page.locator("#chat-input")).toBeVisible();
+  await page.keyboard.press("Alt+o");
+  await dialog.locator('.os-nav [data-page="irc-options"]').click();
+  await expect(dialog.locator('[data-opt="sendTypingNotifications"]')).not.toBeChecked();
+
+  // Cancel discards pending switch changes.
+  await expect(dialog.locator('[data-opt="hidePingPong"]')).toBeChecked();
+  await dialog.locator('[data-opt="hidePingPong"]').uncheck();
+  await dialog.locator("#options-cancel").click();
+  await page.keyboard.press("Alt+o");
+  await dialog.locator('.os-nav [data-page="irc-options"]').click();
+  await expect(dialog.locator('[data-opt="hidePingPong"]')).toBeChecked();
+});
+
 test("color dialog can be cancelled", async ({ page }) => {
   await page.locator("#m-logo").click();
   await page.getByRole("button", { name: "Colors", exact: true }).click();
@@ -265,14 +298,50 @@ test("changing only the chat background in Modern leaves sidebar, nicklist and i
 
   await page.locator("#m-logo").click();
   await page.getByRole("button", { name: "Colors", exact: true }).click();
-  await page.locator(".color-box-chat").evaluate((el) => el.click());
-  await page.locator('.color-swatch[data-color="#000000"]').first().click();
+  await page.locator('.ce-nav-item[data-token="background"]').click();
+  await page.locator("#colors-hex").fill("000000");
+  await page.locator("#colors-hex").press("Enter");
   await page.locator("#btn-colors-ok").click();
 
   await expect(page.locator("#messages-log")).toHaveCSS("background-color", "rgb(0, 0, 0)");
   for (const [selector, prop] of targets.slice(1)) {
     expect(await read(selector, prop)).toBe(before[selector + prop]);
   }
+});
+
+test("the color editor applies changes live and Cancel restores the previous colors", async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem("ferric-ui-style", "modern-fluent");
+    localStorage.setItem("ferric-theme", "dark");
+    localStorage.removeItem("ferric-color-schemes");
+    localStorage.removeItem("ferric-active-color-scheme");
+  });
+  await page.goto("/");
+  const original = await page.locator("#messages-log").evaluate((el) => getComputedStyle(el).backgroundColor);
+  await page.keyboard.press("Alt+KeyK");
+  await expect(page.locator("#colors-modal-backdrop")).toBeVisible();
+  await expect(page.locator(".ce-preview")).toBeVisible();
+  await page.locator("#colors-hex").fill("000000");
+  await expect(page.locator("#messages-log")).toHaveCSS("background-color", "rgb(0, 0, 0)");
+  await page.locator("#btn-colors-cancel").click();
+  await expect(page.locator("#messages-log")).toHaveCSS("background-color", original);
+});
+
+test("the color editor sets the app accent color", async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem("ferric-ui-style", "modern-fluent");
+    localStorage.setItem("ferric-theme", "dark");
+    localStorage.removeItem("ferric-color-schemes");
+    localStorage.removeItem("ferric-active-color-scheme");
+  });
+  await page.goto("/");
+  await page.keyboard.press("Alt+KeyK");
+  await page.locator('.ce-nav-item[data-token="accent"]').click();
+  await page.locator("#colors-hex").fill("ff0000");
+  await page.locator("#colors-hex").press("Enter");
+  await page.locator("#btn-colors-ok").click();
+  const accent = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--accent").trim());
+  expect(accent).toBe("#ff0000");
 });
 
 for (const style of ["classic", "fluent", "modern-fluent"]) {
@@ -406,14 +475,14 @@ test("a query with unread messages is listed above the channel list until opened
   await expect(page.locator(".m-nav")).toBeHidden();
 });
 
-test("choosing a category at the bottom keeps the options tree scrolled", async ({ page }) => {
+test("choosing a category near the bottom keeps the settings nav scrolled", async ({ page }) => {
   await page.setViewportSize({ width: 1000, height: 380 });
   await page.keyboard.press("Alt+o");
-  const tree = page.locator(".options-tree");
-  await tree.locator('[data-page="themes"]').scrollIntoViewIfNeeded();
+  const tree = page.locator(".os-nav");
+  await tree.locator('[data-page="advanced"]').scrollIntoViewIfNeeded();
   const top = await tree.evaluate((el) => el.scrollTop);
   expect(top).toBeGreaterThan(0);
-  for (const id of ["display-rss", "themes"]) {
+  for (const id of ["connect-local", "advanced"]) {
     await tree.locator(`[data-page="${id}"]`).click();
     await expect(tree.locator(`[data-page="${id}"]`)).toHaveClass(/is-selected/);
     expect(await tree.evaluate((el) => el.scrollTop)).toBe(top);

@@ -111,7 +111,7 @@ test("the menus open behind the logo and close after a choice", async ({ page })
 test("changing the style moves the plug and the news line and back", async ({ page }) => {
   const choose = async (style) => {
     await page.keyboard.press("Alt+o");
-    await page.locator('.options-tree [data-page="themes"]').click();
+    await page.locator('.os-nav [data-page="themes"]').click();
     await page.locator(`[data-theme-style="${style}"][data-theme-mode="dark"]`).click();
     await page.locator("#options-ok").click();
   };
@@ -162,7 +162,7 @@ test("log columns default to off, can be switched in Options, and the choice is 
   await expect(page.locator("#app")).toHaveClass(/no-log-columns/);
   await expect(page.locator(".m-columns")).toBeHidden();
   await page.getByRole("button", { name: "Options", exact: true }).click();
-  await page.locator('.options-tree [data-page="display"]').click();
+  await page.locator('.os-nav [data-page="display"]').click();
   await page.locator("#options-log-columns").check();
   await page.locator("#options-ok").click();
   await expect(page.locator(".m-columns")).toBeVisible();
