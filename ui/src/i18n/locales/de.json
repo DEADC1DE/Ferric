@@ -450,6 +450,7 @@
     "menu.checkUpdate": "Nach Updates suchen…",
     "upd.available": "Ferric {version} ist verfügbar. Download öffnen?",
     "upd.none": "Das ist die neueste Version.",
+    "upd.checking": "Suche nach Updates…",
     "upd.failed": "Die Update-Prüfung ist fehlgeschlagen.",
     "znc.title": "ZNC Control Center",
     "znc.network": "Netzwerk",
