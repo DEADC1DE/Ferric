@@ -43,6 +43,7 @@ import {
   setWhoisInfo
 } from "./addressBookModal.js";
 
+import { renderOptionsShell, optionsPageLabel } from "./optionsModal.js";
 import { mountModern, rankLabel, rankGroup, chooseFavoriteIcon } from "./modern.js";
 import { isChannelName, isFavorite, nameHue, toggleFavorite } from "./favorites.js";
 import { avatarHtml, avatarVersion, avatarEvent, editAvatar, syncAvatars } from "./avatars.js";
@@ -490,8 +491,7 @@ const state = {
   showFishModal: false,
   showOptionsModal: false,
   showNotesModal: false,
-  optionsPage: "connect-options",
-  optionsOpen: { connect: true, irc: true, sounds: true, mouse: true, dcc: true },
+  optionsPage: "display",
   fishKeysList: [],
   // "", "CBC" or "ECB": the key manager shows keys of that mode only.
   fishModeFilter: "",
@@ -7444,571 +7444,68 @@ const rssManager = {
   }
 };
 
-// Category tree. Display, Mouse, Logging, Identd and Proxy have
-// controls; the other pages say they are not available yet instead of showing switches that do nothing.
-const OPTIONS_TREE = [
-  {
-    id: "connect", label: "Connect", children: [
-      { id: "connect-options", label: "Options" }, { id: "connect-identd", label: "Identd" },
-      { id: "connect-proxy", label: "Proxy" }, { id: "connect-local", label: "Local" },
-    ]
-  },
-  {
-    id: "irc", label: "IRC", page: true, children: [
-      { id: "irc-options", label: "Options" }, { id: "irc-messages", label: "Messages" },
-      { id: "irc-catcher", label: "Catcher" }, { id: "irc-logging", label: "Logging" },
-      { id: "irc-flood", label: "Flood" },
-    ]
-  },
-  {
-    id: "sounds", label: "Sounds", children: [
-      { id: "sounds-requests", label: "Requests" }, { id: "sounds-speech", label: "Speech" },
-    ]
-  },
-  { id: "mouse", label: "Mouse", page: true, children: [{ id: "mouse-drop", label: "Drop" }] },
-  {
-    id: "dcc", label: "DCC", children: [
-      { id: "dcc-options", label: "Options" }, { id: "dcc-folders", label: "Folders" },
-      { id: "dcc-ignore", label: "Ignore" }, { id: "dcc-fserve", label: "Fserve" },
-      { id: "dcc-server", label: "Server" },
-    ]
-  },
-  {
-    id: "display", label: "Display", page: true, children: [
-      { id: "display-options", label: "General" },
-      { id: "display-colors", label: "Colors" },
-      { id: "display-rss", label: "RSS Feeds" },
-    ]
-  },
-  { id: "themes", label: "Themes" },
-];
+let optionsLiveSnapshot = null;
 
-// Category names come from the language files; the English label above is only a fallback.
-function nodeLabel(node) {
-  return t(`optTree.${node.id}`);
+function snapshotOptionsLive() {
+  optionsLiveSnapshot = {
+    followSystemTheme,
+    theme: activeTheme,
+    style: activeUiStyle,
+    language: getLanguageChoice(),
+    showNicklist: state.showNicklist,
+    showNicklistAvatars: state.showNicklistAvatars,
+    showChatAvatars: state.showChatAvatars,
+    logColumns: state.logColumns,
+    showSwitchbar: state.showSwitchbar,
+    showServerBadges: state.showServerBadges,
+    showChannelBadges: state.showChannelBadges,
+    mouse: Object.fromEntries(MOUSE_DBLCLICK_TARGETS.map((target) => [target.id, readMouseDblclick(target.id)])),
+    dropNormal: readDropRules("normal"),
+    dropShift: readDropRules("shift"),
+    selectedDropRules,
+  };
 }
 
-function optionsPageLabel(id) {
-  for (const node of OPTIONS_TREE) {
-    if (node.id === id) return nodeLabel(node);
-    const child = (node.children || []).find((c) => c.id === id);
-    if (child) return `${nodeLabel(node)} > ${nodeLabel(child)}`;
+function restoreOptionsLive() {
+  const saved = optionsLiveSnapshot;
+  if (!saved) return;
+  optionsLiveSnapshot = null;
+  followSystemTheme = saved.followSystemTheme;
+  try { localStorage.setItem(FOLLOW_SYSTEM_THEME_STORAGE_KEY, saved.followSystemTheme ? "on" : "off"); } catch { }
+  state.showNicklist = saved.showNicklist;
+  state.showNicklistAvatars = saved.showNicklistAvatars;
+  state.showChatAvatars = saved.showChatAvatars;
+  state.logColumns = saved.logColumns;
+  state.showSwitchbar = saved.showSwitchbar;
+  state.showServerBadges = saved.showServerBadges;
+  state.showChannelBadges = saved.showChannelBadges;
+  for (const name of ["showNicklistAvatars", "showChatAvatars", "logColumns", "showServerBadges", "showChannelBadges"]) {
+    saveViewFlag(name);
   }
-  return "";
-}
-
-function renderOptionsTree() {
-  return OPTIONS_TREE.map((node) => {
-    if (!node.children) {
-      const selected = state.optionsPage === node.id ? " is-selected" : "";
-      return `<button type="button" class="${selected.trim()}" data-page="${node.id}"><span class="tree-marker"></span>${escapeHtml(nodeLabel(node))}</button>`;
-    }
-    const open = state.optionsOpen[node.id] !== false;
-    const children = open
-      ? node.children.map((child) => {
-        const selected = state.optionsPage === child.id ? " is-selected" : "";
-        return `<button type="button" class="tree-child${selected}" data-page="${child.id}">${escapeHtml(nodeLabel(child))}</button>`;
-      }).join("")
-      : "";
-    // A parent that is also a page: the label selects it, only the marker folds the children.
-    if (node.page) {
-      const selected = state.optionsPage === node.id ? ' class="is-selected"' : "";
-      return `<button type="button"${selected} data-page="${node.id}"><span class="tree-marker" data-toggle="${node.id}">${open ? "⊟" : "⊞"}</span>${escapeHtml(nodeLabel(node))}</button>${children}`;
-    }
-    return `<button type="button" data-toggle="${node.id}"><span class="tree-marker">${open ? "⊟" : "⊞"}</span>${escapeHtml(nodeLabel(node))}</button>${children}`;
-  }).join("");
-}
-
-function renderOptionsPage() {
-  const p = pendingOptions;
-  if (state.optionsPage === "connect-options") {
-    return `
-      <h3>${escapeHtml(optionsPageLabel("connect-options"))}</h3>
-      <div class="options-group-plain">
-        <label class="options-toggle"><input type="checkbox" data-opt="connectOnStartup" ${p.connectOnStartup ? "checked" : ""} /> ${t("opt.connectOnStartup")}</label>
-        <label class="options-toggle"><input type="checkbox" data-opt="reconnectOnDisconnect" ${p.reconnectOnDisconnect ? "checked" : ""} /> ${t("opt.reconnectOnDisconnect")}</label>
-        <label class="options-toggle"><input type="checkbox" data-opt="showConnectOnStartup" ${p.showConnectOnStartup ? "checked" : ""} /> ${t("opt.showConnectOnStartup")}</label>
-        <label class="options-toggle"><input type="checkbox" data-opt="moveToTopOnConnect" ${p.moveToTopOnConnect ? "checked" : ""} /> ${t("opt.moveToTopOnConnect")}</label>
-        <label class="options-toggle"><input type="checkbox" data-opt="checkConnectionTimeout" ${p.checkConnectionTimeout ? "checked" : ""} /> ${t("opt.checkConnectionTimeOut")}</label>
-        <label class="options-toggle"><input type="checkbox" data-opt="preserveNicknames" ${p.preserveNicknames ? "checked" : ""} /> ${t("opt.preserveNicknames")}</label>
-        <label class="options-toggle"><input type="checkbox" data-opt="useInvisibleMode" ${p.useInvisibleMode ? "checked" : ""} /> ${t("opt.useInvisibleMode")}</label>
-        <label class="options-toggle"><input type="checkbox" data-opt="connectDebug" ${p.connectDebug !== false ? "checked" : ""} /> ${t("opt.writeConnectDebugLogLogsConnectDebugLog")}</label>
-      </div>
-      <div class="options-button-grid-2x2">
-        <button type="button" class="btn btn-secondary" data-subdialog="Perform">${t("opt.performDots")}</button>
-        <button type="button" class="btn btn-secondary" data-subdialog="Retry">${t("opt.retryDots")}</button>
-        <button type="button" class="btn btn-secondary" data-subdialog="SSL">${t("opt.sslDots")}</button>
-        <button type="button" class="btn btn-secondary" data-subdialog="Ports">${t("opt.portsDots")}</button>
-      </div>
-      <div class="options-field-block">
-        <label for="opt-defaultPort">${t("opt.defaultPortColon")}</label>
-        <input id="opt-defaultPort" class="form-input form-input-sm" type="text" maxlength="5" data-opt="defaultPort" value="${escapeHtml(p.defaultPort)}" />
-      </div>
-      <div class="options-field-block" style="margin-top: 10px; border-top: 1px solid var(--line); padding-top: 8px;">
-        <label class="options-toggle"><input type="checkbox" data-opt="pythonEnabled" ${p.pythonEnabled !== false ? "checked" : ""} /> ${t("opt.enablePythonScriptsPy")}</label>
-        <div style="margin-top: 4px;">
-          <label for="opt-pythonPath" style="display:block; margin-bottom: 2px; font-size: 11px;">${t("opt.pythonPathEmptyAutoDetectColon")}</label>
-          <input id="opt-pythonPath" class="form-input" style="width: 100%; box-sizing: border-box; margin-top: 2px;" type="text" placeholder="${escapeHtml(t("opt.autoPATHOrPythonPythonExe"))}" data-opt="pythonPath" value="${escapeHtml(p.pythonPath || "")}" />
-        </div>
-      </div>`;
-  }
-  if (state.optionsPage === "connect-identd") {
-    return `
-      <h3>${escapeHtml(optionsPageLabel("connect-identd"))}</h3>
-      <div class="options-group-plain">
-        <label class="options-toggle"><input type="checkbox" data-opt="identdEnabled" ${p.identdEnabled ? "checked" : ""} /> ${t("opt.enableIdentdServer")}</label>
-      </div>
-      <div class="options-form-grid">
-        <label for="opt-identdUserId">${t("opt.userIDColon")}</label>
-        <input id="opt-identdUserId" class="form-input" type="text" maxlength="32" data-opt="identdUserId" value="${escapeHtml(p.identdUserId)}" />
-        <label for="opt-identdSystem">${t("opt.systemColon")}</label>
-        <input id="opt-identdSystem" class="form-input" type="text" maxlength="32" data-opt="identdSystem" value="${escapeHtml(p.identdSystem)}" />
-        <label for="opt-identdPort">${t("opt.portColon")}</label>
-        <input id="opt-identdPort" class="form-input form-input-sm" type="text" maxlength="5" data-opt="identdPort" value="${escapeHtml(p.identdPort)}" />
-      </div>
-      <div class="options-group-plain" style="margin-top: 14px;">
-        <label class="options-toggle"><input type="checkbox" data-opt="identdShowRequests" ${p.identdShowRequests ? "checked" : ""} /> ${t("opt.showIdentdRequests")}</label>
-        <label class="options-toggle"><input type="checkbox" data-opt="identdOnlyWhenConnecting" ${p.identdOnlyWhenConnecting ? "checked" : ""} /> ${t("opt.enableOnlyWhenConnecting")}</label>
-        <label class="options-toggle"><input type="checkbox" data-opt="identdUseEmailId" ${p.identdUseEmailId ? "checked" : ""} /> ${t("opt.useIDFromEmailAddress")}</label>
-      </div>
-      <p id="options-identd-error" class="form-error" role="alert" ${identdError ? "" : "hidden"}>${escapeHtml(identdError)}</p>`;
-  }
-  if (state.optionsPage === "connect-proxy") {
-    return `
-      <h3>${escapeHtml(optionsPageLabel("connect-proxy"))}</h3>
-      <div class="options-form-grid">
-        <label for="opt-proxyConnection">${t("opt.connectionColon")}</label>
-        <select id="opt-proxyConnection" class="form-input" data-opt="proxyConnection">
-          <option value="None" ${p.proxyConnection === "None" ? "selected" : ""}>${t("opt.none")}</option>
-          <option value="Server" ${p.proxyConnection === "Server" ? "selected" : ""}>${t("opt.server")}</option>
-          <option value="DCC" ${p.proxyConnection === "DCC" ? "selected" : ""}>${t("opt.dcc")}</option>
-          <option value="Both" ${p.proxyConnection === "Both" ? "selected" : ""}>${t("opt.both")}</option>
-        </select>
-        <label for="opt-proxyProtocol">${t("opt.protocolColon")}</label>
-        <select id="opt-proxyProtocol" class="form-input" data-opt="proxyProtocol">
-          <option value="Socks4" ${p.proxyProtocol === "Socks4" ? "selected" : ""}>${t("opt.socks4")}</option>
-          <option value="Socks5" ${p.proxyProtocol === "Socks5" ? "selected" : ""}>${t("opt.socks5")}</option>
-          <option value="Proxy" ${p.proxyProtocol === "Proxy" ? "selected" : ""}>${t("opt.proxy")}</option>
-        </select>
-        <label for="opt-proxyHostname">${t("opt.hostnameColon")}</label>
-        <input id="opt-proxyHostname" class="form-input" type="text" maxlength="255" data-opt="proxyHostname" value="${escapeHtml(p.proxyHostname)}" />
-        <label for="opt-proxyUserId">${t("opt.userIDColon")}</label>
-        <input id="opt-proxyUserId" class="form-input" type="text" maxlength="255" data-opt="proxyUserId" value="${escapeHtml(p.proxyUserId)}" />
-        <label for="opt-proxyPassword">${t("opt.passwordColon")}</label>
-        <div class="password-input-wrap">
-          <input id="opt-proxyPassword" class="form-input" type="password" maxlength="255" data-opt="proxyPassword" value="${escapeHtml(p.proxyPassword)}" />
-          <button type="button" class="btn-toggle-pw" id="btn-toggle-proxy-pw" title="${escapeHtml(t("opt.showHidePassword"))}">👁</button>
-        </div>
-        <label for="opt-proxyPort">${t("opt.portColon")}</label>
-        <input id="opt-proxyPort" class="form-input form-input-sm" type="text" maxlength="5" data-opt="proxyPort" value="${escapeHtml(p.proxyPort)}" />
-      </div>
-      <div style="margin-top: 10px;">
-        <label for="opt-proxyExceptionMasks" style="display:block; margin-bottom: 4px; font-size:12px;">${t("opt.exceptionMasksColon")}</label>
-        <textarea id="opt-proxyExceptionMasks" class="form-input" rows="5" style="width:100%; box-sizing:border-box; resize:vertical;" data-opt="proxyExceptionMasks">${escapeHtml(p.proxyExceptionMasks)}</textarea>
-      </div>`;
-  }
-  if (state.optionsPage === "connect-local") {
-    return `
-      <h3>${escapeHtml(optionsPageLabel("connect-local"))}</h3>
-      <fieldset class="options-section">
-        <legend>${t("opt.onConnectColon")}</legend>
-        <label class="options-toggle"><input type="checkbox" data-opt="localOnConnectGetHost" ${p.localOnConnectGetHost ? "checked" : ""} /> ${t("opt.getHostName")}</label>
-        <label class="options-toggle"><input type="checkbox" data-opt="localOnConnectGetIp" ${p.localOnConnectGetIp ? "checked" : ""} /> ${t("opt.getIPAddress")}</label>
-      </fieldset>
-      <fieldset class="options-section">
-        <legend>${t("opt.lookupMethodColon")}</legend>
-        <label class="options-toggle"><input type="radio" name="opt-localLookupMethod" value="normal" ${p.localLookupMethod === "normal" ? "checked" : ""} data-opt="localLookupMethod" /> ${t("opt.normal")}</label>
-        <label class="options-toggle"><input type="radio" name="opt-localLookupMethod" value="server" ${p.localLookupMethod === "server" ? "checked" : ""} data-opt="localLookupMethod" /> ${t("opt.server")}</label>
-        <label class="options-toggle"><input type="radio" name="opt-localLookupMethod" value="website" ${p.localLookupMethod === "website" ? "checked" : ""} data-opt="localLookupMethod" /> ${t("opt.websiteColon")}</label>
-        <input id="opt-localLookupWebsite" class="form-input" type="text" data-opt="localLookupWebsite" value="${escapeHtml(p.localLookupWebsite)}" style="margin-left: 22px; width: calc(100% - 22px); box-sizing: border-box;" />
-      </fieldset>
-      <div class="options-field-block" style="margin-top: 10px;">
-        <label for="opt-localHostName">${t("opt.hostNameColon")}</label>
-        <input id="opt-localHostName" class="form-input" type="text" data-opt="localHostName" value="${escapeHtml(p.localHostName)}" />
-      </div>
-      <div class="options-field-block" style="margin-top: 8px;">
-        <label for="opt-localIpAddress">${t("opt.ipAddressColon")}</label>
-        <input id="opt-localIpAddress" class="form-input" type="text" data-opt="localIpAddress" value="${escapeHtml(p.localIpAddress)}" />
-      </div>`;
-  }
-  if (state.optionsPage === "irc") {
-    return `
-      <h3>${escapeHtml(optionsPageLabel("irc"))}</h3>
-      <div class="options-scroll-box" style="height: 230px;">
-        <div class="options-scroll-section">
-          <div class="options-scroll-title">${t("opt.prefixColon")}</div>
-          <label class="options-toggle"><input type="checkbox" data-opt="prefixOwnMessages" ${p.prefixOwnMessages ? "checked" : ""} /> ${t("opt.ownMessages")}</label>
-          <label class="options-toggle"><input type="checkbox" data-opt="prefixShowModes" ${p.prefixShowModes ? "checked" : ""} /> ${t("opt.showModes")}</label>
-        </div>
-        <div class="options-scroll-section">
-          <div class="options-scroll-title">${t("opt.queryColon")}</div>
-          <label class="options-toggle"><input type="checkbox" data-opt="queryWhoisOnOpen" ${p.queryWhoisOnOpen ? "checked" : ""} /> ${t("opt.whoisOnOpen")}</label>
-          <label class="options-toggle"><input type="checkbox" data-opt="queryAutoKeyx" ${p.queryAutoKeyx !== false ? "checked" : ""} /> ${t("opt.dh1080KeyExchangeOnOpen")}</label>
-          <label class="options-toggle"><input type="checkbox" data-opt="queryFocusOnOpen" ${p.queryFocusOnOpen !== false ? "checked" : ""} /> ${t("opt.focusQueryOnOpen")}</label>
-        </div>
-        <div class="options-scroll-section">
-          <div class="options-scroll-title">${t("opt.channelColon")}</div>
-          <label class="options-toggle"><input type="checkbox" data-opt="channelAutoJoinOnInvite" ${p.channelAutoJoinOnInvite ? "checked" : ""} /> ${t("opt.autoJoinOnInvite")}</label>
-          <label class="options-toggle"><input type="checkbox" data-opt="channelRejoinWhenKicked" ${p.channelRejoinWhenKicked ? "checked" : ""} /> ${t("opt.rejoinWhenKicked")}</label>
-          <label class="options-toggle"><input type="checkbox" data-opt="channelRejoinOnConnect" ${p.channelRejoinOnConnect ? "checked" : ""} /> ${t("opt.rejoinOnConnect")}</label>
-          <label class="options-toggle"><input type="checkbox" data-opt="channelKeepOpenOnKickQuit" ${p.channelKeepOpenOnKickQuit ? "checked" : ""} /> ${t("opt.keepOpenOnKickQuit")}</label>
-          <label class="options-toggle"><input type="checkbox" data-opt="channelKeepOpenOnPart" ${p.channelKeepOpenOnPart ? "checked" : ""} /> ${t("opt.keepOpenOnPart")}</label>
-        </div>
-      </div>
-      <fieldset class="options-section" style="margin-top: 10px;">
-        <legend>${t("opt.showInActiveColon")}</legend>
-        <div class="options-grid-2">
-          <div>
-            <label class="options-toggle"><input type="checkbox" data-opt="showActiveAway" ${p.showActiveAway ? "checked" : ""} /> ${t("opt.away")}</label>
-            <label class="options-toggle"><input type="checkbox" data-opt="showActiveCtcp" ${p.showActiveCtcp ? "checked" : ""} /> ${t("opt.ctcp")}</label>
-            <label class="options-toggle"><input type="checkbox" data-opt="showActiveInvite" ${p.showActiveInvite ? "checked" : ""} /> ${t("opt.invite")}</label>
-          </div>
-          <div>
-            <label class="options-toggle"><input type="checkbox" data-opt="showActiveNotice" ${p.showActiveNotice ? "checked" : ""} /> ${t("opt.notice")}</label>
-            <label class="options-toggle"><input type="checkbox" data-opt="showActiveQuery" ${p.showActiveQuery ? "checked" : ""} /> ${t("opt.query")}</label>
-            <label class="options-toggle"><input type="checkbox" data-opt="showActiveWhois" ${p.showActiveWhois ? "checked" : ""} /> ${t("opt.whois")}</label>
-          </div>
-        </div>
-      </fieldset>`;
-  }
-  if (state.optionsPage === "irc-options") {
-    return `
-      <h3>${escapeHtml(optionsPageLabel("irc-options"))}</h3>
-      <fieldset class="options-section">
-        <legend>${t("opt.showColon")}</legend>
-        <label class="options-toggle"><input type="checkbox" data-opt="showShortJoinsParts" ${p.showShortJoinsParts ? "checked" : ""} /> ${t("opt.shortJoinsAndParts")}</label>
-        <label class="options-toggle"><input type="checkbox" data-opt="showUserAddresses" ${p.showUserAddresses ? "checked" : ""} /> ${t("opt.userAddresses")}</label>
-        <label class="options-toggle"><input type="checkbox" data-opt="showNicknamesOnJoin" ${p.showNicknamesOnJoin ? "checked" : ""} /> ${t("opt.nicknamesOnJoin")}</label>
-      </fieldset>
-      <fieldset class="options-section">
-        <legend>${t("opt.flashOnMessageColon")}</legend>
-        <div class="options-grid-2">
-          <div>
-            <label class="options-toggle"><input type="checkbox" data-opt="flashChannel" ${p.flashChannel ? "checked" : ""} /> ${t("opt.channel")}</label>
-            <label class="options-toggle"><input type="checkbox" data-opt="flashChat" ${p.flashChat ? "checked" : ""} /> ${t("opt.chat")}</label>
-          </div>
-          <div>
-            <label class="options-toggle"><input type="checkbox" data-opt="flashQuery" ${p.flashQuery ? "checked" : ""} /> ${t("opt.query")}</label>
-          </div>
-        </div>
-      </fieldset>
-      <fieldset class="options-section">
-        <legend>${t("opt.otherColon")}</legend>
-        <label class="options-toggle"><input type="checkbox" data-opt="skipMotdOnConnect" ${p.skipMotdOnConnect ? "checked" : ""} /> ${t("opt.skipMOTDOnConnect")}</label>
-        <label class="options-toggle"><input type="checkbox" data-opt="hidePingPong" ${p.hidePingPong ? "checked" : ""} /> ${t("opt.hidePingPongEvent")}</label>
-        <label class="options-toggle"><input type="checkbox" data-opt="cancelAwayOnActivity" ${p.cancelAwayOnActivity ? "checked" : ""} /> ${t("opt.cancelAwayOnActivity")}</label>
-        <label class="options-toggle"><input type="checkbox" data-opt="sendTypingNotifications" ${p.sendTypingNotifications ? "checked" : ""} /> ${t("opt.sendTypingNotifications")}</label>
-        <label class="options-toggle"><input type="checkbox" data-opt="hideAwayReminders" ${p.hideAwayReminders ? "checked" : ""} /> ${t("opt.hideAwayReminders")}</label>
-      </fieldset>
-      <div style="margin-top: 10px;">
-        <button type="button" class="btn btn-secondary" data-subdialog="Events">${t("opt.eventsDots")}</button>
-      </div>`;
-  }
-  if (state.optionsPage === "irc-messages") {
-    return `
-      <h3>${escapeHtml(optionsPageLabel("irc-messages"))}</h3>
-      <div class="options-group-plain">
-        <div class="options-inline-field">
-          <label class="options-toggle"><input type="checkbox" data-opt="timestampEvents" ${p.timestampEvents ? "checked" : ""} /> ${t("opt.timestampEventsColon")}</label>
-        </div>
-        <input class="form-input" style="width: 100%; box-sizing: border-box; font-family: monospace;" type="text" data-opt="timestampFormat" value="${escapeHtml(p.timestampFormat)}" />
-        <div style="font-size: 11px; color: var(--dim); margin-top: 3px;">${t("opt.tokensHHHhNnSsAndMsForMilliseconds3DigitsEGHHNnS")}</div>
-        <div class="options-inline-field" style="margin-top: 8px;">
-          <label for="opt-scrollbackLines">${t("opt.scrollbackLinesOpenBuffer200To2000Colon")}</label>
-          <input id="opt-scrollbackLines" class="form-input form-input-sm" type="number" min="200" max="2000" step="100" data-opt="scrollbackLines" value="${escapeHtml(String(p.scrollbackLines))}" style="width: 110px;" />
-        </div>
-      </div>
-      <div class="options-group-plain" style="margin-top: 12px;">
-        <div style="font-size: 12px; margin-bottom: 4px;">${t("opt.stripCodesFromIncomingMessagesColon")}</div>
-        <label class="options-toggle"><input type="checkbox" data-opt="stripColor" ${p.stripColor ? "checked" : ""} /> ${t("opt.color")}</label>
-        <label class="options-toggle"><input type="checkbox" data-opt="stripOther" ${p.stripOther ? "checked" : ""} /> ${t("opt.other")}</label>
-        <div class="options-inline-field">
-          <label class="options-toggle"><input type="checkbox" data-opt="stripIfMoreThan" ${p.stripIfMoreThan ? "checked" : ""} /> ${t("opt.ifMoreThanColon")}</label>
-          <input class="form-input form-input-sm" style="width: 60px; margin-left: 8px;" type="text" maxlength="4" data-opt="stripThreshold" value="${escapeHtml(p.stripThreshold)}" />
-        </div>
-      </div>
-      <div class="options-field-block" style="margin-top: 12px;">
-        <label for="opt-ctcpFingerReply">${t("opt.ctcpFingerReplyColon")}</label>
-        <input id="opt-ctcpFingerReply" class="form-input" type="text" data-opt="ctcpFingerReply" value="${escapeHtml(p.ctcpFingerReply)}" />
-      </div>
-      <div class="options-field-block" style="margin-top: 8px;">
-        <label for="opt-quitMessage">${t("opt.quitMessageColon")}</label>
-        <input id="opt-quitMessage" class="form-input" type="text" data-opt="quitMessage" value="${escapeHtml(p.quitMessage)}" />
-      </div>
-      <div class="options-group-plain" style="margin-top: 14px;">
-        <label class="options-toggle"><input type="checkbox" data-opt="splitLongMessages" ${p.splitLongMessages ? "checked" : ""} /> ${t("opt.splitLongChannelQueryMessages")}</label>
-        <label class="options-toggle"><input type="checkbox" data-opt="utf8EncodeDecode" ${p.utf8EncodeDecode ? "checked" : ""} /> ${t("opt.utf8EncodeDecodeMessages")}</label>
-      </div>`;
-  }
-  if (state.optionsPage === "irc-catcher") {
-    return `
-      <h3>${escapeHtml(optionsPageLabel("irc-catcher"))}</h3>
-      <fieldset class="options-section">
-        <legend>${t("opt.enableCatchingForColon")}</legend>
-        <div class="options-grid-2">
-          <label class="options-toggle"><input type="checkbox" data-opt="catchUrls" ${p.catchUrls ? "checked" : ""} /> ${t("opt.urls")}</label>
-          <label class="options-toggle"><input type="checkbox" data-opt="catchEmails" ${p.catchEmails ? "checked" : ""} /> ${t("opt.emails")}</label>
-        </div>
-      </fieldset>
-      <fieldset class="options-section">
-        <legend>${t("opt.chatLinksColon")}</legend>
-        <label class="options-toggle"><input type="checkbox" data-opt="chatLinkSupport" ${p.chatLinkSupport ? "checked" : ""} /> ${t("opt.enableChatLinkSupport")}</label>
-        <label class="options-toggle"><input type="checkbox" data-opt="chatLinkConfirmRequests" ${p.chatLinkConfirmRequests ? "checked" : ""} /> ${t("opt.confirmRequests")}</label>
-      </fieldset>
-      <fieldset class="options-section">
-        <legend>${t("opt.unmarkedItemsColon")}</legend>
-        <label class="options-toggle"><input type="checkbox" data-opt="unmarkedPlaceTop" ${p.unmarkedPlaceTop ? "checked" : ""} /> ${t("opt.placeAtTopOfList")}</label>
-        <label class="options-toggle"><input type="checkbox" data-opt="unmarkedDeleteOnExit" ${p.unmarkedDeleteOnExit ? "checked" : ""} /> ${t("opt.deleteOnExit")}</label>
-      </fieldset>
-      <fieldset class="options-section">
-        <legend>${t("opt.onSendColon")}</legend>
-        <label class="options-toggle"><input type="checkbox" data-opt="onSendDescription" ${p.onSendDescription ? "checked" : ""} /> ${t("opt.sendDescription")}</label>
-      </fieldset>
-      <div style="margin-top: 10px;">
-        <label class="options-toggle"><input type="checkbox" data-opt="warnOpenUrl" ${p.warnOpenUrl ? "checked" : ""} /> ${t("opt.showWarningWhenOpeningAURL")}</label>
-      </div>`;
-  }
-  if (state.optionsPage === "irc-logging") {
-    return `
-      <h3>${escapeHtml(optionsPageLabel("irc-logging"))}</h3>
-      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
-        <span style="font-size: 12px;">${t("opt.automaticLogReloadColon")}</span>
-        <button type="button" class="btn btn-secondary" data-subdialog="LoggingOptions">${t("opt.optionsDots")}</button>
-      </div>
-      <div class="options-group-plain">
-        <label class="options-toggle"><input type="checkbox" data-opt="logEnabled" ${p.logEnabled ? "checked" : ""} /> ${t("opt.enableChatLogging")}</label>
-        <label class="options-toggle"><input type="checkbox" data-opt="logChannel" ${p.logChannel ? "checked" : ""} /> ${t("opt.logChannels")}</label>
-        <label class="options-toggle"><input type="checkbox" data-opt="logQuery" ${p.logQuery ? "checked" : ""} /> ${t("opt.logQueries")}</label>
-        <label class="options-toggle"><input type="checkbox" data-opt="logStatus" ${p.logStatus ? "checked" : ""} /> ${t("opt.logStatus")}</label>
-        <label class="options-toggle"><input type="checkbox" data-opt="logLockFiles" ${p.logLockFiles ? "checked" : ""} /> ${t("opt.lockLogFiles")}</label>
-        <label class="options-toggle"><input type="checkbox" data-opt="logStripCodes" ${p.logStripCodes ? "checked" : ""} /> ${t("opt.stripCodes")}</label>
-        <label class="options-toggle"><input type="checkbox" data-opt="logLineColors" ${p.logLineColors ? "checked" : ""} /> ${t("opt.lineColors")}</label>
-      </div>
-      <div class="options-group-plain" style="margin-top: 6px;">
-        <div class="options-inline-field">
-          <label class="options-toggle"><input type="checkbox" data-opt="logTrim" ${p.logTrim ? "checked" : ""} /> ${t("opt.trimLogFilesToColon")}</label>
-          <input class="form-input form-input-sm" style="width: 100px; margin: 0 6px;" type="text" data-opt="logTrimSize" value="${escapeHtml(p.logTrimSize)}" />
-          <span style="font-size: 12px;">${t("opt.kb")}</span>
-        </div>
-        <div class="options-inline-field">
-          <label class="options-toggle"><input type="checkbox" data-opt="logTimestamp" ${p.logTimestamp ? "checked" : ""} /> ${t("opt.timestampLogsColon")}</label>
-          <input class="form-input" style="width: 170px; margin-left: 6px; font-family: monospace;" type="text" data-opt="logTimestampFormat" value="${escapeHtml(p.logTimestampFormat)}" />
-        </div>
-        <div class="options-inline-field">
-          <label class="options-toggle"><input type="checkbox" data-opt="logDateFilenames" ${p.logDateFilenames ? "checked" : ""} /> ${t("opt.dateFilenamesColon")}</label>
-          <select class="form-input" style="width: 170px; margin-left: 6px;" data-opt="logDatePeriod">
-            <option value="None" ${p.logDatePeriod === "None" ? "selected" : ""}>${t("opt.none")}</option>
-            <option value="By Day" ${p.logDatePeriod === "By Day" ? "selected" : ""}>${t("opt.byDay")}</option>
-            <option value="By Week" ${p.logDatePeriod === "By Week" ? "selected" : ""}>${t("opt.byWeek")}</option>
-            <option value="By Month" ${p.logDatePeriod === "By Month" ? "selected" : ""}>${t("opt.byMonth")}</option>
-            <option value="By Year" ${p.logDatePeriod === "By Year" ? "selected" : ""}>${t("opt.byYear")}</option>
-          </select>
-        </div>
-        <div class="options-sub-item">
-          <label class="options-toggle"><input type="checkbox" data-opt="logDateExceptStatus" ${p.logDateExceptStatus ? "checked" : ""} /> ${t("opt.exceptStatusWindows")}</label>
-        </div>
-        <div>
-          <label class="options-toggle"><input type="checkbox" data-opt="logIncludeNetwork" ${p.logIncludeNetwork ? "checked" : ""} /> ${t("opt.includeNetwork")}</label>
-          <div class="options-sub-item">
-            <label class="options-toggle"><input type="checkbox" data-opt="logMakeFolder" ${p.logMakeFolder ? "checked" : ""} /> ${t("opt.makeFolder")}</label>
-          </div>
-        </div>
-      </div>
-      <div class="options-field-block" style="margin-top: 10px;">
-        <label for="opt-logFolder">${t("opt.logsFolderColon")}</label>
-        <input id="opt-logFolder" class="form-input" type="text" data-opt="logFolder" value="${escapeHtml(p.logFolder)}" />
-      </div>`;
-  }
-  if (state.optionsPage === "irc-flood") {
-    return `
-      <h3>${escapeHtml(optionsPageLabel("irc-flood"))}</h3>
-      <div class="options-group-plain">
-        <label class="options-toggle"><input type="checkbox" data-opt="floodEnable" ${p.floodEnable ? "checked" : ""} /> ${t("opt.enableFloodProtection")}</label>
-        <label class="options-toggle"><input type="checkbox" data-opt="floodShowStatusActive" ${p.floodShowStatusActive ? "checked" : ""} /> ${t("opt.showStatusInActiveWindow")}</label>
-      </div>
-      <div class="options-form-grid" style="grid-template-columns: 140px 80px 1fr; align-items: center; margin-top: 10px;">
-        <label>${t("opt.triggerCheckAfterColon")}</label>
-        <input class="form-input form-input-sm" type="text" data-opt="floodTriggerBytes" value="${escapeHtml(p.floodTriggerBytes)}" />
-        <span>${t("opt.bytes")}</span>
-        <label>${t("opt.bufferSizeColon")}</label>
-        <input class="form-input form-input-sm" type="text" data-opt="floodBufferSize" value="${escapeHtml(p.floodBufferSize)}" />
-        <span>${t("opt.lines")}</span>
-        <label>${t("opt.linesPerUserColon")}</label>
-        <input class="form-input form-input-sm" type="text" data-opt="floodLinesPerUser" value="${escapeHtml(p.floodLinesPerUser)}" />
-        <span>${t("opt.lines")}</span>
-        <label>${t("opt.ignoreUserForColon")}</label>
-        <input class="form-input form-input-sm" type="text" data-opt="floodIgnoreSeconds" value="${escapeHtml(p.floodIgnoreSeconds)}" />
-        <span>${t("opt.seconds")}</span>
-      </div>
-      <div class="options-group-plain" style="margin-top: 12px;">
-        <label class="options-toggle"><input type="checkbox" data-opt="floodLimitCtcp" ${p.floodLimitCtcp ? "checked" : ""} /> ${t("opt.limitCTCPReplies")}</label>
-        <label class="options-toggle"><input type="checkbox" data-opt="floodLimitWhois" ${p.floodLimitWhois ? "checked" : ""} /> ${t("opt.limitWhoisRequests")}</label>
-        <label class="options-toggle"><input type="checkbox" data-opt="floodLimitQuery" ${p.floodLimitQuery ? "checked" : ""} /> ${t("opt.limitQueryWindows")}</label>
-      </div>
-      <div class="options-group-plain" style="margin-top: 10px;">
-        <label class="options-toggle"><input type="checkbox" data-opt="floodQueueOp" ${p.floodQueueOp ? "checked" : ""} /> ${t("opt.queueOpCommands")}</label>
-        <label class="options-toggle"><input type="checkbox" data-opt="floodQueueOwn" ${p.floodQueueOwn ? "checked" : ""} /> ${t("opt.queueOwnMessages")}</label>
-      </div>`;
-  }
-  if (state.optionsPage === "themes") {
-    const presets = [
-      { id: "modern-fluent-dark", style: "modern-fluent", theme: "dark", bg: "linear-gradient(135deg, #1a1b1e 55%, #fb923c 55%)" },
-      { id: "modern-fluent-light", style: "modern-fluent", theme: "light", bg: "linear-gradient(135deg, #fbfbfb 55%, #c2410c 55%)" },
-      { id: "fluent-dark", style: "fluent", theme: "dark", bg: "linear-gradient(135deg, #1c1f24 55%, #0078d4 55%)" },
-      { id: "fluent-light", style: "fluent", theme: "light", bg: "linear-gradient(135deg, #f3f5f8 55%, #0067c0 55%)" },
-      { id: "classic-dark", style: "classic", theme: "dark", bg: "linear-gradient(135deg, #000000 55%, #1f78d1 55%)" },
-      { id: "classic-light", style: "classic", theme: "light", bg: "linear-gradient(135deg, #ffffff 55%, #35689d 55%)" },
-    ];
-    return `
-      <h3>${t("opt.themes")}</h3>
-      <fieldset class="options-section">
-        <legend>${t("opt.themeSwitcher")}</legend>
-        <div class="theme-switcher-grid">
-          ${presets.map((preset) => {
-            const active = activeUiStyle === preset.style && activeTheme === preset.theme;
-            return `
-              <button type="button" class="theme-card${active ? " is-active" : ""}" data-theme-style="${preset.style}" data-theme-mode="${preset.theme}">
-                <span class="theme-swatch" style="background: ${preset.bg};"></span>
-                <span>
-                  <div class="theme-card-title">${t(`theme.${preset.id}.title`)}</div>
-                  <div class="theme-card-sub">${t(`theme.${preset.id}.sub`)}</div>
-                </span>
-              </button>`;
-          }).join("")}
-        </div>
-        <label class="options-toggle"><input id="options-themes-follow-system" type="checkbox" ${followSystemTheme ? "checked" : ""} /> ${t("opt.followSystemDarkMode")}</label>
-      </fieldset>`;
-  }
-  if (state.optionsPage === "display" || state.optionsPage === "display-options") {
-    return `
-      <h3>${escapeHtml(optionsPageLabel("display-options"))}</h3>
-      <fieldset class="options-section">
-        <legend>${t("opt.language")}</legend>
-        <div class="options-form-grid">
-          <label for="options-language">${t("opt.languageColon")}</label>
-          <select id="options-language" class="form-input">
-            <option value="auto" ${getLanguageChoice() === "auto" ? "selected" : ""}>${t("opt.languageAuto")}</option>
-            ${getAvailableLanguages().map((lang) => `<option value="${lang.code}" ${getLanguageChoice() === lang.code ? "selected" : ""}>${escapeHtml(lang.builtIn ? lang.name : t("opt.languagePercent", { name: lang.name, percent: Math.floor(lang.complete * 100) }))}</option>`).join("")}
-          </select>
-        </div>
-        <div class="options-field-note">${t("opt.languageHint")}</div>
-        <div class="options-language-buttons">
-          <button type="button" class="btn" id="options-language-import" ${isTauri ? "" : "disabled"}>${t("opt.languageImport")}</button>
-          <button type="button" class="btn" id="options-language-template" ${isTauri ? "" : "disabled"}>${t("opt.languageTemplate")}</button>
-          ${getAvailableLanguages().some((l) => !l.builtIn && l.code === getLanguage()) ? `<button type="button" class="btn" id="options-language-remove">${t("opt.languageRemove")}</button>` : ""}
-        </div>
-        ${state.languageNotice ? `<div class="options-field-note">${escapeHtml(state.languageNotice)}</div>` : ""}
-      </fieldset>
-      <fieldset class="options-section">
-        <label class="options-toggle"><input id="options-follow-system" type="checkbox" ${followSystemTheme ? "checked" : ""} /> ${t("opt.followWindowsDarkMode")}</label>
-        <label class="options-toggle"><input id="options-dark-mode" type="checkbox" ${activeTheme === "dark" ? "checked" : ""} ${followSystemTheme ? "disabled" : ""} /> ${t("opt.darkMode")}</label>
-        <label class="options-toggle"><input id="options-show-nicklist" type="checkbox" ${state.showNicklist ? "checked" : ""} /> ${t("opt.showNickList")}</label>
-        <label class="options-toggle"><input id="options-show-nicklist-avatars" type="checkbox" ${state.showNicklistAvatars ? "checked" : ""} /> ${t("opt.showNicklistAvatars")}</label>
-        <label class="options-toggle"><input id="options-show-chat-avatars" type="checkbox" ${state.showChatAvatars ? "checked" : ""} /> ${t("opt.showChatAvatars")}</label>
-        <label class="options-toggle"><input id="options-log-columns" type="checkbox" ${state.logColumns ? "checked" : ""} /> ${t("opt.logColumns")}</label>
-        <label class="options-toggle"><input id="options-show-switchbar" type="checkbox" ${state.showSwitchbar ? "checked" : ""} /> ${t("opt.showSwitchbar")}</label>
-        <label class="options-toggle"><input id="options-show-server-badges" type="checkbox" ${state.showServerBadges ? "checked" : ""} /> ${t("opt.showServerBadges")}</label>
-        <label class="options-toggle"><input id="options-show-channel-badges" type="checkbox" ${state.showChannelBadges ? "checked" : ""} /> ${t("opt.showChannelBadges")}</label>
-        <label class="options-toggle"><input type="checkbox" data-opt="minimizeToTray" ${p.minimizeToTray ? "checked" : ""} /> ${t("opt.minimizeToTray")}</label>
-      </fieldset>
-      <fieldset class="options-section">
-        <label class="options-toggle"><input type="checkbox" data-opt="optimizeRemoteGui" ${p.optimizeRemoteGui ? "checked" : ""} /> ${t("opt.optimizeRemoteGui")}</label>
-        <div class="options-section-note">${t("opt.optimizeRemoteGuiHint")}</div>
-      </fieldset>`;
-  }
-  if (state.optionsPage === "display-colors") {
-    return `
-      <h3>${escapeHtml(optionsPageLabel("display-colors"))}</h3>
-      <fieldset class="options-section">
-        <legend>${t("opt.colorSchemes")}</legend>
-        <p style="font-size:12px; margin-bottom:12px;">${t("opt.configureColorsForChatMessagesEventsNicknameList")}</p>
-        <div style="display:flex; align-items:center; gap:10px; margin-bottom:14px;">
-          <button type="button" class="btn btn-primary" id="btn-open-colors-modal">${t("opt.openColorsDialogAltKDots")}</button>
-        </div>
-        <div style="font-size:11px; color:var(--dim);">${t("opt.activeSchemeColon")} <strong id="lbl-active-scheme">${escapeHtml(getActiveSchemeName())}</strong></div>
-      </fieldset>`;
-  }
-  if (state.optionsPage === "display-rss") {
-    return `
-      <h3>${escapeHtml(optionsPageLabel("display-rss"))}</h3>
-      <fieldset class="options-section">
-        <legend>${t("opt.toolbarNewsTicker")}</legend>
-        <label class="options-toggle">
-          <input type="checkbox" data-opt="rssEnabled" ${p.rssEnabled ? "checked" : ""} />
-          Enable RSS news ticker in toolbar
-        </label>
-        <div style="margin: 10px 0 4px; font-size: 11px; color: var(--dim);">
-          Feed URLs (RSS 2.0 or Atom, one URL per line):
-        </div>
-        <textarea data-opt="rssUrls" class="form-input" rows="5" spellcheck="false" style="width: 100%; box-sizing: border-box; font-family: var(--font-mono); font-size: 11px; resize: vertical;">${escapeHtml(p.rssUrls || "")}</textarea>
-        <div class="options-form-grid" style="grid-template-columns: 120px 1fr; margin-top: 10px;">
-          <label for="opt-rssCount">${t("opt.headlinesPerSetColon")}</label>
-          <select id="opt-rssCount" data-opt="rssCount" class="form-input form-input-sm" style="width: 140px;">
-            ${[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => `<option value="${n}" ${String(p.rssCount || "3") === String(n) ? "selected" : ""}>${n}</option>`).join("")}
-          </select>
-
-          <label for="opt-rssMode">${t("opt.tickerColon")}</label>
-          <select id="opt-rssMode" data-opt="rssMode" class="form-input form-input-sm" style="width: 140px;">
-            <option value="fixed" ${p.rssMode !== "scroll" ? "selected" : ""}>${t("opt.fixedSet")}</option>
-            <option value="scroll" ${p.rssMode === "scroll" ? "selected" : ""}>${t("opt.scrolling")}</option>
-          </select>
-
-          <label for="opt-rssInterval">${t("opt.refreshIntervalColon")}</label>
-          <select id="opt-rssInterval" data-opt="rssInterval" class="form-input form-input-sm" style="width: 140px;">
-            <option value="5" ${p.rssInterval === "5" ? "selected" : ""}>${t("opt.5Minutes")}</option>
-            <option value="15" ${p.rssInterval === "15" || !p.rssInterval ? "selected" : ""}>${t("opt.15Minutes")}</option>
-            <option value="30" ${p.rssInterval === "30" ? "selected" : ""}>${t("opt.30Minutes")}</option>
-            <option value="60" ${p.rssInterval === "60" ? "selected" : ""}>${t("opt.60Minutes")}</option>
-          </select>
-        </div>
-        <div style="margin-top: 14px; display: flex; align-items: center; gap: 8px;">
-          <button type="button" class="btn btn-secondary" id="btn-rss-fetch-now">${t("opt.refreshFeedsNow")}</button>
-          <span id="rss-options-status" style="font-size: 11px; color: var(--dim);">${escapeHtml(rssManager.statusText || "")}</span>
-        </div>
-      </fieldset>`;
-  }
-  if (state.optionsPage === "mouse") {
-    const row = (spec) => `
-        <label class="options-field">
-          <span>${escapeHtml(t(spec.labelKey))}:</span>
-          <input class="form-input" type="text" maxlength="200" spellcheck="false" data-mouse-target="${spec.id}" value="${escapeHtml(readMouseDblclick(spec.id))}" />
-          ${spec.used ? "" : `<span class="options-field-note">${t("opt.notUsedByFerricYet")}</span>`}
-        </label>`;
-    const byId = (id) => MOUSE_DBLCLICK_TARGETS.find((target) => target.id === id);
-    return `
-      <h3>${t("opt.mouse")}</h3>
-      <fieldset class="options-section">
-        <legend>${t("opt.commandToPerformWhenDoubleClickingInAWindowColon")}</legend>
-        ${["status", "query", "channel", "message"].map((id) => row(byId(id))).join("")}
-      </fieldset>
-      <fieldset class="options-section">
-        <legend>${t("opt.commandToPerformWhenDoubleClickingOnANicknameColon")}</legend>
-        ${["nicklist", "notify"].map((id) => row(byId(id))).join("")}
-      </fieldset>
-      <p class="options-page-empty">Ferric supports query, whois, join and part with one argument: $nick, $chan or $network. Script identifiers such as $$1 are not supported here yet.</p>`;
-  }
-  if (state.optionsPage === "mouse-drop") {
-    return `
-      <h3>${escapeHtml(optionsPageLabel("mouse-drop"))}</h3>
-      <fieldset class="options-section">
-        <legend>${t("opt.dropCommandRules")}</legend>
-        <label class="options-toggle"><input type="radio" name="drop-mode" value="normal" ${selectedDropRules === "normal" ? "checked" : ""} /> ${t("opt.noModifier")}</label>
-        <label class="options-toggle"><input type="radio" name="drop-mode" value="shift" ${selectedDropRules === "shift" ? "checked" : ""} /> ${t("opt.shift")}</label>
-        <textarea id="options-drop-rules" class="form-input" rows="6" spellcheck="false" aria-label="${escapeHtml(t("opt.dropCommandRules"))}">${escapeHtml(readDropRules(selectedDropRules))}</textarea>
-      </fieldset>
-      <p class="options-page-empty">${t("opt.rulesAreSavedButFileDropCommandsAreNotSupportedY")}</p>`;
-  }
-  return `<h3>${escapeHtml(optionsPageLabel(state.optionsPage))}</h3><p class="options-page-empty">${t("opt.notAvailableInFerricYet")}</p>`;
+  try { localStorage.setItem(SWITCHBAR_STORAGE_KEY, state.showSwitchbar ? "on" : "off"); } catch { }
+  for (const target of MOUSE_DBLCLICK_TARGETS) saveMouseDblclick(target.id, saved.mouse[target.id] || "");
+  try {
+    localStorage.setItem(DROP_RULES_PREFIX + "normal", saved.dropNormal);
+    localStorage.setItem(DROP_RULES_PREFIX + "shift", saved.dropShift);
+  } catch { }
+  selectedDropRules = saved.selectedDropRules;
+  state.showOptionsModal = false;
+  optionsSubdialog = null;
+  applyUiStyle(saved.style);
+  applyTheme(saved.followSystemTheme ? systemThemeName() : saved.theme);
+  if (getLanguageChoice() !== saved.language) setLanguage(saved.language);
+  else render();
 }
 
 function openOptionsModal(initialPage = null) {
   if (isServerManagerOpen()) closeServerManager();
   pendingOptions = { ...appOptions };
+  snapshotOptionsLive();
   optionsSubdialog = null;
   if (initialPage) {
     state.optionsPage = initialPage;
   } else if (!state.optionsPage) {
-    state.optionsPage = "connect-options";
+    state.optionsPage = "display";
   }
   dismissSlotDialogs();
   state.showOptionsModal = true;
@@ -8024,164 +7521,37 @@ function closeOptionsModal() {
   renderModal();
 }
 
-function renderOptionsSubmodal() {
-  if (!optionsSubdialog) return "";
-  const p = pendingOptions;
-  if (optionsSubdialog === "Perform") {
-    return `
-      <div class="options-submodal-overlay" id="options-submodal-backdrop">
-        <div class="options-submodal-card" role="dialog" aria-modal="true" aria-labelledby="submodal-title">
-          <div class="options-submodal-header" id="submodal-title">${t("opt.performOnConnect")}</div>
-          <div class="options-submodal-body">
-            <div style="margin-bottom:8px;">
-              <label class="options-toggle"><input type="checkbox" id="sub-performEnabled" ${p.performEnabled !== false ? "checked" : ""} /> ${t("opt.enablePerformOnConnect")}</label>
-            </div>
-            <div style="margin-bottom:4px; font-size:11px; color:var(--dim);">${t("opt.commandsToExecuteWhenConnectedColon")}</div>
-            <textarea id="sub-performCommands" class="form-input" rows="6" style="width:100%; box-sizing:border-box;">${escapeHtml(p.performCommands || "")}</textarea>
-          </div>
-          <div class="options-submodal-actions">
-            <button type="button" class="btn btn-primary" id="submodal-ok">${t("common.ok")}</button>
-            <button type="button" class="btn btn-secondary" id="submodal-cancel">${t("common.cancel")}</button>
-          </div>
-        </div>
-      </div>`;
-  }
-  if (optionsSubdialog === "Retry") {
-    return `
-      <div class="options-submodal-overlay" id="options-submodal-backdrop">
-        <div class="options-submodal-card" role="dialog" aria-modal="true" aria-labelledby="submodal-title">
-          <div class="options-submodal-header" id="submodal-title">${t("opt.connectionRetry")}</div>
-          <div class="options-submodal-body">
-            <div class="options-form-grid" style="grid-template-columns: 100px 1fr;">
-              <label for="sub-retryCount">${t("opt.retryCountColon")}</label>
-              <input id="sub-retryCount" class="form-input form-input-sm" type="text" value="${escapeHtml(p.retryCount || "10")}" />
-              <label for="sub-retryDelay">${t("opt.delaySecondsColon")}</label>
-              <input id="sub-retryDelay" class="form-input form-input-sm" type="text" value="${escapeHtml(p.retryDelay || "30")}" />
-            </div>
-          </div>
-          <div class="options-submodal-actions">
-            <button type="button" class="btn btn-primary" id="submodal-ok">${t("common.ok")}</button>
-            <button type="button" class="btn btn-secondary" id="submodal-cancel">${t("common.cancel")}</button>
-          </div>
-        </div>
-      </div>`;
-  }
-  if (optionsSubdialog === "SSL") {
-    return `
-      <div class="options-submodal-overlay" id="options-submodal-backdrop">
-        <div class="options-submodal-card" role="dialog" aria-modal="true" aria-labelledby="submodal-title">
-          <div class="options-submodal-header" id="submodal-title">${t("opt.sslConfiguration")}</div>
-          <div class="options-submodal-body">
-            <div class="options-group-plain">
-              <label class="options-toggle"><input type="checkbox" id="sub-sslRejectInvalid" ${p.sslRejectInvalid ? "checked" : ""} /> ${t("opt.rejectInvalidCertificates")}</label>
-              <label class="options-toggle"><input type="checkbox" id="sub-sslAllowSelfSigned" ${p.sslAllowSelfSigned !== false ? "checked" : ""} /> ${t("opt.allowSelfSignedCertificates")}</label><div style="font-size:12px; opacity:0.7; margin-top:4px;">${t("opt.onTheCertificateIsStillCheckedValidityPeriodHost")}</div>
-            </div>
-          </div>
-          <div class="options-submodal-actions">
-            <button type="button" class="btn btn-primary" id="submodal-ok">${t("common.ok")}</button>
-            <button type="button" class="btn btn-secondary" id="submodal-cancel">${t("common.cancel")}</button>
-          </div>
-        </div>
-      </div>`;
-  }
-  if (optionsSubdialog === "Ports") {
-    return `
-      <div class="options-submodal-overlay" id="options-submodal-backdrop">
-        <div class="options-submodal-card" role="dialog" aria-modal="true" aria-labelledby="submodal-title">
-          <div class="options-submodal-header" id="submodal-title">${t("opt.portConfiguration")}</div>
-          <div class="options-submodal-body">
-            <div style="font-size:12px; margin-bottom:4px;">${t("opt.defaultPortColon")}</div>
-            <input id="sub-defaultPort" class="form-input" type="text" value="${escapeHtml(p.defaultPort || "6667")}" />
-            <div style="font-size:11px; color:var(--dim); margin-top:6px;">${t("opt.standardPorts6667PlainText6697SSL")}</div>
-          </div>
-          <div class="options-submodal-actions">
-            <button type="button" class="btn btn-primary" id="submodal-ok">${t("common.ok")}</button>
-            <button type="button" class="btn btn-secondary" id="submodal-cancel">${t("common.cancel")}</button>
-          </div>
-        </div>
-      </div>`;
-  }
-  if (optionsSubdialog === "Events") {
-    return `
-      <div class="options-submodal-overlay" id="options-submodal-backdrop">
-        <div class="options-submodal-card" role="dialog" aria-modal="true" aria-labelledby="submodal-title">
-          <div class="options-submodal-header" id="submodal-title">${t("opt.ircEvents")}</div>
-          <div class="options-submodal-body">
-            <div class="options-group-plain">
-              <label class="options-toggle"><input type="checkbox" id="sub-eventsSound" ${p.eventsSound ? "checked" : ""} /> ${t("opt.playSoundForQueryMessages")}</label>
-              <label class="options-toggle"><input type="checkbox" id="sub-eventsFlash" ${p.eventsFlash ? "checked" : ""} /> ${t("opt.flashIconOnActivity")}</label>
-            </div>
-          </div>
-          <div class="options-submodal-actions">
-            <button type="button" class="btn btn-primary" id="submodal-ok">${t("common.ok")}</button>
-            <button type="button" class="btn btn-secondary" id="submodal-cancel">${t("common.cancel")}</button>
-          </div>
-        </div>
-      </div>`;
-  }
-  if (optionsSubdialog === "LoggingOptions") {
-    return `
-      <div class="options-submodal-overlay" id="options-submodal-backdrop">
-        <div class="options-submodal-card" role="dialog" aria-modal="true" aria-labelledby="submodal-title">
-          <div class="options-submodal-header" id="submodal-title">${t("opt.automaticLogReloadOptions")}</div>
-          <div class="options-submodal-body">
-            <div style="font-weight:600; margin-bottom:6px;">${t("opt.logColon")}</div>
-            <div class="options-group-plain">
-              <label class="options-toggle"><input type="checkbox" id="sub-logChannel" ${p.logChannel !== false ? "checked" : ""} /> ${t("opt.channel")}</label>
-              <label class="options-toggle"><input type="checkbox" id="sub-logQuery" ${p.logQuery !== false ? "checked" : ""} /> ${t("opt.chatPrivateMessages")}</label>
-              <label class="options-toggle"><input type="checkbox" id="sub-logStatus" ${p.logStatus !== false ? "checked" : ""} /> ${t("opt.status")}</label>
-            </div>
-            <div style="font-weight:600; margin: 10px 0 6px;">${t("opt.reloadColon")}</div>
-            <div class="options-group-plain">
-              <label class="options-toggle"><input type="checkbox" id="sub-reloadLogChannel" ${p.reloadLogChannel ? "checked" : ""} /> ${t("opt.channel")}</label>
-              <label class="options-toggle"><input type="checkbox" id="sub-reloadLogQuery" ${p.reloadLogQuery !== false ? "checked" : ""} /> ${t("opt.chatPrivateMessages")}</label>
-            </div>
-            <div class="options-inline-field" style="margin-top:6px;">
-              <span>${t("opt.linesToReloadColon")}</span>
-              <input id="sub-reloadLines" class="form-input form-input-sm" type="text" value="${escapeHtml(p.reloadLines || "100")}" />
-            </div>
-          </div>
-          <div class="options-submodal-actions">
-            <button type="button" class="btn btn-primary" id="submodal-ok">${t("common.ok")}</button>
-            <button type="button" class="btn btn-secondary" id="submodal-cancel">${t("common.cancel")}</button>
-          </div>
-        </div>
-      </div>`;
-  }
-  return "";
-}
-
 function renderOptionsModal() {
   const container = document.getElementById("modal-container");
   if (!container) return;
 
-  // Every click redraws the dialog; tree and page stay where they were scrolled to.
-  const treeTop = container.querySelector(".options-tree")?.scrollTop || 0;
-  const oldPage = container.querySelector(".options-page");
+  // Every click redraws the dialog; nav and page stay where they were scrolled to.
+  const nav = container.querySelector(".os-nav");
+  const navTop = nav?.scrollTop || 0;
+  const oldPage = container.querySelector(".os-page-scroll");
   const pageTop = oldPage?.dataset.shown === state.optionsPage ? oldPage.scrollTop : 0;
 
-  container.innerHTML = `
-    <div class="modal-overlay" id="options-modal-backdrop">
-      <div class="modal-card options-dialog" role="dialog" aria-modal="true" aria-labelledby="options-title">
-        <div class="modal-title" id="options-title">${t("opt.options")}</div>
-        <div class="options-body">
-          <aside class="options-sidebar">
-            <div class="options-tree-heading">${t("opt.categoryColon")}</div>
-            <nav class="options-tree" aria-label="${escapeHtml(t("opt.optionCategories"))}">${renderOptionsTree()}</nav>
-          </aside>
-          <div class="options-page" data-shown="${state.optionsPage}">${renderOptionsPage()}</div>
-        </div>
-        <div class="options-dialog-actions">
-          <button id="options-ok" class="btn btn-primary" type="button">${t("common.ok")}</button>
-          <button id="options-cancel" class="btn btn-secondary" type="button">${t("common.cancel")}</button>
-          <button id="options-help" class="btn btn-secondary" type="button">${t("opt.help")}</button>
-        </div>
-      </div>
-      ${renderOptionsSubmodal()}
-    </div>
-  `;
-  container.querySelector(".options-tree").scrollTop = treeTop;
-  container.querySelector(".options-page").scrollTop = pageTop;
+  container.innerHTML = renderOptionsShell({
+    state,
+    p: pendingOptions,
+    subdialog: optionsSubdialog,
+    followSystemTheme,
+    activeUiStyle,
+    activeTheme,
+    activeSchemeName: getActiveSchemeName(),
+    rssStatus: rssManager.statusText || "",
+    isTauri,
+    languageChoice: getLanguageChoice(),
+    languages: getAvailableLanguages(),
+    language: getLanguage(),
+    identdError,
+    selectedDropRules,
+    mouseTargets: MOUSE_DBLCLICK_TARGETS,
+    readMouseDblclick,
+    readDropRules,
+  });
+  container.querySelector(".os-nav").scrollTop = navTop;
+  container.querySelector(".os-page-scroll").scrollTop = pageTop;
 
   // Bind subdialog buttons
   container.querySelectorAll("[data-subdialog]").forEach((btn) => {
@@ -8208,9 +7578,6 @@ function renderOptionsModal() {
       pendingOptions.sslAllowSelfSigned = document.getElementById("sub-sslAllowSelfSigned")?.checked ?? true;
     } else if (optionsSubdialog === "Ports") {
       pendingOptions.defaultPort = document.getElementById("sub-defaultPort")?.value ?? "6667";
-    } else if (optionsSubdialog === "Events") {
-      pendingOptions.eventsSound = document.getElementById("sub-eventsSound")?.checked ?? false;
-      pendingOptions.eventsFlash = document.getElementById("sub-eventsFlash")?.checked ?? false;
     } else if (optionsSubdialog === "LoggingOptions") {
       pendingOptions.logChannel = document.getElementById("sub-logChannel")?.checked ?? true;
       pendingOptions.logQuery = document.getElementById("sub-logQuery")?.checked ?? true;
@@ -8225,17 +7592,25 @@ function renderOptionsModal() {
 
   // Bind OK, Cancel, Help
   document.getElementById("options-ok")?.addEventListener("click", () => {
+    optionsLiveSnapshot = null;
+    container.querySelectorAll("[data-opt]").forEach((el) => {
+      const key = el.dataset.opt;
+      if (el.type === "checkbox") pendingOptions[key] = el.checked;
+      else if (el.type === "radio") { if (el.checked) pendingOptions[key] = el.value; }
+      else pendingOptions[key] = el.value;
+    });
     saveAppOptions(pendingOptions);
     closeOptionsModal();
   });
   document.getElementById("options-cancel")?.addEventListener("click", () => {
     pendingOptions = { ...appOptions };
-    closeOptionsModal();
+    restoreOptionsLive();
+    renderModal();
   });
   document.getElementById("options-help")?.addEventListener("click", () => {
     // Show brief help note in the dialog or status
     const pageName = optionsPageLabel(state.optionsPage);
-    window.alert(t("opt.helpText", { page: pageName }));
+    window.alert(t("settings.helpText", { page: pageName }));
   });
 
   // Bind all data-opt inputs to pendingOptions
@@ -8414,18 +7789,23 @@ function renderOptionsModal() {
   }
 
   // Tree category click & toggle handlers
-  document.querySelectorAll(".options-tree [data-page]").forEach((el) => {
+  document.querySelectorAll(".os-nav [data-page]").forEach((el) => {
     el.addEventListener("click", () => {
       state.optionsPage = el.dataset.page;
       renderOptionsModal();
     });
   });
-  document.querySelectorAll(".options-tree [data-toggle]").forEach((el) => {
-    el.addEventListener("click", (event) => {
-      event.stopPropagation();
-      const id = el.dataset.toggle;
-      state.optionsOpen[id] = state.optionsOpen[id] === false;
+  container.querySelectorAll("[data-goto-page]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.optionsPage = btn.dataset.gotoPage;
       renderOptionsModal();
+    });
+  });
+  container.querySelectorAll("[data-options-close]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      pendingOptions = { ...appOptions };
+      restoreOptionsLive();
+      renderModal();
     });
   });
 }

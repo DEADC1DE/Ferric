@@ -406,7 +406,7 @@ test("a language file is imported from Options and offered with its share of tra
   await page.locator(".text-prompt-input").fill("C:\lang\fr.json");
   await page.locator(".text-prompt-input").press("Enter");
   await expect(page.locator("#options-language option:checked")).toHaveText(/Français \(\d+%\)/);
-  await expect(page.locator(".options-section legend").first()).toHaveText("Langue");
+  await expect(page.locator(".os-card-title").first()).toHaveText("Langue");
   const saved = await page.evaluate(() => window.__testTauri.calls.find((c) => c.cmd === "save_language_file"));
   expect(saved.args.code).toBe("fr");
 });
@@ -579,7 +579,7 @@ test("Options can hide unread counters on server icons and channel list independ
   await expect(channelBadge).toHaveText("7");
 
   await page.getByRole("button", { name: "Options", exact: true }).click();
-  await page.locator('.options-tree [data-page="display"]').click();
+  await page.locator('.os-nav [data-page="display"]').click();
   await page.locator("#options-show-server-badges").uncheck();
   await expect(serverBadge).toBeHidden();
   await expect(channelBadge).toBeVisible();
@@ -1446,7 +1446,7 @@ test("Discord monograms, local crop upload, and nicklist/chat avatar toggles wor
 
   await expect(page.locator("#messages-log .msg-row .f-avatar")).toHaveCount(0);
   await page.getByRole("button", { name: "Options", exact: true }).click();
-  await page.locator('.options-tree [data-page="display"]').click();
+  await page.locator('.os-nav [data-page="display"]').click();
   await page.locator("#options-show-nicklist-avatars").uncheck();
   await page.locator("#options-show-chat-avatars").check();
   await page.locator("#options-ok").click();
