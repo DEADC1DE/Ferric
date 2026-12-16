@@ -5636,23 +5636,32 @@ function echoSentNotice(networkId, target, text) {
   pushStatusNotice(networkId, `-> -${target}- ${text}`, target.replace(/^@/, "").toLowerCase());
 }
 
+// A manual check reports in the active window, like the script editor's status. A window.alert box
+// did not show up in the Tauri window, so the answer was never seen.
+function reportUpdate(text) {
+  const net = state.networks[state.active_network];
+  if (net) pushStatusNotice(net.id, text, net.active_buffer);
+  else window.alert(text);
+}
+
 // Asks GitHub for a newer release. A quiet check says nothing when this build is current.
 async function checkForUpdate(interactive) {
   if (!isTauri) {
-    if (interactive) window.alert(t("upd.failed"));
+    if (interactive) reportUpdate(t("upd.failed"));
     return;
   }
+  if (interactive) reportUpdate(t("upd.checking"));
   try {
     const offer = await invoke("check_update");
     if (!offer) {
-      if (interactive) window.alert(t("upd.none"));
+      if (interactive) reportUpdate(t("upd.none"));
       return;
     }
     if (window.confirm(t("upd.available", { version: offer.version }))) {
       await invoke("open_external_url", { url: offer.url });
     }
   } catch (err) {
-    if (interactive) window.alert(t("upd.failed"));
+    if (interactive) reportUpdate(t("upd.failed"));
     else console.warn("update check:", err);
   }
 }

@@ -97,6 +97,10 @@ async function openTauriUi(page, { locked = false, platform = "windows", history
       async invoke(cmd, args = {}) {
         window.__testTauri.calls.push({ cmd, args });
         if (cmd === "get_state") return structuredClone(state);
+        if (cmd === "check_update") {
+          if (store.updateError) throw new Error(store.updateError);
+          return store.updateOffer ?? null;
+        }
         if (cmd === "get_buffer_history") return structuredClone(args.buffer === "#other" ? [] : store.history);
         if (cmd === "get_backend_perf") {
           return {
@@ -1877,4 +1881,14 @@ test("the title bar search finds a nick in another channel of a connected networ
   await expect(page.locator(".m-hits button").first()).toContainText("Carol");
   await page.locator(".m-hits button").first().click();
   await expect(page.locator("#topic-title")).toHaveText("Carol");
+});
+
+test("Check for updates reports the answer in the chat window", async ({ page }) => {
+  await openTauriUi(page);
+  const check = page.locator('[data-menu-action="check-update"]');
+  await check.dispatchEvent("click");
+  await expect(page.locator(".messages-log")).toContainText("This is the newest release.");
+  await page.evaluate(() => { window.__testTauri.store.updateError = "offline"; });
+  await check.dispatchEvent("click");
+  await expect(page.locator(".messages-log")).toContainText("The update check failed.");
 });
