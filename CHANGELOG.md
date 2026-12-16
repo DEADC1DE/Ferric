@@ -4,6 +4,24 @@ All notable changes to Ferric are documented in this file.
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-16
+
+### Added
+- Options dialog grouped by task (General, Chat, Connection). Cancel puts back the theme, language and nick list; OK saves the values shown.
+- Colour editor for the main parts of the window (background, own and system messages, join, part, quit, topic, tree, lists, input boxes, accent). Changes show at once, and Cancel restores the previous colours. Each theme has its own accent colour.
+- Modern: the news ticker runs across the title bar, from the server info to the topic actions.
+- Modern: the title bar search finds nicks in every channel of every connected network.
+
+### Changed
+- Modern: menus in the logo panel open on hover. FiSH there flies out to the right, like the other menus.
+- README: badges and a comparison table with other IRC clients.
+
+### Fixed
+- Check for updates reports its answer in the chat window. The result used to appear in a box that did not show.
+- Modern ignored the address book's nick colours. Ranks and nicks without a mode now use them, white on dark and the theme text colour on light.
+- Title bar search results were hidden under the chat log.
+- Colour schemes: the Fluent and Modern panels keep the theme colours when only the chat background changes, and list texts follow the scheme.
+
 ## [0.4.1] - 2026-12-15
 
 ### Changed
