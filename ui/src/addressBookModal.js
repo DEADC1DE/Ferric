@@ -1214,10 +1214,10 @@ function getCachedRegex(pattern, flags = "i") {
 const isUntouchedRule = (rule) => DEFAULT_NICK_COLOR_RULES.some((d) =>
   d.id === rule.id && d.pattern === rule.pattern && d.mode === rule.mode && d.color === String(rule.color || "").toLowerCase());
 
-// The shipped white fallbacks ("No mode" and $me). Modern passes them over so nicks without a rule keep their own color.
-const isShippedFallback = (rule) => isUntouchedRule(rule) && (rule.mode === "none" || rule.pattern === "$me");
+// The shipped white $me. Modern passes it over so a ranked own nick keeps the rank color.
+const isShippedFallback = (rule) => isUntouchedRule(rule) && rule.pattern === "$me";
 
-/** The color a rule gives this nick, or null. `skipFallback` passes over the shipped white fallbacks; every other rule applies. */
+/** The color a rule gives this nick, or null. `skipFallback` passes over the shipped white $me; every other rule applies. */
 export function matchNickColor(user, ownNick = "", skipFallback = false) {
   if (!state.colors || !state.colors.enabled || !state.colors.rules) return null;
   const nick = user.nick || "";
@@ -1228,11 +1228,8 @@ export function matchNickColor(user, ownNick = "", skipFallback = false) {
     if (skipFallback && isShippedFallback(rule)) continue;
     if (rule.pattern === "$me" || rule.id === "me" || rule.label === "$me") {
       if (isMe) {
-        // Default $me (#ffffff) should not override channel mode colors or break light-theme contrast.
-        if (rule.isDefault && String(rule.color || "").toLowerCase() === "#ffffff") {
-          if (prefix) continue;
-          return null;
-        }
+        // Default $me (#ffffff) must not cover a channel rank. Later rules, including "no mode", decide.
+        if (rule.isDefault && String(rule.color || "").toLowerCase() === "#ffffff") continue;
         return rule.color;
       }
       continue;
@@ -1241,9 +1238,6 @@ export function matchNickColor(user, ownNick = "", skipFallback = false) {
     if (rule.mode) {
       if (rule.mode === "none" || rule.mode === "No mode") {
         if (prefix) continue; // has a mode
-        if (rule.isDefault && String(rule.color || "").toLowerCase() === "#ffffff") {
-          return null;
-        }
       } else {
         let match = false;
         for (const ch of rule.mode) {
@@ -1264,7 +1258,13 @@ export function matchNickColor(user, ownNick = "", skipFallback = false) {
         continue;
       }
     }
-    return rule.color;
+    const color = rule.color;
+    // The shipped "no mode" white disappears on a light background, so it follows the theme text there.
+    const light = typeof document !== "undefined" && document.documentElement?.dataset.theme === "light";
+    if (isUntouchedRule(rule) && String(color || "").toLowerCase() === "#ffffff" && light) {
+      return "var(--text)";
+    }
+    return color;
   }
   return null;
 }

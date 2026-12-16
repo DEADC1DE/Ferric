@@ -94,6 +94,39 @@ test("the title bar finds a window, and back and forward walk through the window
   await expect(title).toHaveText("#lounge");
 });
 
+test("hovering a menu in the logo panel opens it, and the panel stays clear of the ticker", async ({ page }) => {
+  await page.locator(".rss-viewport").evaluate(el => {
+    el.innerHTML = '<div class="rss-ticker-track"><span class="rss-ticker-item"><span class="rss-title">Ticker headline</span></span></div>';
+  });
+  await page.keyboard.press("Alt+m");
+  const panel = page.locator("#m-panel");
+  const [panelBox, tickerBox] = await Promise.all([
+    panel.boundingBox(),
+    page.locator("#toolbar-rss").boundingBox(),
+  ]);
+  expect(panelBox.y).toBeGreaterThanOrEqual(tickerBox.y + tickerBox.height - 1);
+  const file = page.locator('summary[data-i18n="menu.file"]');
+  const onMenu = await file.evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    return el.contains(document.elementFromPoint(r.left + 8, r.top + r.height / 2));
+  });
+  expect(onMenu).toBe(true);
+  await page.locator('summary[data-i18n="menu.view"]').hover();
+  await expect(page.locator('details.menu-dropdown:has(summary[data-i18n="menu.view"])')).toHaveAttribute("open", "");
+  await page.locator('summary[data-i18n="menu.tools"]').hover();
+  await expect(page.locator('details.menu-dropdown:has(summary[data-i18n="menu.tools"])')).toHaveAttribute("open", "");
+  await expect(page.locator('details.menu-dropdown:has(summary[data-i18n="menu.view"])')).not.toHaveAttribute("open", "");
+  await page.locator("#btn-menu-fish").hover();
+  const fish = page.locator("#context-menu");
+  await expect(fish).toBeVisible();
+  const [btn, popup] = await Promise.all([
+    page.locator("#btn-menu-fish").boundingBox(),
+    fish.boundingBox(),
+  ]);
+  expect(popup.x).toBeGreaterThan(btn.x + btn.width - 2);
+  expect(Math.abs(popup.y - btn.y)).toBeLessThan(20);
+});
+
 test("the menus open behind the logo and close after a choice", async ({ page }) => {
   const panel = page.locator("#m-panel");
   await expect(panel).toBeHidden();
@@ -172,11 +205,11 @@ test("log columns default to off, can be switched in Options, and the choice is 
   await expect(page.locator("#app")).not.toHaveClass(/no-log-columns/);
 });
 
-test("the address book rank colors apply in Modern, and a plain nick keeps its own color", async ({ page }) => {
+test("the address book rank colors apply in Modern, and a nick without a mode uses the no-mode color", async ({ page }) => {
   await expect(page.locator('.nick-item[data-nick="Ferric"]')).toHaveCSS("color", "rgb(255, 0, 0)");
   await expect(page.locator('.nick-item[data-nick="NightOwl"]')).toHaveCSS("color", "rgb(0, 181, 181)");
   await expect(page.locator('.nick-item[data-nick="Quasar"]')).toHaveCSS("color", "rgb(0, 252, 0)");
-  await expect(page.locator('.nick-item[data-nick="Tinsel"]')).toHaveCSS("color", /^oklch/);
+  await expect(page.locator('.nick-item[data-nick="Tinsel"]')).toHaveCSS("color", "rgb(255, 255, 255)");
 });
 
 test("the search hits show over the chat, in the row under the title bar", async ({ page }) => {

@@ -1348,9 +1348,9 @@ test("Modern avatars work locally without metadata and keep ranks", async ({ pag
   await openTauriUi(page);
   const own = page.locator('.nick-item[data-nick="Tester"]');
   await expect(own.locator(".nick-prefix")).toHaveText("@");
-  // The address book colors the rank (@ red by default). A nick without a rule keeps its own color.
+  // The address book colors the rank (@ red by default). A nick without a mode uses that rule (white).
   await expect(own).toHaveCSS("color", "rgb(255, 0, 0)");
-  await expect(page.locator('.nick-item[data-nick="Alice"]')).toHaveCSS("color", /^oklch/);
+  await expect(page.locator('.nick-item[data-nick="Alice"]')).toHaveCSS("color", "rgb(255, 255, 255)");
   await page.locator("#m-logo").click();
   await page.locator("summary", { hasText: "Tools" }).click();
   await page.locator('[data-menu-action="avatar"]').click();
