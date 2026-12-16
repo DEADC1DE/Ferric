@@ -1426,13 +1426,27 @@ function attachStaticHandlers() {
   });
 
   // Once a menu is open, hovering another top-level menu switches to it immediately.
+  // In the logo panel the menus open on hover without a click first.
   document.querySelectorAll(".app-menu-bar .menu-dropdown").forEach((menu) => {
+    const inOpenPanel = () => {
+      const panel = menu.closest("#m-panel");
+      return panel && !panel.hidden;
+    };
     menu.addEventListener("pointerenter", () => {
       const openMenu = document.querySelector(".app-menu-bar .menu-dropdown[open]");
-      if (openMenu && openMenu !== menu) {
-        openMenu.open = false;
-        menu.open = true;
-      }
+      if (!inOpenPanel() && !(openMenu && openMenu !== menu)) return;
+      if (inOpenPanel()) hideContextMenu();
+      document.querySelectorAll(".app-menu-bar .menu-dropdown[open]").forEach((other) => {
+        if (other !== menu) other.open = false;
+      });
+      menu.open = true;
+    });
+    menu.addEventListener("pointerleave", () => {
+      if (inOpenPanel()) menu.open = false;
+    });
+    // Hover already opened it; the summary click would toggle it shut again.
+    menu.querySelector("summary")?.addEventListener("click", (event) => {
+      if (inOpenPanel() && menu.open) event.preventDefault();
     });
   });
 
@@ -1496,16 +1510,18 @@ function attachStaticHandlers() {
   });
   bindLogFind();
 
-  document.getElementById("btn-menu-fish")?.addEventListener("click", (event) => {
-    event.preventDefault();
-    event.stopPropagation();
+  const openFishBarMenu = (anchor) => {
     document.querySelectorAll(".menu-dropdown[open]").forEach((el) => { el.open = false; });
     const menu = document.getElementById("context-menu");
-    if (!menu) return;
+    if (!menu || !anchor) return;
     const net = state.networks[state.active_network];
     const buf = net ? net.buffers[net.active_buffer] : null;
     const fishKind = !buf || buf.name.toLowerCase() === "status" ? "menu" : buf.is_channel ? "channel" : "query";
-    const rect = event.currentTarget.getBoundingClientRect();
+    const rect = anchor.getBoundingClientRect();
+    // In the logo panel FiSH flies out to the right, like the other menus. The menu bar still drops it below.
+    const inPanel = anchor.closest("#m-panel");
+    const x = inPanel ? rect.right + 3 : rect.left;
+    const y = inPanel ? rect.top - 5 : rect.bottom + 1;
     showReferencePopup(menu, "fishbar", {
       network: net?.id || "",
       channel: buf?.is_channel ? buf.name : "",
@@ -1513,7 +1529,18 @@ function attachStaticHandlers() {
       nicks: [],
       fishTarget: fishKind === "menu" ? "" : buf.name,
       fishKind,
-    }, rect.left, rect.bottom + 1);
+    }, x, y);
+  };
+  const fishBar = document.getElementById("btn-menu-fish");
+  fishBar?.addEventListener("click", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    openFishBarMenu(event.currentTarget);
+  });
+  fishBar?.addEventListener("pointerenter", (event) => {
+    const panel = event.currentTarget.closest("#m-panel");
+    if (!panel || panel.hidden) return;
+    openFishBarMenu(event.currentTarget);
   });
 
   document.querySelectorAll("[data-menu-action]").forEach((item) => {
@@ -8556,7 +8583,7 @@ async function initTauri() {
               "kaffeekeks": { nick: "KaffeeKeks", prefix: null },
               "opsbot": { nick: "OpsBot", prefix: "@" },
               "zeta": { nick: "Zeta", prefix: null },
-              "morgen": { nick: "Morgenstern", prefix: "+" },
+              "morgenstern": { nick: "Morgenstern", prefix: "+" },
             },
             messages: [
               {
@@ -8697,7 +8724,7 @@ async function initTauri() {
     demoChannel.users = {
       ferric: { nick: "Ferric", prefix: "@" },
       opsbot: { nick: "OpsBot", prefix: "~" },
-      morgen: { nick: "Morgenstern", prefix: "&" },
+      morgenstern: { nick: "Morgenstern", prefix: "&" },
       nightowl: { nick: "NightOwl", prefix: "%" },
       zeta: { nick: "Zeta", prefix: "+" },
       quasar: { nick: "Quasar", prefix: "+" },
