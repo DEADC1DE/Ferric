@@ -488,3 +488,12 @@ test("choosing a category near the bottom keeps the settings nav scrolled", asyn
     expect(await tree.evaluate((el) => el.scrollTop)).toBe(top);
   }
 });
+
+test("double-clicking a nick opens a query even after canceling Options or with legacy $$1 stored", async ({ page }) => {
+  await page.evaluate(() => localStorage.setItem("ferric-mouse-dblclick-nicklist", "/query $$1"));
+  await page.keyboard.press("Alt+o");
+  await page.locator("#options-cancel").click();
+  await expect(page.locator("#options-modal-backdrop")).toHaveCount(0);
+  await page.locator('#nicklist-users .nick-item[data-nick="Pixel"] .nick-name').dblclick();
+  await expect(page.locator("#topic-title")).toHaveText("Pixel");
+});
