@@ -4,6 +4,17 @@ All notable changes to Ferric are documented in this file.
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-17
+
+### Added
+- **Nickname format** under Options → Chat → Channels and chats: keep the theme's look, show plain nicks, wrap them in round, square, curly or angle brackets, or write your own pattern with `{nick}` and a live preview. It applies to chat senders and `/me` actions.
+- Custom nickname patterns take IRC formatting codes: `Ctrl+K` opens the colour index, `Ctrl+B` bold, `Ctrl+U` underline, `Ctrl+I` italic, `Ctrl+E` strikethrough, `Ctrl+O` reset.
+- Address Book tab labels and switches are translated in German.
+
+### Fixed
+- The channel mode prefix stays outside the nickname format: `~Nick` shows as `~(Nick)`, not `(~Nick)`.
+- Your own nick in chat uses the Address Book nick colour rules like the nick list; the own-message colour from the colour editor applies when nick colours are off.
+
 ## [0.5.0] - 2026-12-16
 
 ### Added
