@@ -152,17 +152,21 @@ function readFollowSystemThemePreference() {
 const MOUSE_DBLCLICK_PREFIX = "ferric-mouse-dblclick-";
 const MOUSE_DBLCLICK_TARGETS = [
   { id: "status", labelKey: "mouse.status", used: true, fallback: "/lusers" },
-  { id: "query", labelKey: "mouse.query", used: true, fallback: "/whois $$1" },
+  { id: "query", labelKey: "mouse.query", used: true, fallback: "/whois $nick" },
   { id: "channel", labelKey: "mouse.channel", used: true, fallback: "/channel" },
   { id: "message", labelKey: "mouse.message", used: false },
-  { id: "nicklist", labelKey: "mouse.nicklist", used: true, fallback: "/query $$1" },
+  { id: "nicklist", labelKey: "mouse.nicklist", used: true, fallback: "/query $nick" },
   { id: "notify", labelKey: "mouse.notify", used: false },
 ];
 
 function readMouseDblclick(id) {
   try {
     const value = localStorage.getItem(MOUSE_DBLCLICK_PREFIX + id);
-    if (value !== null) return value.slice(0, 200);
+    if (value !== null) {
+      if (id === "nicklist" && value === "/query $$1") return "/query $nick";
+      if (id === "query" && value === "/whois $$1") return "/whois $nick";
+      return value.slice(0, 200);
+    }
   } catch { }
   if (id === "message" || id === "notify") return readMouseDblclick("query");
   return MOUSE_DBLCLICK_TARGETS.find((target) => target.id === id)?.fallback || "";
@@ -5549,10 +5553,7 @@ const MOUSE_DBLCLICK_VERBS = new Set(["query", "whois", "join", "part", "channel
 async function runMouseDblclick(target, ctx) {
   const spec = MOUSE_DBLCLICK_TARGETS.find((t) => t.id === target);
   if (!spec || !spec.used || !ctx.network) return;
-  let template = readMouseDblclick(target);
-  try {
-    if (target === "nicklist" && localStorage.getItem(MOUSE_DBLCLICK_PREFIX + target) === null) template = "query $nick";
-  } catch { }
+  const template = readMouseDblclick(target);
   if (template.includes("$$")) return;
   const tokens = template.trim().split(/\s+/).filter(Boolean);
   const verb = (tokens[0] || "").replace(/^\//, "").toLowerCase();
@@ -7497,7 +7498,9 @@ function snapshotOptionsLive() {
     showSwitchbar: state.showSwitchbar,
     showServerBadges: state.showServerBadges,
     showChannelBadges: state.showChannelBadges,
-    mouse: Object.fromEntries(MOUSE_DBLCLICK_TARGETS.map((target) => [target.id, readMouseDblclick(target.id)])),
+    mouse: Object.fromEntries(MOUSE_DBLCLICK_TARGETS.map((target) => {
+      try { return [target.id, localStorage.getItem(MOUSE_DBLCLICK_PREFIX + target.id)]; } catch { return [target.id, null]; }
+    })),
     dropNormal: readDropRules("normal"),
     dropShift: readDropRules("shift"),
     selectedDropRules,
@@ -7521,7 +7524,14 @@ function restoreOptionsLive() {
     saveViewFlag(name);
   }
   try { localStorage.setItem(SWITCHBAR_STORAGE_KEY, state.showSwitchbar ? "on" : "off"); } catch { }
-  for (const target of MOUSE_DBLCLICK_TARGETS) saveMouseDblclick(target.id, saved.mouse[target.id] || "");
+  for (const target of MOUSE_DBLCLICK_TARGETS) {
+    const val = saved.mouse[target.id];
+    if (val === null || val === undefined) {
+      try { localStorage.removeItem(MOUSE_DBLCLICK_PREFIX + target.id); } catch { }
+    } else {
+      saveMouseDblclick(target.id, val);
+    }
+  }
   try {
     localStorage.setItem(DROP_RULES_PREFIX + "normal", saved.dropNormal);
     localStorage.setItem(DROP_RULES_PREFIX + "shift", saved.dropShift);
