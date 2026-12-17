@@ -98,6 +98,108 @@ test("the settings dialog uses its own groups, shortcuts and saves switches with
   await expect(dialog.locator('[data-opt="hidePingPong"]')).toBeChecked();
 });
 
+test("the nickname format applies to chat messages and persists", async ({ page }) => {
+  const sender = page.locator('#messages-log .msg-sender[data-nick="KaffeeKeks"]').first();
+  const ranked = page.locator('#messages-log .msg-sender[data-nick="Ferric"]').first();
+  await expect(sender).toHaveText("KaffeeKeks");
+  await expect(ranked).toHaveText("@Ferric");
+
+  await page.keyboard.press("Alt+o");
+  const dialog = page.getByRole("dialog", { name: "Options" });
+  await dialog.locator('.os-nav [data-page="irc"]').click();
+  const select = dialog.locator("#opt-nickFormat");
+  await expect(select).toHaveValue("auto");
+  await select.selectOption("bracket");
+  await expect(dialog.locator(".os-preview-nick")).toHaveText("@[Pixel]");
+  await dialog.locator("#options-ok").click();
+  await expect(sender).toHaveText("[KaffeeKeks]");
+  await expect(ranked).toHaveText("@[Ferric]");
+
+  await page.keyboard.press("Alt+o");
+  await dialog.locator('.os-nav [data-page="irc"]').click();
+  await dialog.locator("#opt-nickFormat").selectOption("custom");
+  const pattern = dialog.locator("#opt-nickFormatCustom");
+  await expect(pattern).toBeVisible();
+  await pattern.fill("<{nick}>");
+  await expect(dialog.locator(".os-preview-nick")).toHaveText("@<Pixel>");
+  await dialog.locator("#options-ok").click();
+  await expect(sender).toHaveText("<KaffeeKeks>");
+  await expect(ranked).toHaveText("@<Ferric>");
+
+  await page.reload();
+  await expect(page.locator("#chat-input")).toBeVisible();
+  await expect(page.locator('#messages-log .msg-sender[data-nick="KaffeeKeks"]').first()).toHaveText("<KaffeeKeks>");
+  await expect(page.locator('#messages-log .msg-sender[data-nick="Ferric"]').first()).toHaveText("@<Ferric>");
+});
+
+test("a custom nick pattern takes Ctrl+K color and Ctrl+B bold and styles the chat nick", async ({ page }) => {
+  await page.keyboard.press("Alt+o");
+  const dialog = page.getByRole("dialog", { name: "Options" });
+  await dialog.locator('.os-nav [data-page="irc"]').click();
+  await dialog.locator("#opt-nickFormat").selectOption("custom");
+  const pattern = dialog.locator("#opt-nickFormatCustom");
+  await pattern.fill("{nick}");
+  await pattern.press("Home");
+  await pattern.press("Control+k");
+  await expect(page.locator("#chat-color-popup")).toBeVisible();
+  await page.locator("#chat-color-popup .chat-color-cell").filter({ hasText: /^4$/ }).click();
+  await expect(pattern).toHaveValue("\u000304{nick}");
+  await pattern.press("Home");
+  await pattern.press("Control+b");
+  await expect(pattern).toHaveValue("\u0002\u000304{nick}");
+  await expect(dialog.locator(".os-preview-nick")).toContainText("Pixel");
+  await dialog.locator("#options-ok").click();
+
+  const sender = page.locator('#messages-log .msg-sender[data-nick="KaffeeKeks"]').first();
+  const styled = sender.locator("span").first();
+  await expect(sender).toHaveText("KaffeeKeks");
+  await expect(styled).toHaveCSS("color", "rgb(255, 0, 0)");
+  await expect(styled).toHaveCSS("font-weight", "700");
+
+  await page.reload();
+  const reloaded = page.locator('#messages-log .msg-sender[data-nick="KaffeeKeks"]').first().locator("span").first();
+  await expect(reloaded).toHaveCSS("color", "rgb(255, 0, 0)");
+});
+
+test("the own chat nick follows the address-book nick colors", async ({ page }) => {
+  const own = page.locator('#messages-log .msg-sender[data-nick="Ferric"]').first();
+  await expect(own).toHaveCSS("color", "rgb(255, 0, 0)");
+
+  // An edited $me rule colors the own nick in chat, as it does in the nick list.
+  await page.evaluate(() => {
+    localStorage.setItem("ferric-abook-colors", JSON.stringify({ enabled: true, rules: [
+      { id: "me", label: "$me", pattern: "$me", mode: "", color: "#ff00ff", isDefault: true },
+      { id: "q", label: "Any nickname (~!)", pattern: "*", mode: "~!", color: "#ff00ff", isDefault: true },
+      { id: "a", label: "Any nickname (&*)", pattern: "*", mode: "&*", color: "#ff0000", isDefault: true },
+      { id: "o", label: "Any nickname (@)", pattern: "*", mode: "@", color: "#ff0000", isDefault: true },
+      { id: "h", label: "Any nickname (%)", pattern: "*", mode: "%", color: "#00b5b5", isDefault: true },
+      { id: "v", label: "Any nickname (+)", pattern: "*", mode: "+", color: "#00fc00", isDefault: true },
+      { id: "none", label: "Any nickname (No mode)", pattern: "*", mode: "none", color: "#ffffff", isDefault: true },
+    ] }));
+  });
+  await page.reload();
+  await expect(page.locator('#messages-log .msg-sender[data-nick="Ferric"]').first()).toHaveCSS("color", "rgb(255, 0, 255)");
+});
+
+test("the address book switches follow the German UI language", async ({ page }) => {
+  await page.evaluate(() => localStorage.setItem("ferric-lang", "de"));
+  await page.reload();
+  await page.keyboard.press("Alt+b");
+  const dialog = page.locator(".abook-dialog");
+  await expect(dialog).toBeVisible();
+  await dialog.locator('.abook-tab-btn[data-tab="colors"]').click();
+  const colorsToggle = dialog.locator("#ab-colors-enable").locator("..");
+  await expect(colorsToggle).toContainText("Nickname-Farben aktivieren");
+  await expect(colorsToggle).not.toContainText("Enable nickname colors");
+  await dialog.locator('.abook-tab-btn[data-tab="notify"]').click();
+  await expect(dialog.locator("#ab-notify-enable").locator("..")).toContainText("Notify aktivieren");
+  await dialog.locator('.abook-tab-btn[data-tab="control"]').click();
+  await expect(dialog.locator("#ab-control-enable").locator("..")).toContainText("Aktivieren");
+  await expect(dialog.locator("#ab-control-random").locator("..")).toContainText("Zufällige Verzögerung für Op/Voice");
+  await dialog.locator('.abook-tab-btn[data-tab="highlight"]').click();
+  await expect(dialog.locator("#ab-highlight-enable").locator("..")).toContainText("Hervorhebung aktivieren");
+});
+
 test("color dialog can be cancelled", async ({ page }) => {
   await page.locator("#m-logo").click();
   await page.getByRole("button", { name: "Colors", exact: true }).click();

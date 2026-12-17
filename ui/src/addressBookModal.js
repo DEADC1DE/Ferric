@@ -257,10 +257,10 @@ export function renderAddressBookModal() {
       <div class="modal-card abook-dialog" role="dialog" aria-modal="true" aria-labelledby="abook-title">
         <div class="abook-header">
           <div class="abook-title" id="abook-title">${t("ab.addressBook")}</div>
-          <button type="button" class="btn-icon-sm" id="btn-abook-close" aria-label="Close">✕</button>
+          <button type="button" class="btn-icon-sm" id="btn-abook-close" aria-label="${escapeHtml(t("ab.close"))}">✕</button>
         </div>
 
-        <nav class="abook-tab-bar" aria-label="Address Book Tabs">
+        <nav class="abook-tab-bar" aria-label="${escapeHtml(t("ab.tabsLabel"))}">
           ${tabHeaders}
         </nav>
 
@@ -294,7 +294,7 @@ function renderUsersTab() {
 
   const nickOptions = state.users.map((u, i) => {
     const sel = i === state.selectedUserIdx ? "selected" : "";
-    return `<option value="${i}" ${sel}>${escapeHtml(u.nick || "New User")}</option>`;
+    return `<option value="${i}" ${sel}>${escapeHtml(u.nick || t("ab.newUser"))}</option>`;
   }).join("");
 
   return `
@@ -338,7 +338,7 @@ function renderUsersTab() {
         <button type="button" class="btn btn-secondary" id="btn-ab-whois" ${!user.nick ? "disabled" : ""}>${t("ab.whois")}</button>
         <button type="button" class="btn btn-secondary" id="btn-ab-notify" ${!user.nick ? "disabled" : ""}>${t("ab.notify")}</button>
         <div class="abook-picture-box" id="ab-picture" title="${escapeHtml(t("ab.pickPicture"))}">
-          ${user.picture ? `<img src="${escapeHtml(user.picture)}" alt="User picture" class="abook-avatar-img"/>` : "Click to select a picture"}
+          ${user.picture ? `<img src="${escapeHtml(user.picture)}" alt="${escapeHtml(t("ab.userPicture"))}" class="abook-avatar-img"/>` : escapeHtml(t("ab.pickPicture"))}
         </div>
       </div>
     </div>
@@ -401,7 +401,7 @@ function renderNotifyTab() {
       <div class="abook-list-left">
         <label class="options-toggle" style="margin-bottom:8px;">
           <input type="checkbox" id="ab-notify-enable" ${n.enabled ? "checked" : ""} />
-          Enable notify
+          ${escapeHtml(t("ab.enableNotify"))}
         </label>
         <div class="abook-table-wrap">
           <table class="abook-table">
@@ -448,7 +448,7 @@ function renderControlTab() {
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
           <label class="options-toggle">
             <input type="checkbox" id="ab-control-enable" ${c.enabled ? "checked" : ""} />
-            Enable
+            ${escapeHtml(t("ab.enable"))}
           </label>
           <select id="ab-control-type" class="form-input form-input-sm" style="width:110px;">
             <option value="Ignore" ${c.type === "Ignore" ? "selected" : ""}>${t("ab.ignore")}</option>
@@ -462,7 +462,7 @@ function renderControlTab() {
         </div>
         <label class="options-toggle" style="margin-top:8px;">
           <input type="checkbox" id="ab-control-random" ${c.randomDelay ? "checked" : ""} />
-          Random delay op/voice
+          ${escapeHtml(t("ab.randomDelay"))}
         </label>
       </div>
 
@@ -494,7 +494,7 @@ function renderColorsTab() {
       <div class="abook-list-left">
         <label class="options-toggle" style="margin-bottom:8px;">
           <input type="checkbox" id="ab-colors-enable" ${col.enabled ? "checked" : ""} />
-          Enable nickname colors
+          ${escapeHtml(t("ab.enableNickColors"))}
         </label>
         <div class="abook-listbox" id="ab-colors-list">
           ${items}
@@ -528,7 +528,7 @@ function renderHighlightTab() {
       <div class="abook-list-left">
         <label class="options-toggle" style="margin-bottom:8px;">
           <input type="checkbox" id="ab-highlight-enable" ${hl.enabled ? "checked" : ""} />
-          Enable highlight
+          ${escapeHtml(t("ab.enableHighlight"))}
         </label>
         <div class="abook-listbox" id="ab-highlight-list">
           ${items}
@@ -600,14 +600,14 @@ function renderSubdialog() {
                 <select id="sub-hl-flash-times" class="form-input form-input-sm" style="width:50px;">
                   ${["--", "1", "3", "5"].map((v) => `<option value="${v}" ${String(h.flashTimes ?? "--") === v ? "selected" : ""}>${v}</option>`).join("")}
                 </select>
-                <span style="font-size:11px; color:var(--dim);">times</span>
+                <span style="font-size:11px; color:var(--dim);">${escapeHtml(t("ab.times"))}</span>
               </div>
               <div style="display:flex; align-items:center; gap:6px;">
                 <label class="options-toggle"><input type="checkbox" id="sub-hl-tip" ${h.tip ? "checked" : ""} /> ${t("ab.tipMessageColon")}</label>
                 <select id="sub-hl-tip-secs" class="form-input form-input-sm" style="width:50px;">
                   ${["1", "3", "5", "10"].map((v) => `<option value="${v}" ${String(h.tipSeconds ?? "3") === v ? "selected" : ""}>${v}</option>`).join("")}
                 </select>
-                <span style="font-size:11px; color:var(--dim);">seconds</span>
+                <span style="font-size:11px; color:var(--dim);">${escapeHtml(t("ab.seconds"))}</span>
               </div>
             </div>
 

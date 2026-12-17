@@ -1,5 +1,12 @@
-import { escapeHtml } from "./utils/ircColors.js";
+import { escapeHtml, parseIrcToHtml } from "./utils/ircColors.js";
 import { t } from "./i18n/index.js";
+import { NICK_FORMATS, NICK_FORMAT_CUSTOM_MAX, formatNick, DEFAULT_NICK_FORMAT_CUSTOM } from "./nickFormat.js";
+
+// Preview of the nickname format. Formatting codes in a custom pattern are rendered as IRC styles.
+export function nickPreviewHtml(nickFormat, nickCustom, uiStyle) {
+  const raw = `@${formatNick("Pixel", nickFormat, nickCustom, uiStyle === "modern-fluent")}`;
+  return parseIrcToHtml(raw);
+}
 
 // Own settings layout for Ferric: task groups instead of a category tree, cards,
 // switches and plain-language descriptions. Page ids stay stable for saved state and tests.
@@ -234,11 +241,27 @@ function renderLanguagePage(ctx) {
 
 function renderChatPage(ctx) {
   const p = ctx.p;
+  const nickFormat = NICK_FORMATS.includes(p.nickFormat) ? p.nickFormat : "auto";
+  const nickCustom = p.nickFormatCustom || DEFAULT_NICK_FORMAT_CUSTOM;
+  const nickFormatOptions = NICK_FORMATS.map((id) =>
+    `<option value="${id}"${nickFormat === id ? " selected" : ""}>${escapeHtml(t(`settings.nickFormat_${id}`))}</option>`
+  ).join("");
   return `
     ${card(t("settings.secPrefix"), [
       optToggle(p, "prefixOwnMessages", "opt.ownMessages"),
       optToggle(p, "prefixShowModes", "opt.showModes"),
     ].join(""))}
+    ${card(t("settings.secNickFormat"), `
+      <div class="os-form-grid">
+        <label for="opt-nickFormat">${escapeHtml(t("settings.nickFormatLabel"))}</label>
+        <select id="opt-nickFormat" class="form-input" data-opt="nickFormat">${nickFormatOptions}</select>
+      </div>
+      ${nickFormat === "custom" ? fieldBlock(t("settings.nickFormatCustomLabel"), `<input id="opt-nickFormatCustom" class="form-input os-mono" type="text" maxlength="${NICK_FORMAT_CUSTOM_MAX}" data-opt="nickFormatCustom" value="${escapeHtml(nickCustom)}" placeholder="[{nick}]" />`, { note: t("settings.nickFormatCustomHint") }) : ""}
+      <div class="os-nick-preview" aria-live="polite">
+        <span class="os-preview-nick">${nickPreviewHtml(nickFormat, nickCustom, ctx.activeUiStyle)}</span>
+        <span class="os-preview-text">${escapeHtml(t("settings.nickFormatSample"))}</span>
+      </div>
+    `)}
     ${card(t("settings.secQueries"), [
       optToggle(p, "queryWhoisOnOpen", "opt.whoisOnOpen"),
       optToggle(p, "queryAutoKeyx", "opt.dh1080KeyExchangeOnOpen"),
