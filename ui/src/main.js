@@ -43,7 +43,8 @@ import {
   setWhoisInfo
 } from "./addressBookModal.js";
 
-import { renderOptionsShell, optionsPageLabel } from "./optionsModal.js";
+import { renderOptionsShell, optionsPageLabel, nickPreviewHtml } from "./optionsModal.js";
+import { NICK_FORMATS, NICK_FORMAT_CUSTOM_MAX, DEFAULT_NICK_FORMAT, DEFAULT_NICK_FORMAT_CUSTOM, formatNick } from "./nickFormat.js";
 import { mountModern, rankLabel, rankGroup, chooseFavoriteIcon } from "./modern.js";
 import { isChannelName, isFavorite, nameHue, toggleFavorite } from "./favorites.js";
 import { avatarHtml, avatarVersion, avatarEvent, editAvatar, syncAvatars } from "./avatars.js";
@@ -1794,7 +1795,6 @@ function attachStaticHandlers() {
       notifyTyping(Boolean(val.trim()) && !val.startsWith("/"));
     });
     // IRC control codes on Ctrl+key. Ctrl+K opens the color index instead. Ctrl+R is left out: it reloads the page.
-    const CHAT_FORMAT_CODES = { KeyB: String.fromCharCode(2), KeyU: String.fromCharCode(31), KeyI: String.fromCharCode(29), KeyE: String.fromCharCode(30), KeyO: String.fromCharCode(15) };
 
     input.addEventListener("keydown", async (e) => {
       if (e.key !== "Tab") nickCompletionState = null;
@@ -3434,7 +3434,7 @@ function syncLogWindow(log, msgs, bufKey, { stick = false, full = false, anchorI
     anchorRel = oldTop - oldOffsets[a];
   }
 
-  const layoutKey = `${log.clientWidth}|${activeUiStyle}|${state.compact}|${logClockKey()}|${state.nickColors ? 1 : 0}`;
+  const layoutKey = `${log.clientWidth}|${activeUiStyle}|${state.compact}|${logClockKey()}|${state.nickColors ? 1 : 0}|${typeof appOptions !== "undefined" ? `${appOptions.nickFormat || "auto"}:${appOptions.nickFormatCustom || ""}` : ""}`;
   if (layoutKey !== logWin.layoutKey) {
     // Heights measured at another width, font or clock format do not hold.
     logWin.layoutKey = layoutKey;
@@ -4076,7 +4076,7 @@ function entityMeta(net, nick) {
 function renderMessageRow(msg, meta) {
   const nickColor = meta ? meta.nickColor : senderColor(msg.sender);
   const modePrefix = meta ? meta.modePrefix : (senderUser(msg.sender)?.prefix || "");
-  const fmtKey = typeof appOptions !== "undefined" ? `${appOptions.timestampEvents ? 1 : 0}:${appOptions.timestampFormat}:${appOptions.prefixShowModes ? 1 : 0}:${appOptions.prefixOwnMessages === false ? 0 : 1}:${appOptions.fishMarkOut ? 1 : 0}:${appOptions.fishMarkStyle || 2}` : "";
+  const fmtKey = typeof appOptions !== "undefined" ? `${appOptions.timestampEvents ? 1 : 0}:${appOptions.timestampFormat}:${appOptions.prefixShowModes ? 1 : 0}:${appOptions.prefixOwnMessages === false ? 0 : 1}:${appOptions.nickFormat || "auto"}:${appOptions.nickFormatCustom || ""}:${appOptions.fishMarkOut ? 1 : 0}:${appOptions.fishMarkStyle || 2}` : "";
   const reactKey = msg.reactions ? JSON.stringify(msg.reactions) : "";
   const activeNet = state.networks[state.active_network];
   const mMeta = entityMeta(activeNet, msg.sender);
@@ -4145,12 +4145,14 @@ function buildMessageRow(msg, nickColor, modePrefix) {
   else if (kind === "notice") lead = `<span class="msg-tag" style="color: var(--col-notice)">(${escapeHtml(t("msg.tagNotice"))})</span> ${escapeHtml(t("msg.from"))} <span class="msg-tag-who" style="color: var(--col-notice)">(${escapeHtml(msg.sender)})</span> `;
   else if (kind === "action") {
     hasNick = true;
-    lead = `<span class="msg-sender" data-nick="${escapeHtml(msg.sender)}" style="color: var(--col-action)">* ${escapeHtml(senderMeta?.display_name || msg.sender)}${table ? " </span>" : "</span> "}`;
+    const actionNick = formatNick(senderMeta?.display_name || msg.sender, appOptions.nickFormat || "auto", appOptions.nickFormatCustom || "", true);
+    lead = `<span class="msg-sender" data-nick="${escapeHtml(msg.sender)}" style="color: var(--col-action)">* ${parseIrcToHtml(actionNick)}${table ? " </span>" : "</span> "}`;
   }
   else if (kind === "chat") {
     const showModes = typeof appOptions === "undefined" || appOptions.prefixShowModes !== false;
     const prefix = showModes ? modePrefix : "";
-    const finalNickColor = isOwn ? "var(--col-own)" : (state.nickColors ? nickColor : "var(--col-normal)");
+    // Own nick follows the Address Book color rules like the nick list; with nick colors off it uses the own-message color.
+    const finalNickColor = state.nickColors ? nickColor : (isOwn ? "var(--col-own)" : "var(--col-normal)");
     // Options > IRC "Prefix own messages": off, our own lines carry no nick in front.
     const hideOwnPrefix = isOwn && appOptions.prefixOwnMessages === false;
     const chatAvatar = activeUiStyle === "modern-fluent" && !state.compact && state.showChatAvatars
@@ -4159,9 +4161,13 @@ function buildMessageRow(msg, nickColor, modePrefix) {
     if (!hideOwnPrefix) {
       const disp = senderMeta?.display_name;
       const showDisp = disp && disp.toLowerCase() !== String(msg.sender || "").toLowerCase();
-      const name = escapeHtml(prefix) + (showDisp ? `${escapeHtml(disp)}<span class="msg-display-nick">(${escapeHtml(msg.sender)})</span>` : escapeHtml(msg.sender));
+      const nickText = showDisp ? `${disp} (${msg.sender})` : msg.sender;
+      const formatted = formatNick(nickText, appOptions.nickFormat || "auto", appOptions.nickFormatCustom || "", table);
+      // The channel mode prefix stays in front of the format; the brackets wrap the nick only.
+      // Formatting codes in a custom pattern (Ctrl+K colour, Ctrl+B bold, ...) style the nick.
+      const name = `${escapeHtml(prefix)}${parseIrcToHtml(formatted)}`;
       hasNick = true;
-      lead = `${chatAvatar}<span class="msg-sender" data-nick="${escapeHtml(msg.sender)}" style="color: ${escapeHtml(finalNickColor)}">${table ? `${name} </span>` : `(${name})</span> `}`;
+      lead = `${chatAvatar}<span class="msg-sender" data-nick="${escapeHtml(msg.sender)}" style="color: ${escapeHtml(finalNickColor)}">${table ? `${name} </span>` : `${name}</span> `}`;
     } else if (chatAvatar) {
       lead = chatAvatar;
     }
@@ -4686,6 +4692,9 @@ const CHAT_COLOR_ROWS = [
   [76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87],
   [88, 89, 90, 91, 92, 93, 94, 95, 96, 97, 98],
 ];
+
+// IRC control codes on Ctrl+key for the chat input and the nickname pattern. Ctrl+K opens the color index.
+const CHAT_FORMAT_CODES = { KeyB: String.fromCharCode(2), KeyU: String.fromCharCode(31), KeyI: String.fromCharCode(29), KeyE: String.fromCharCode(30), KeyO: String.fromCharCode(15) };
 
 function closeChatColorPopup() {
   document.getElementById("chat-color-popup")?.remove();
@@ -6694,6 +6703,8 @@ const DEFAULT_APP_OPTIONS = {
   // IRC
   prefixOwnMessages: true,
   prefixShowModes: true,
+  nickFormat: DEFAULT_NICK_FORMAT,
+  nickFormatCustom: DEFAULT_NICK_FORMAT_CUSTOM,
   queryWhoisOnOpen: false,
   queryAutoKeyx: true,
   queryFocusOnOpen: true,
@@ -6855,6 +6866,8 @@ function readAppOptions() {
   }
   for (const key of IRC_SWITCHES_REMOVED) delete opts[key];
   opts.optionsVersion = 3;
+  if (!NICK_FORMATS.includes(opts.nickFormat)) opts.nickFormat = DEFAULT_NICK_FORMAT;
+  opts.nickFormatCustom = textSetting(opts.nickFormatCustom, NICK_FORMAT_CUSTOM_MAX, DEFAULT_NICK_FORMAT_CUSTOM);
   // The old default without milliseconds moves to the new one.
   if (opts.timestampFormat === "[HH:nn:ss]") opts.timestampFormat = DEFAULT_APP_OPTIONS.timestampFormat;
   if (!opts.rssUrls || opts.rssUrls.includes("tagesschau.de") || opts.rssUrls.includes("nytimes.com")) {
@@ -7685,6 +7698,32 @@ function renderOptionsModal() {
       });
     }
   });
+
+  // Nickname format: the select reshapes the card, the custom pattern updates the preview live.
+  container.querySelector("#opt-nickFormat")?.addEventListener("change", () => renderOptionsModal());
+  const nickCustomInput = container.querySelector("#opt-nickFormatCustom");
+  const nickPreview = container.querySelector(".os-preview-nick");
+  if (nickCustomInput && nickPreview) {
+    const updateNickPreview = () => {
+      nickPreview.innerHTML = nickPreviewHtml("custom", nickCustomInput.value, activeUiStyle);
+    };
+    nickCustomInput.addEventListener("input", updateNickPreview);
+    // Formatting codes in the pattern: Ctrl+K colour index, Ctrl+B/U/I/E/O for bold, underline, italic, strike and reset.
+    nickCustomInput.addEventListener("keydown", (e) => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return;
+      if (e.code === "KeyK") {
+        e.preventDefault();
+        openChatColorPopup(nickCustomInput);
+        return;
+      }
+      if (!CHAT_FORMAT_CODES[e.code]) return;
+      e.preventDefault();
+      const selected = nickCustomInput.selectionEnd - nickCustomInput.selectionStart;
+      if (nickCustomInput.value.length - selected >= NICK_FORMAT_CUSTOM_MAX) return;
+      nickCustomInput.setRangeText(CHAT_FORMAT_CODES[e.code], nickCustomInput.selectionStart, nickCustomInput.selectionEnd, "end");
+      nickCustomInput.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  }
 
   // Password visibility toggle
   const pwToggle = container.querySelector("#btn-toggle-proxy-pw");
