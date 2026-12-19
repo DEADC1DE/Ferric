@@ -191,8 +191,8 @@
 }
 
 ::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
+  width: 10px;
+  height: 10px;
 }
 
 ::-webkit-scrollbar-track {
@@ -201,6 +201,7 @@
 
 ::-webkit-scrollbar-thumb {
   background: var(--line-dark);
+  min-height: 28px;
 }
 
 /* All chat logs share the same scrollbar, including at the first overflow. */
@@ -215,11 +216,38 @@
   border-radius: 999px;
   border: 2px solid transparent;
   background-clip: padding-box;
+  min-height: 28px;
 }
 
 .messages-log::-webkit-scrollbar-thumb:hover,
 :root:is([data-style="fluent"], [data-style="modern-fluent"]) :not(.messages-log)::-webkit-scrollbar-thumb:hover {
   background: var(--muted);
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+
+/* Wider, easier-to-grab scrollbars on touchscreens and Remote GUI sessions (e.g. phone RDP). */
+@media (pointer: coarse), (hover: none) {
+  ::-webkit-scrollbar {
+    width: 16px;
+    height: 16px;
+  }
+  ::-webkit-scrollbar-thumb,
+  .messages-log::-webkit-scrollbar-thumb,
+  :root:is([data-style="fluent"], [data-style="modern-fluent"]) :not(.messages-log)::-webkit-scrollbar-thumb {
+    min-height: 44px;
+    border: 2px solid transparent;
+    background-clip: padding-box;
+  }
+}
+
+:root[data-remote-gui="on"] ::-webkit-scrollbar {
+  width: 16px;
+  height: 16px;
+}
+:root[data-remote-gui="on"] ::-webkit-scrollbar-thumb,
+:root[data-remote-gui="on"] .messages-log::-webkit-scrollbar-thumb {
+  min-height: 44px;
   border: 2px solid transparent;
   background-clip: padding-box;
 }
@@ -1172,6 +1200,7 @@ summary:focus-visible,
   overflow-anchor: none;
   scrollbar-gutter: stable;
   overscroll-behavior: contain;
+  touch-action: pan-y;
   contain: content;
   padding: 4px 8px;
   color: var(--text);
