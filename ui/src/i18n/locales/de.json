@@ -1355,6 +1355,8 @@
     "crop.rotate": "Um 90° drehen",
     "crop.reset": "Zurücksetzen",
     "crop.apply": "Anwenden",
+    "crop.tooLarge": "Bild ist zu groß (max. 10 MB).",
+    "crop.invalid": "Bild konnte nicht geladen werden (max. 8192 × 8192 px).",
     "ctx.redact": "Nachricht löschen",
     "msg.redacted": "Nachricht gelöscht",
     "msg.redactedReason": "Nachricht gelöscht ({reason})",
