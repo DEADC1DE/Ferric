@@ -1926,13 +1926,34 @@ impl AppState {
                     list_entries_mut(buffer, *list).retain(|b| seen.contains(&b.mask.to_lowercase()));
                 }
             }
-            IrcEvent::Mode { network, target, modes, params, .. } => {
+            IrcEvent::Mode { network, target, by, modes, params } => {
+                let next_id = {
+                    self.next_msg_id += 1;
+                    self.next_msg_id
+                };
                 let isupport = self.isupport_for(network);
+                let who = by.as_deref().unwrap_or("*");
+                let full_mode = if params.is_empty() {
+                    modes.clone()
+                } else {
+                    format!("{modes} {}", params.join(" "))
+                };
+                let mode_msg = ChatMessage {
+                    id: next_id,
+                    sender: "*".to_string(),
+                    text: format!("*** {who} sets mode: {full_mode}"),
+                    spans: Vec::new(),
+                    event: Some(MessageEvent::new("mode", &[("by", who), ("modes", &full_mode)])),
+                    is_notice: false,
+                    is_action: false,
+                    is_encrypted: false,
+                    is_highlight: false,
+                    from_log: false,
+                    timestamp: now_millis(),
+                    ..Default::default()
+                };
                 let net = self.ensure_network(network);
-                if let Some(buffer) = net.buffers.get_mut(&target.to_lowercase()) {
-                    if !buffer.is_channel {
-                        return;
-                    }
+                if let Some(buffer) = net.buffers.get_mut(&target.to_lowercase()).filter(|b| b.is_channel) {
                     buffer.invalidate_lists_hash();
 
                     apply_channel_modes(buffer, &isupport, modes, params);
@@ -1968,6 +1989,11 @@ impl AppState {
                                 }
                             }
                         }
+                    }
+                    buffer.push_message(mode_msg);
+                } else if !is_channel_name_with(target, isupport.chantypes.as_deref()) {
+                    if let Some(status) = net.buffers.get_mut("status") {
+                        status.push_message(mode_msg);
                     }
                 }
             }
@@ -2762,6 +2788,18 @@ mod tests {
         });
         let user = &state.networks["net"].buffers["#chan"].users["alice"];
         assert_eq!((user.prefix_modes.clone(), user.prefix), (vec!['o'], Some('@')));
+        let msg = state.networks["net"].buffers["#chan"].messages.back().unwrap();
+        assert_eq!(msg.text, "*** * sets mode: +o Alice");
+        assert_eq!(msg.event.as_ref().map(|e| e.kind.as_str()), Some("mode"));
+        state.handle_event(&IrcEvent::Mode {
+            network: "net".into(),
+            target: "Ferric".into(),
+            modes: "+i".into(),
+            params: vec![],
+            by: Some("Ferric".into()),
+        });
+        let status_msg = state.networks["net"].buffers["status"].messages.back().unwrap();
+        assert_eq!(status_msg.text, "*** Ferric sets mode: +i");
     }
 
     #[test]
