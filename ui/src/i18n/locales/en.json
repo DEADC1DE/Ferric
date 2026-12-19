@@ -581,6 +581,7 @@
     "msg.kickSelf": "You were kicked from {channel} by {by}",
     "msg.kickSelfReason": "You were kicked from {channel} by {by} ({reason})",
     "msg.nick": "{old} is now known as {new}",
+    "msg.mode": "{by} sets mode: {modes}",
     "msg.topic": "Topic set: {topic}",
     "msg.topicBy": "Topic set by {by}: {topic}",
     "msg.cmdUnsupported": "Command not supported: {verb}",
