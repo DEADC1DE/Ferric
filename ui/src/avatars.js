@@ -223,7 +223,7 @@ export function editAvatar(net, nick, invoke, refresh, canFetch) {
   el("[data-upload]").onclick = () => pickAndCropImage((dataUrl) => {
     selected = { value: dataUrl };
     update();
-  }, { parent: dialog });
+  }, { parent: dialog, onError: (msg) => { error.textContent = msg; } });
   input.oninput = () => { el("[data-load]").disabled = !canFetch || !input.value; };
   el("[data-load]").onclick = async () => {
     const value = httpsAvatar(input.value);

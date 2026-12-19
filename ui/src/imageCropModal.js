@@ -8,10 +8,25 @@ function esc(s) {
     .replace(/"/g, "&quot;");
 }
 
+export const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+export const MAX_GIF_DIRECT_BYTES = 512 * 1024;
+export const MAX_IMAGE_DIM = 8192;
+
+export function validateImageFile(file) {
+  if (!file || file.size <= 0) return "invalid";
+  if (file.size > MAX_IMAGE_BYTES) return "tooLarge";
+  return "";
+}
+
+export function validateImageDimensions(width, height) {
+  if (!width || !height || width > MAX_IMAGE_DIM || height > MAX_IMAGE_DIM) return "invalid";
+  return "";
+}
+
 /**
  * Interactive cropper modal (pan, zoom, 90° rotate) returning a 128x128 WebP data URL.
  */
-export function openImageCropModal(img, { onApply, parent } = {}) {
+export function openImageCropModal(img, { onApply, onClose, parent } = {}) {
   const VIEW_W = 320;
   const VIEW_H = 240;
   const CROP = 160;
@@ -111,7 +126,10 @@ export function openImageCropModal(img, { onApply, parent } = {}) {
     ctx.restore();
   };
 
-  const close = () => backdrop.remove();
+  const close = () => {
+    backdrop.remove();
+    onClose?.();
+  };
 
   canvas.addEventListener("pointerdown", (e) => {
     drag = { x: e.clientX, y: e.clientY, px: panX, py: panY };
@@ -176,7 +194,7 @@ export function openImageCropModal(img, { onApply, parent } = {}) {
   render();
 }
 
-export function pickAndCropImage(onDone, { parent } = {}) {
+export function pickAndCropImage(onDone, { parent, onError } = {}) {
   const input = document.createElement("input");
   input.type = "file";
   input.accept = "image/*";
@@ -188,18 +206,35 @@ export function pickAndCropImage(onDone, { parent } = {}) {
     const file = input.files?.[0];
     cleanup();
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      const rawUrl = String(reader.result || "");
-      if (file.type === "image/gif" && file.size <= 512 * 1024) {
-        onDone(rawUrl);
+    const fileError = validateImageFile(file);
+    if (fileError) {
+      onError?.(t(fileError === "tooLarge" ? "crop.tooLarge" : "crop.invalid"));
+      return;
+    }
+    if (file.type === "image/gif" && file.size <= MAX_GIF_DIRECT_BYTES) {
+      const reader = new FileReader();
+      reader.onload = () => onDone(String(reader.result || ""));
+      reader.onerror = () => onError?.(t("crop.invalid"));
+      reader.readAsDataURL(file);
+      return;
+    }
+    const objectUrl = URL.createObjectURL(file);
+    const revoke = () => URL.revokeObjectURL(objectUrl);
+    const img = new Image();
+    img.onload = () => {
+      const dimError = validateImageDimensions(img.naturalWidth || img.width, img.naturalHeight || img.height);
+      if (dimError) {
+        revoke();
+        onError?.(t("crop.invalid"));
         return;
       }
-      const img = new Image();
-      img.onload = () => openImageCropModal(img, { onApply: onDone, parent });
-      img.src = rawUrl;
+      openImageCropModal(img, { onApply: onDone, onClose: revoke, parent });
     };
-    reader.readAsDataURL(file);
+    img.onerror = () => {
+      revoke();
+      onError?.(t("crop.invalid"));
+    };
+    img.src = objectUrl;
   };
   input.click();
 }

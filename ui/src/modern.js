@@ -229,7 +229,9 @@ export function mountModern({ state, networks, activate, find, profile, connect,
     menu.style.top = `${Math.max(10, Math.min(e.clientY, window.innerHeight - rect.height - 10))}px`;
     menu.querySelector('[data-rail-ctx="set"]')?.addEventListener("click", () => {
       menu.style.display = "none";
-      pickAndCropImage((dataUrl) => saveServerIcon(netId, dataUrl));
+      pickAndCropImage((dataUrl) => saveServerIcon(netId, dataUrl), {
+        onError: (msg) => notify(netId, msg),
+      });
     });
     menu.querySelector('[data-rail-ctx="load"]')?.addEventListener("click", async () => {
       menu.style.display = "none";
@@ -438,8 +440,10 @@ export function mountModern({ state, networks, activate, find, profile, connect,
       let c = 0;
       let dm = 0;
       if (n.buffers) {
-        for (const b of Object.values(n.buffers)) {
-          if (b.left) continue;
+        for (const key in n.buffers) {
+          if (!Object.hasOwn(n.buffers, key)) continue;
+          const b = n.buffers[key];
+          if (!b || b.left) continue;
           const u = b.unread_count || 0;
           c += u;
           if (!b.is_channel && b.name.toLowerCase() !== "status") {
