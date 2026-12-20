@@ -4561,8 +4561,20 @@ async fn main() {
                         let state = state.inner().clone();
                         let handle = window.app_handle().clone();
                         tauri::async_runtime::spawn(async move {
-                            let network = state.app_state.lock().await.active_network.clone();
+                            let network = {
+                                let mut app = state.app_state.lock().await;
+                                app.set_window_focused(true);
+                                app.active_network.clone()
+                            };
                             run_lifecycle_event(&state, Some(&handle), network.as_deref(), "appactive", String::new()).await;
+                        });
+                    }
+                }
+                WindowEvent::Focused(false) => {
+                    if let Some(state) = window.try_state::<Arc<AppSharedState>>() {
+                        let state = state.inner().clone();
+                        tauri::async_runtime::spawn(async move {
+                            state.app_state.lock().await.set_window_focused(false);
                         });
                     }
                 }
@@ -4573,6 +4585,10 @@ async fn main() {
                     }
                     if minimized {
                         if let Some(state) = window.try_state::<Arc<AppSharedState>>() {
+                            let shared = state.inner().clone();
+                            tauri::async_runtime::spawn(async move {
+                                shared.app_state.lock().await.set_window_focused(false);
+                            });
                             if state.minimize_to_tray.load(Ordering::Relaxed) {
                                 let _ = window.set_skip_taskbar(true);
                                 let _ = window.hide();

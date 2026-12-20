@@ -604,6 +604,9 @@ pub struct AppState {
     /// When true, an incoming message that opens a new query leaves the active window alone.
     #[serde(skip)]
     no_focus_new_query: bool,
+    /// When true, the main window is unfocused or minimized so new queries stay unread.
+    #[serde(skip)]
+    window_unfocused: bool,
 }
 
 /// Values longer than this (in characters) are ignored.
@@ -841,6 +844,7 @@ impl AppState {
             events_counter: self.events_counter,
             last_digest_counter: self.last_digest_counter,
             no_focus_new_query: self.no_focus_new_query,
+            window_unfocused: self.window_unfocused,
         }
     }
 
@@ -952,6 +956,7 @@ impl AppState {
             events_counter: self.events_counter,
             last_digest_counter: self.last_digest_counter,
             no_focus_new_query: self.no_focus_new_query,
+            window_unfocused: self.window_unfocused,
         }
     }
 
@@ -1172,6 +1177,11 @@ impl AppState {
     /// Controls whether an incoming message that opens a new query switches into it.
     pub fn set_focus_new_query(&mut self, value: bool) {
         self.no_focus_new_query = !value;
+    }
+
+    /// Tracks whether the main window is focused and visible.
+    pub fn set_window_focused(&mut self, focused: bool) {
+        self.window_unfocused = !focused;
     }
 
     /// Repairs stale `active_buffer` values in loaded state: every network whose
@@ -1402,7 +1412,7 @@ impl AppState {
                         return;
                     }
                 }
-                let focus_new_query = !self.no_focus_new_query;
+                let focus_new_query = !self.no_focus_new_query && !self.window_unfocused;
                 // Options > IRC "show in active": CTCP and private notices go to the active window
                 // instead of status; a new query goes to the active channel instead of opening.
                 let prefs = self.irc_prefs;
@@ -3905,6 +3915,21 @@ mod query_focus_tests {
         st.active_network = Some("n2".into());
         st.handle_event(&msg("n2", "Alice", "Me", "again"));
         assert_eq!(st.networks["n2"].buffers["alice"].unread_count, 1);
+    }
+
+    #[test]
+    fn incoming_new_queries_stay_unread_when_window_is_unfocused() {
+        let mut st = AppState::default();
+        st.ensure_network("n1").nick = "Me".into();
+        st.active_network = Some("n1".into());
+        st.networks.get_mut("n1").unwrap().active_buffer = "status".into();
+        st.set_window_focused(false);
+
+        st.handle_event(&msg("n1", "Alice", "Me", "hi"));
+        st.handle_event(&msg("n1", "Bob", "Me", "yo"));
+        assert_eq!(st.networks["n1"].active_buffer, "status");
+        assert_eq!(st.networks["n1"].buffers["alice"].unread_count, 1);
+        assert_eq!(st.networks["n1"].buffers["bob"].unread_count, 1);
     }
 }
 

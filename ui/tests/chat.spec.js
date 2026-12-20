@@ -599,3 +599,26 @@ test("double-clicking a nick opens a query even after canceling Options or with 
   await page.locator('#nicklist-users .nick-item[data-nick="Pixel"] .nick-name').dblclick();
   await expect(page.locator("#topic-title")).toHaveText("Pixel");
 });
+
+test("Up/Down input history is scoped per channel and query", async ({ page }) => {
+  const input = page.locator("#chat-input");
+  await input.fill("hello demo");
+  await input.press("Enter");
+  await page.locator('#nicklist-users .nick-item[data-nick="Pixel"] .nick-name').dblclick();
+  await expect(page.locator("#topic-title")).toHaveText("Pixel");
+  await input.press("ArrowUp");
+  await expect(input).toHaveValue("");
+  await input.fill("hi pixel");
+  await input.press("Enter");
+  await input.press("ArrowUp");
+  await expect(input).toHaveValue("hi pixel");
+  await input.press("ArrowUp");
+  await expect(input).toHaveValue("hi pixel");
+  await page.locator('.channel-item[data-buf="#Demo"]').click();
+  await expect(page.locator("#topic-title")).toHaveText("#Demo");
+  await input.fill("");
+  await input.press("ArrowUp");
+  await expect(input).toHaveValue("hello demo");
+  await input.press("ArrowDown");
+  await expect(input).toHaveValue("");
+});

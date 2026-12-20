@@ -1736,6 +1736,29 @@ test("channel switches reuse the FiSH mode without fetching key material", async
   expect(commands).not.toContain("get_buffer_fish_key");
 });
 
+test("with 'switch to new query window' on, multiple new queries while unfocused stay unread and blink", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("ferric-ui-style", "modern-fluent"));
+  await setSavedOptions(page, { queryFocusOnOpen: true });
+  await openTauriUi(page);
+  const before = await page.locator("#topic-title").textContent();
+  await page.evaluate(() => {
+    document.hasFocus = () => false;
+    const { state, listeners } = window.__testTauri;
+    const emit = listeners.get("irc-event");
+    state.networks.local.buffers.alice = { name: "Alice", is_channel: false, topic: "Private", users: {}, messages: [], unread_count: 1, highlight_count: 0 };
+    state.networks.local.buffers.bob = { name: "Bob", is_channel: false, topic: "Private", users: {}, messages: [], unread_count: 1, highlight_count: 0 };
+    state.revision++;
+    emit({ event: "irc-event", id: 10, payload: { type: "Message", payload: { network: "local", target: "Tester", sender: "Alice", text: "hi", is_notice: false } } });
+    emit({ event: "irc-event", id: 11, payload: { type: "Message", payload: { network: "local", target: "Tester", sender: "Bob", text: "yo", is_notice: false } } });
+  });
+  await expect(page.locator("#topic-title")).toHaveText(before);
+  await expect(page.locator(".m-nav .m-query")).toHaveCount(2);
+  await expect(page.locator('.channel-item[data-buf="Alice"]')).toHaveClass(/is-attention/);
+  await expect(page.locator('.channel-item[data-buf="Bob"]')).toHaveClass(/is-attention/);
+  await expect(page.locator('.channel-item[data-buf="Alice"] .badge')).toHaveText("1");
+  await expect(page.locator('.channel-item[data-buf="Bob"] .badge')).toHaveText("1");
+});
+
 test("with 'switch to new query window' off, a new query blinks instead of opening", async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem("ferric-ui-style", "modern-fluent"));
   await setSavedOptions(page, { queryFocusOnOpen: false });

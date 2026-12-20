@@ -5433,7 +5433,8 @@ input[type="checkbox"] {
 }
 
 :root[data-remote-gui="on"] .channel-item.is-attention,
-:root[data-remote-gui="on"] .switchbar-tab.is-attention {
+:root[data-remote-gui="on"] .switchbar-tab.is-attention,
+:root[data-remote-gui="on"] #app .m-nav .m-query {
   color: var(--accent);
   background-color: transparent;
 }

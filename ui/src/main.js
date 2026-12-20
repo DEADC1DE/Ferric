@@ -490,8 +490,7 @@ const state = {
   // PREFIX pairs per network id from the backend: [[mode, symbol], ...].
   networkPrefix: {},
   active_network: null,
-  commandHistory: [],
-  historyIndex: -1,
+  commandHistory: new Map(),
   showConnectModal: false,
   showFishModal: false,
   showOptionsModal: false,
@@ -1191,12 +1190,26 @@ function initWorkspaceResizers() {
   setupResizer(nicklistResizer, nicklistEl, "right", NICKLIST_WIDTH_KEY, defaultNicklistWidth, MIN_NICKLIST_WIDTH);
 }
 
-// Input line history kept for the Up and Down keys.
+// Input line history kept per window (network + buffer) for the Up and Down keys.
 const MAX_COMMAND_HISTORY = 200;
-function rememberInput(text) {
-  state.commandHistory.push(text);
-  if (state.commandHistory.length > MAX_COMMAND_HISTORY) state.commandHistory.shift();
-  state.historyIndex = state.commandHistory.length;
+function activeHistoryKey() {
+  const net = state.networks[state.active_network];
+  const bufKey = net?.active_buffer ? String(net.active_buffer).toLowerCase() : "";
+  return `${state.active_network || ""}/${bufKey}`;
+}
+function getHistoryEntry(histKey) {
+  let entry = state.commandHistory.get(histKey);
+  if (!entry) {
+    entry = { items: [], index: 0 };
+    state.commandHistory.set(histKey, entry);
+  }
+  return entry;
+}
+function rememberInput(text, histKey = activeHistoryKey()) {
+  const entry = getHistoryEntry(histKey);
+  entry.items.push(text);
+  if (entry.items.length > MAX_COMMAND_HISTORY) entry.items.shift();
+  entry.index = entry.items.length;
 }
 
 // The attach functions below bind to elements and to document/window that live for the whole
@@ -1834,6 +1847,7 @@ function attachStaticHandlers() {
         const reply = pendingReply && pendingReply.network === net?.id && pendingReply.bufferKey === key
           && hasCap(net, "message-tags") ? pendingReply : null;
         if (input.readOnly) return;
+        const histKey = `${net?.id || ""}/${key ? String(key).toLowerCase() : ""}`;
         if (isTauri && buf && buf.name.toLowerCase() !== "status" && (reply || lines.length > 1)
           && lines.every(line => !line.startsWith("/"))) {
           const original = input.value;
@@ -1854,7 +1868,7 @@ function attachStaticHandlers() {
           }
           if (input.value === original) input.value = "";
           resizeChatInput(input);
-          rememberInput(original);
+          rememberInput(original, histKey);
           if (reply && pendingReply === reply) clearPendingReply();
           await syncFromBackend();
           return;
@@ -1863,22 +1877,23 @@ function attachStaticHandlers() {
         resizeChatInput(input);
         notifyTyping(false);
         for (const line of lines) {
-          rememberInput(line);
+          rememberInput(line, histKey);
           await handleUserInput(line);
         }
       } else if (e.key === "ArrowUp" || e.key === "ArrowDown") {
         // The arrow's own caret move would run after the new text is set; the caret goes to the end.
         e.preventDefault();
+        const entry = getHistoryEntry(activeHistoryKey());
         if (e.key === "ArrowUp") {
-          if (state.historyIndex > 0) {
-            state.historyIndex--;
-            input.value = state.commandHistory[state.historyIndex] || "";
+          if (entry.index > 0) {
+            entry.index--;
+            input.value = entry.items[entry.index] || "";
           }
-        } else if (state.historyIndex < state.commandHistory.length - 1) {
-          state.historyIndex++;
-          input.value = state.commandHistory[state.historyIndex] || "";
+        } else if (entry.index < entry.items.length - 1) {
+          entry.index++;
+          input.value = entry.items[entry.index] || "";
         } else {
-          state.historyIndex = state.commandHistory.length;
+          entry.index = entry.items.length;
           input.value = "";
         }
         input.setSelectionRange(input.value.length, input.value.length);
@@ -2014,7 +2029,7 @@ function signalQueryAttention() {
   return true;
 }
 
-function queueQueryFollowUp(job, hidden) {
+function queueQueryFollowUp(job, hidden, unfocused = hidden || !document.hasFocus()) {
   const id = `${job.network}/${job.key}`;
   const queued = pendingQueryFollowUps.get(id);
   let notified = Boolean(queued?.notified);
@@ -2027,6 +2042,7 @@ function queueQueryFollowUp(job, hidden) {
     key: job.key,
     sender: job.sender,
     opened: Boolean(job.opened || queued?.opened),
+    unfocused: Boolean(unfocused || queued?.unfocused),
     notified,
   });
 }
@@ -2037,6 +2053,14 @@ function runQueryFollowUps() {
   pendingQueryFollowUps.clear();
   let dirty = false;
   let notifyQuery = false;
+  let focusJob = null;
+  if (appOptions.queryFocusOnOpen !== false) {
+    for (const job of jobs) {
+      if (job.opened && !job.unfocused && state.networks[job.network]?.buffers[job.key]) {
+        focusJob = job;
+      }
+    }
+  }
   for (const job of jobs) {
     const syncedNet = state.networks[job.network];
     if (!syncedNet?.buffers[job.key]) continue;
@@ -2046,8 +2070,9 @@ function runQueryFollowUps() {
       if (appOptions.queryWhoisOnOpen && isTauri && validIrcToken(job.sender)) {
         void invoke("send_raw", { network: job.network, raw: `WHOIS ${job.sender}` }).catch((err) => console.warn("WHOIS on query failed:", err));
       }
-      // Options > IRC "switch to new query window": off, the new query only blinks like a reply.
-      if (appOptions.queryFocusOnOpen !== false) {
+      // Options > IRC "switch to new query window": only switch when the window was focused
+      // and only for the last new query in the batch; otherwise keep queries unread and blinking.
+      if (job === focusJob) {
         // activateBuffer focuses the chat input; text already typed there is kept.
         activateBuffer(job.network, job.sender);
         if (!job.notified) notifyQuery = true;
@@ -4506,6 +4531,7 @@ async function closeBuffer(network, bufferName) {
 
   delete net.buffers[key];
   state.attention.delete(`${network}/${key}`);
+  state.commandHistory.delete(`${network}/${key}`);
   if (net.active_buffer === key) {
     net.active_buffer = "status";
   }
@@ -4551,6 +4577,7 @@ async function dropNetwork(netId) {
   for (const key of Object.keys(readBaseline)) if (key.startsWith(prefix)) delete readBaseline[key];
   for (const key of [...pendingBuffers]) if (key.startsWith(prefix)) pendingBuffers.delete(key);
   for (const key of [...state.attention]) if (key.startsWith(prefix)) state.attention.delete(key);
+  for (const key of [...state.commandHistory.keys()]) if (key.startsWith(prefix)) state.commandHistory.delete(key);
   if (state.active_network === netId) {
     state.active_network = Object.keys(state.networks)[0] || null;
   }
