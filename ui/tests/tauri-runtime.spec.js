@@ -1736,6 +1736,23 @@ test("channel switches reuse the FiSH mode without fetching key material", async
   expect(commands).not.toContain("get_buffer_fish_key");
 });
 
+test("running DH1080 key exchange from the query context menu returns focus to the chat input", async ({ page }) => {
+  await openTauriUi(page);
+  await page.evaluate(() => {
+    const { state, listeners } = window.__testTauri;
+    state.networks.local.buffers.alice = { name: "Alice", is_channel: false, topic: "Private", users: {}, messages: [], unread_count: 0, highlight_count: 0 };
+    state.revision++;
+    listeners.get("irc-event")({ event: "irc-event", id: 20, payload: { type: "Topic", payload: { network: "local", channel: "#room", topic: "Loopback room" } } });
+  });
+  await page.locator('.channel-item[data-buf="Alice"]').click();
+  await expect(page.locator("#topic-title")).toHaveText("Alice");
+  await page.locator("#messages-log").click({ button: "right" });
+  await page.locator("#context-menu .context-menu-item", { hasText: "FiSH" }).hover();
+  await page.locator(".reference-flyout .context-menu-item", { hasText: "DH1080 keyXchange" }).click();
+  await expect.poll(() => page.evaluate(() => window.__testTauri.calls.some((c) => c.cmd === "start_dh1080" && c.args.nick === "Alice"))).toBe(true);
+  await expect(page.locator("#chat-input")).toBeFocused();
+});
+
 test("with 'switch to new query window' on, multiple new queries while unfocused stay unread and blink", async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem("ferric-ui-style", "modern-fluent"));
   await setSavedOptions(page, { queryFocusOnOpen: true });

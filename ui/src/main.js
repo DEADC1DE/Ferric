@@ -5462,6 +5462,14 @@ function hideContextMenu() {
   hideReferenceFlyout();
 }
 
+function focusChatInputIfFree() {
+  if (document.querySelector(".modal-overlay, dialog[open], [data-se-root]")) return;
+  const active = document.activeElement;
+  if (active && active !== document.body && active !== document.documentElement) return;
+  const input = document.getElementById("chat-input");
+  if (input && !input.disabled && !input.readOnly) input.focus();
+}
+
 const REFERENCE_POPUPS = {
   status: [
     { headingKey: "pop.server" }, { labelKey: "pop.lusers", action: "raw", command: "LUSERS" },
@@ -6159,6 +6167,7 @@ function bindReferencePopup(root, leaves, flyouts, context) {
       const item = leaves[Number(leaf.dataset.popupIndex)];
       hideContextMenu();
       if (!item.disabled) await runReferencePopupAction(item, context);
+      focusChatInputIfFree();
     });
   });
   attachPopupEntries(root, 0, { flyouts, selector: "[data-submenu]", idOf: (a) => Number(a.dataset.submenu), bindLeaves });
@@ -6201,6 +6210,7 @@ async function appendScriptMenuNodes(menu, kind, context, x, y) {
         pushStatusNotice(context.network, t("cmd.scriptError", { error }), buffer);
       }
       syncFromBackend();
+      focusChatInputIfFree();
     },
   };
   // Submenus open a flyout beside them on hover, as in the reference popups.
@@ -6494,6 +6504,7 @@ function handleContextMenu(e) {
           break;
         }
       }
+      focusChatInputIfFree();
     });
   });
 }
@@ -6571,6 +6582,7 @@ function clearFishDialog() {
 function closeFishModal() {
   clearFishDialog();
   renderModal();
+  focusChatInputIfFree();
 }
 
 // Tools > Server manager: takes the modal slot like the other dialogs.
