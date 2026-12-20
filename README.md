@@ -21,7 +21,7 @@
 
 ![Modern Fluent in dark mode with a custom title bar, favorites, two networks, a channel skyline, unread messages and a nick list grouped by IRC rank](assets/screenshots/workspace.png)
 
-**[Ferric v0.5.1](CHANGELOG.md)** adds a nickname format for chat senders, with presets, a custom pattern and IRC formatting codes (Ctrl+K colour, Ctrl+B bold and more), to the refreshed **Modern Fluent** workspace (custom title bar with `Ctrl+P` quick finder, back/forward history, favorites grid, and optional server rail under **View → Server list**) alongside full IRCv3 history, message redaction, read markers, metadata profiles, bouncer network management, global log search (`Ctrl+Shift+F`), and opt-in link/media previews. Pick a skyline for each channel or switch to compact mode. The screenshots use fictional networks, nicks and conversations.
+**[Ferric v0.5.2](CHANGELOG.md)** adds stability and usability fixes (per-window input history, unread blinking for unfocused new queries, chat input focus recovery after FiSH/menu actions, `MODE` lines in chat/status, wider touch/remote scrollbars, and validated image uploads) on top of the nickname format, refreshed **Modern Fluent** workspace (custom title bar with `Ctrl+P` quick finder, back/forward history, favorites grid, and optional server rail under **View → Server list**) alongside full IRCv3 history, message redaction, read markers, metadata profiles, bouncer network management, global log search (`Ctrl+Shift+F`), and opt-in link/media previews. Pick a skyline for each channel or switch to compact mode. The screenshots use fictional networks, nicks and conversations.
 
 ## Two networks. One ping with your name on it.
 

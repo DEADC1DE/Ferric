@@ -4,6 +4,18 @@ All notable changes to Ferric are documented in this file.
 
 ## [Unreleased]
 
+## [0.5.2] - 2026-12-20
+
+### Fixed
+- Channel and user `MODE` changes are shown in the channel window and status window.
+- Scrollbars are wider (10 px on desktop, 16 px on touchscreens and Remote GUI sessions) with larger thumbs and `touch-action: pan-y` on the chat log.
+- Image uploads validate file size (max 10 MB, direct GIF pass-through up to 512 KB) and dimensions (max 8192 × 8192 px) before reading, use object URLs with cleanup, and surface errors in the dialog or status notice.
+- Modern avoids allocating a buffer array per network on every render.
+- New incoming queries arriving while the window is unfocused or minimized (or multiple new queries in one burst) stay unread and keep blinking instead of stealing focus and clearing counts; Remote GUI keeps an accent colour on unread Modern query rows.
+- Up/Down input history is now kept separately for each channel and query window instead of globally across all buffers.
+- Context menu, FiSH (including DH1080 key exchange), and script menu actions return focus to the chat input when no modal or other field is active.
+- `Cargo.lock` matches `crates/ferric-core/Cargo.toml` (`argon2 = "0.5.1"`).
+
 ## [0.5.1] - 2026-12-17
 
 ### Added
