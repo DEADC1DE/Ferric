@@ -182,6 +182,9 @@
     fill: currentColor;
     stroke: none;
   }
+  .m-top-left > .app-update {
+    margin: 0 10px 0 7px;
+  }
   .m-top-left #btn-open-connect {
     width: 31px;
     height: 31px;

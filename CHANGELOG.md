@@ -4,6 +4,10 @@ All notable changes to Ferric are documented in this file.
 
 ## [Unreleased]
 
+### Changed
+
+- Modern styles: the update mark stands by the icons on the left instead of next to the news ticker.
+
 ## [0.6.2] - 2026-12-22
 
 ### Fixed

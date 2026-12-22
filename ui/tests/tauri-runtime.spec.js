@@ -1970,6 +1970,8 @@ for (const style of ["classic", "modern-fluent", "nachtglas"]) {
     await page.locator('[data-menu-action="check-update"]').dispatchEvent("click");
     await expect(badge).toHaveText("Update available");
     await expect(badge).toHaveAttribute("title", /9\.9\.9/);
+    // Apart from the news ticker: in the Modern styles it stands with the icons on the left.
+    if (style !== "classic") await expect(page.locator(".m-top-left > #app-update")).toBeVisible();
     await badge.click();
     await expect.poll(() => page.evaluate(() => window.__testTauri.calls.filter((c) => c.cmd === "open_external_url").map((c) => c.args.url)))
       .toEqual(["https://github.com/DEADC1DE/Ferric/releases/tag/v9.9.9"]);

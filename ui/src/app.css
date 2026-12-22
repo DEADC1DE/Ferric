@@ -500,12 +500,16 @@ summary:focus-visible,
   color: var(--dim);
 }
 .app-update {
+  flex: none;
+  align-self: center;
+  white-space: nowrap;
   border: 1px solid var(--accent);
   border-radius: 999px;
   padding: 1px 8px;
   background: transparent;
   color: var(--accent);
   font: inherit;
+  font-size: 12px;
   cursor: pointer;
 }
 .app-update[hidden] {
