@@ -198,11 +198,9 @@ export function mountTitleBar({ state, networks, activate, query, searchHistory,
   const topicHeading = document.querySelector(".topic-heading");
   const group = plug.parentElement;
   const toolbar = rss.parentElement;
-  // The version and the update mark sit by the Ferric name; Modern has no toolbar, so they join the title bar.
+  // The version and the update mark sit by the Ferric name; Modern has no toolbar, so they join the title bar on the left.
   const version = byId("app-version");
   const product = version.parentElement;
-  // Modern: the update mark stands by the icons on the left, apart from the news ticker.
-  const updateBadge = byId("app-update");
   const afterRss = rss.nextElementSibling;
   let active = null;
   let glassShown = false;
@@ -215,8 +213,9 @@ export function mountTitleBar({ state, networks, activate, query, searchHistory,
     // Modern: the news ticker runs across the title bar; the server info and the search sit in the row under it.
     if (modern) {
       sidebarToggle.before(plug);
-      sidebarToggle.after(updateBadge);
-      center.append(rss, version);
+      // The version and the update mark stand by the icons on the left, apart from the news ticker.
+      sidebarToggle.after(version);
+      center.append(rss);
       topicBar.prepend(topicHeading);
       topicActions.before(search);
     } else {
@@ -225,7 +224,6 @@ export function mountTitleBar({ state, networks, activate, query, searchHistory,
       topicBar.prepend(topicHeading);
       toolbar.insertBefore(rss, afterRss);
       product.append(version);
-      version.prepend(updateBadge);
       rss.style.marginLeft = "";
       rss.style.marginRight = "";
     }
@@ -241,14 +239,11 @@ export function mountTitleBar({ state, networks, activate, query, searchHistory,
     const left = topicHeading.getBoundingClientRect().left;
     const right = glass() ? c.right : topicActions.getBoundingClientRect().left;
     rss.style.marginLeft = `${Math.max(0, left - c.left)}px`;
-    // The version stands after the ticker and takes its width and the gap from that side.
-    const taken = version.offsetWidth + (parseFloat(getComputedStyle(center).columnGap) || 0);
-    rss.style.marginRight = `${Math.max(0, c.right - right - taken)}px`;
+    rss.style.marginRight = `${Math.max(0, c.right - right)}px`;
   };
   new ResizeObserver(syncNews).observe(topicBar);
   window.addEventListener("resize", syncNews);
   new ResizeObserver(syncNews).observe(version);
-  new ResizeObserver(syncNews).observe(updateBadge);
 
   const update = (net, buf) => {
     if (glassShown !== glass()) {
