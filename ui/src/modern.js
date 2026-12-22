@@ -44,6 +44,9 @@ const icon = (name) =>
   paths[name] +
   '"/></svg>';
 const byId = (id) => document.getElementById(id);
+const setText = (el, text) => {
+  if (el.textContent !== text) el.textContent = text;
+};
 const modern = () => document.documentElement.dataset.style === "modern-fluent";
 const action = (id) => document.querySelector('[data-menu-action="' + id + '"]')?.click();
 const button = (name, key, fn) => {
@@ -339,6 +342,21 @@ export function mountModern({ state, networks, activate, find, profile, connect,
   crumb.innerHTML = "<span></span>" + icon("chevron");
   document.querySelector(".topic-heading").prepend(crumb);
   const log = byId("messages-log");
+  // Nachtglas only (.glass-only): the channel name and topic on the pane, the user count in the server info.
+  const chatHead = document.createElement("div");
+  chatHead.id = "m-chat-head";
+  chatHead.className = "modern-only glass-only";
+  chatHead.innerHTML = '<h1></h1><span id="m-chat-topic"></span>';
+  const chatName = chatHead.firstChild;
+  log.before(chatHead);
+  const info = document.createElement("span");
+  info.id = "m-info";
+  info.className = "modern-only glass-only";
+  byId("topic-title").after(info);
+  const inputNick = document.createElement("span");
+  inputNick.id = "m-input-nick";
+  inputNick.className = "modern-only glass-only";
+  byId("chat-input").before(inputNick);
   const columns = document.createElement("div");
   columns.className = "modern-only m-columns";
   columns.innerHTML = ["modern.colTime", "modern.colNick", "modern.colMessage"]
@@ -364,6 +382,7 @@ export function mountModern({ state, networks, activate, find, profile, connect,
       refresh();
     }),
   );
+  photo.classList.add("m-photo");
   // The picture opens the same choice. The button in the topic bar is the way there by keyboard.
   art.dataset.i18nTitle = "modern.picture";
   art.title = photo.title;
@@ -389,6 +408,13 @@ export function mountModern({ state, networks, activate, find, profile, connect,
   return (nets, net, buf) => {
     titleBar.setActive(modern());
     if (!modern()) return;
+    if (document.documentElement.dataset.glass) {
+      chatHead.hidden = !buf;
+      setText(chatName, buf?.name || "");
+      const count = buf?.is_channel ? Object.keys(buf.users || {}).length : 0;
+      setText(info, count ? t("modern.userCount", { count }) : "");
+      setText(inputNick, net?.current_nick || net?.nick || "");
+    }
     titleBar.update(net, buf);
     const crumbText = net && buf && buf.name.toLowerCase() !== "status" ? networkTitle(net) : "";
     crumb.hidden = !crumbText;
@@ -422,7 +448,6 @@ export function mountModern({ state, networks, activate, find, profile, connect,
     if (toolbarSig !== lastToolbarSig) {
       lastToolbarSig = toolbarSig;
       photo.disabled = !buf || state.compact;
-      density.disabled = state.fullscreen;
       density.setAttribute("aria-pressed", String(state.compact));
       density.title = densityTitle;
       people.setAttribute("aria-pressed", String(state.showNicklist));

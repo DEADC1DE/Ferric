@@ -485,6 +485,33 @@ summary:focus-visible,
   color: var(--text);
 }
 
+.app-version {
+  display: inline-flex;
+  flex: none;
+  align-self: center;
+  align-items: center;
+  gap: 8px;
+  padding: 0 6px;
+  color: var(--dim);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.app-version > span {
+  color: var(--dim);
+}
+.app-update {
+  border: 1px solid var(--accent);
+  border-radius: 999px;
+  padding: 1px 8px;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+}
+.app-update[hidden] {
+  display: none;
+}
+
 /* Main toolbar: square icon buttons. The row wraps instead of hiding buttons. */
 .app-toolbar.main-toolbar {
   height: auto;
@@ -5996,7 +6023,7 @@ input[type="checkbox"] {
 }
 .msg-preview-btn {
   background: var(--field, rgba(128, 128, 128, 0.14));
-  color: var(--fg);
+  color: var(--text);
   border: 1px solid var(--line);
   border-radius: 4px;
   padding: 1px 7px;
@@ -6038,7 +6065,7 @@ input[type="checkbox"] {
 .msg-preview-title {
   font-size: 12px;
   font-weight: 600;
-  color: var(--fg);
+  color: var(--text);
 }
 .msg-preview-desc {
   font-size: 11px;
@@ -6051,16 +6078,25 @@ input[type="checkbox"] {
 .msg-preview-badge {
   font-size: 10px;
   font-weight: 600;
-  color: var(--fg);
+  color: var(--text);
 }
 .ircv3-modal {
   border: 1px solid var(--line);
   border-radius: 8px;
-  background: var(--bg);
-  color: var(--fg);
+  background: var(--dialog, var(--paper));
+  color: var(--text);
+  margin: auto; /* the reset above takes the dialog's own centering away */
   padding: 14px;
   max-width: 460px;
   width: 92vw;
+}
+.ircv3-modal::backdrop {
+  background: rgb(0 0 0 / 0.45);
+}
+/* Dialogs move by their title (dialogDrag.js). */
+dialog :is(h2, h3, .ircv3-head-row, .av-head) {
+  cursor: move;
+  user-select: none;
 }
 .ircv3-modal.ircv3-search-modal {
   max-width: 680px;
@@ -6095,7 +6131,7 @@ input[type="checkbox"] {
   border: 1px solid var(--line);
   border-radius: 4px;
   background: var(--field, var(--bg));
-  color: var(--fg);
+  color: var(--text);
 }
 .ircv3-color-row {
   display: flex;
@@ -6146,7 +6182,7 @@ input[type="checkbox"] {
   border: 1px solid var(--line);
   border-radius: 4px;
   background: var(--field, transparent);
-  color: var(--fg);
+  color: var(--text);
   cursor: pointer;
 }
 .ircv3-hit:hover {

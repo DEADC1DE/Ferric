@@ -110,6 +110,23 @@ export const DEFAULT_SCHEME_MODERN_LIGHT = {
   }
 };
 
+// Nachtglas keeps its glass surfaces; only its text colors differ from Modern Dark.
+const SCHEME_NACHTGLAS = {
+  name: "Nachtglas",
+  colors: {
+    ...DEFAULT_SCHEME_MODERN_DARK.colors,
+    editbox: "#f8f7f5",
+    highlight: "#f0b09a",
+    info: "#d2d4d7",
+    listbox: "#dddcda",
+    normal: "#f8f7f5",
+    own: "#f2dfa2",
+    part: "#d2d4d7",
+    topic: "#d2d4d7",
+    treebar: "#cfcecd",
+  }
+};
+
 // Only colors the app really paints are shown in the editor.
 const TOKEN_GROUPS = [
   { id: "chat", labelKey: "colors.groupChat", tokens: ["background", "normal", "own", "info", "highlight"] },
@@ -131,6 +148,7 @@ const PANEL_COLOR_KEYS = {
 };
 
 const THEME_ACCENTS = {
+  nachtglas: { dark: "#f7bda9" },
   "modern-fluent": { dark: "#fb923c", light: "#c2410c" },
   fluent: { dark: "#5cc8ff", light: "#0067c0" },
   classic: { dark: "#78c4ff", light: "#35689d" },
@@ -172,15 +190,15 @@ function normalizeHex(value) {
 }
 
 function themeAccent() {
-  const { style, theme } = document.documentElement.dataset;
-  const table = THEME_ACCENTS[style] || THEME_ACCENTS.classic;
+  const { style, theme, glass } = document.documentElement.dataset;
+  const table = THEME_ACCENTS[glass ? "nachtglas" : style] || THEME_ACCENTS.classic;
   return theme === "light" ? table.light : table.dark;
 }
 
 /** The built-in colors of a theme and style, untouched by edits to the saved schemes. */
 function themeScheme() {
-  const { theme, style } = document.documentElement.dataset;
-  const base = style === "modern-fluent"
+  const { theme, style, glass } = document.documentElement.dataset;
+  const base = glass ? SCHEME_NACHTGLAS : style === "modern-fluent"
     ? (theme === "light" ? DEFAULT_SCHEME_MODERN_LIGHT : DEFAULT_SCHEME_MODERN_DARK)
     : (theme === "light" ? DEFAULT_SCHEME_CLASSIC : DEFAULT_SCHEME_4400);
   return { name: base.name, colors: { ...base.colors, accent: themeAccent() } };

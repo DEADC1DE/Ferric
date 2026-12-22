@@ -159,6 +159,8 @@ test("changing the style moves the plug and the news line and back", async ({ pa
 });
 
 test("a click on the channel picture chooses another one", async ({ page }) => {
+  await page.evaluate(() => localStorage.setItem("ferric-compact", "off")); // normal view
+  await page.reload();
   await page.locator(".m-art-box").click();
   await page.getByRole("button", { name: "No artwork" }).click();
   await expect(page.locator(".m-art-box")).toBeHidden();

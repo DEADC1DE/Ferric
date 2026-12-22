@@ -12,6 +12,7 @@ export function nickPreviewHtml(nickFormat, nickCustom, uiStyle) {
 // switches and plain-language descriptions. Page ids stay stable for saved state and tests.
 
 const THEME_PRESETS = [
+  { id: "nachtglas", style: "nachtglas", theme: "dark", bg: "linear-gradient(135deg, #2b2730 55%, #f7bda9 55%)" },
   { id: "modern-fluent-dark", style: "modern-fluent", theme: "dark", bg: "linear-gradient(135deg, #1a1b1e 55%, #fb923c 55%)" },
   { id: "modern-fluent-light", style: "modern-fluent", theme: "light", bg: "linear-gradient(135deg, #fbfbfb 55%, #c2410c 55%)" },
   { id: "fluent-dark", style: "fluent", theme: "dark", bg: "linear-gradient(135deg, #1c1f24 55%, #0078d4 55%)" },
@@ -135,9 +136,14 @@ function renderDisplayPage(ctx) {
         <button type="button" class="btn btn-secondary" data-goto-page="display-colors">${escapeHtml(t("settings.page.display-colors.title"))}</button>
       </div>
     `)}
+    ${ctx.glass ? card(t("glass.background"), `<div class="glass-grid">${ctx.glass.previews.map(({ id, url }) => `
+      <button type="button" data-glass-background="${id}" aria-pressed="${id === ctx.glass.active}">
+        <span class="glass-preview" style="background-image: url('${escapeHtml(url)}')"></span>
+        <span>${escapeHtml(t(`glass.${id}`))}</span>
+      </button>`).join("")}</div>`) : ""}
     ${card(t("settings.secWindow"), [
       idToggle("options-follow-system", t("opt.followWindowsDarkMode"), ctx.followSystemTheme),
-      idToggle("options-dark-mode", t("opt.darkMode"), ctx.activeTheme === "dark", { disabled: ctx.followSystemTheme }),
+      idToggle("options-dark-mode", t("opt.darkMode"), Boolean(ctx.glass) || ctx.activeTheme === "dark", { disabled: Boolean(ctx.glass) || ctx.followSystemTheme }),
       idToggle("options-show-nicklist", t("opt.showNickList"), !!s.showNicklist),
       idToggle("options-show-nicklist-avatars", t("opt.showNicklistAvatars"), !!s.showNicklistAvatars),
       idToggle("options-show-chat-avatars", t("opt.showChatAvatars"), !!s.showChatAvatars),
@@ -155,7 +161,7 @@ function renderDisplayPage(ctx) {
 
 function renderThemesPage(ctx) {
   const cards = THEME_PRESETS.map((preset) => {
-    const active = ctx.activeUiStyle === preset.style && ctx.activeTheme === preset.theme;
+    const active = ctx.uiStyleName === preset.style && (ctx.glass || ctx.activeTheme === preset.theme);
     return `<button type="button" class="os-theme-card${active ? " is-active" : ""}" data-theme-style="${preset.style}" data-theme-mode="${preset.theme}">
       <span class="os-theme-preview" style="background: ${preset.bg};"></span>
       <span class="os-theme-text">

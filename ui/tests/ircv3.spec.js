@@ -271,3 +271,33 @@ test("typing indicator keeps the bottom message unclipped", async ({ page }) => 
   });
   expect(clipped).toBeLessThanOrEqual(1);
 });
+
+for (const style of ["classic", "fluent", "modern-fluent", "nachtglas"]) {
+  test(`${style}: the IRCv3 dialogs are solid, centered and can be moved by their title`, async ({ page }) => {
+    await page.addInitScript((style) => localStorage.setItem("ferric-ui-style", style), style);
+    await openIrcv3MockUi(page);
+    await page.locator('[data-menu-action="open-bouncer"]').evaluate((el) => el.click());
+    const dialog = page.locator("dialog.ircv3-modal");
+    await expect(dialog).toBeVisible();
+    const paint = await dialog.evaluate((el) => {
+      const s = getComputedStyle(el);
+      return { color: s.backgroundColor, image: s.backgroundImage };
+    });
+    // Either an opaque color or the glass pictures, never see-through.
+    expect(paint.image !== "none" || /^rgb\(/.test(paint.color)).toBe(true);
+
+    const view = page.viewportSize();
+    const before = await dialog.boundingBox();
+    expect(Math.abs(before.x + before.width / 2 - view.width / 2)).toBeLessThanOrEqual(2);
+    expect(Math.abs(before.y + before.height / 2 - view.height / 2)).toBeLessThanOrEqual(2);
+
+    const title = await dialog.locator(".ircv3-title").boundingBox();
+    await page.mouse.move(title.x + 20, title.y + title.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(title.x + 120, title.y + title.height / 2 + 60, { steps: 4 });
+    await page.mouse.up();
+    const after = await dialog.boundingBox();
+    expect(Math.round(after.x - before.x)).toBe(100);
+    expect(Math.round(after.y - before.y)).toBe(60);
+  });
+}

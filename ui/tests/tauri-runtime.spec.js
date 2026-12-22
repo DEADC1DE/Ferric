@@ -1427,6 +1427,7 @@ test("IRCv3 avatar sharing is opt-in and external images never load automaticall
 });
 
 test("Discord monograms, local crop upload, and nicklist/chat avatar toggles work", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("ferric-compact", "off")); // normal view
   await openTauriUi(page);
   const testerAvatar = page.locator('.nick-item[data-nick="Tester"] img.f-avatar');
   await expect(testerAvatar).toHaveAttribute("src", /^data:image\/svg\+xml.*TE/);
@@ -1462,6 +1463,7 @@ test("Discord monograms, local crop upload, and nicklist/chat avatar toggles wor
 });
 
 test("avatar bursts wait for visibility and preserve chat and nick selection", async ({page}) => {
+  await page.addInitScript(() => localStorage.setItem("ferric-compact", "off")); // normal view
   await page.addInitScript(() => localStorage.setItem("ferric-chat-avatars", "on"));
   await openTauriUi(page, {history: 2000});
   const alice = page.locator('.nick-item[data-nick="Alice"]');
@@ -1932,3 +1934,44 @@ test("Check for updates reports the answer in the chat window", async ({ page })
   await check.dispatchEvent("click");
   await expect(page.locator(".messages-log")).toContainText("The update check failed.");
 });
+
+test("Nachtglas: the window buttons are the Modern ones, and away nicks say so", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("ferric-ui-style", "nachtglas"));
+  await openTauriUi(page);
+  const buttons = page.locator(".m-window .m-button");
+  await expect(buttons).toHaveCount(3);
+  await expect(buttons.nth(2)).toHaveAttribute("title", "Close");
+  for (const i of [0, 1, 2]) await expect(buttons.nth(i).locator(".m-icon")).toBeVisible();
+  await buttons.nth(2).hover();
+  await expect(buttons.nth(2)).toHaveCSS("background-color", "rgb(196, 43, 28)");
+
+  await page.evaluate(() => {
+    const { state, listeners } = window.__testTauri;
+    state.networks.local.buffers["#room"].users.alice.away = "Lunch";
+    state.revision++;
+    listeners.get("irc-event")({
+      event: "irc-event",
+      id: 9,
+      payload: { type: "Join", payload: { network: "local", channel: "#room", nick: "Alice", host: null, address: null } },
+    });
+  });
+  await expect(page.locator('.nick-item[data-nick="Alice"] .nick-away')).toHaveText("away");
+});
+
+for (const style of ["classic", "modern-fluent", "nachtglas"]) {
+  test(`${style}: the version shows in the header and a newer release is marked there`, async ({ page }) => {
+    await page.addInitScript((style) => localStorage.setItem("ferric-ui-style", style), style);
+    await openTauriUi(page);
+    await expect(page.locator(".app-version")).toContainText(/v\d+\.\d+\.\d+/);
+    await expect(page.locator(".app-version")).toBeVisible();
+    const badge = page.locator(".app-update");
+    await expect(badge).toBeHidden();
+    await page.evaluate(() => { window.__testTauri.store.updateOffer = { version: "9.9.9", url: "https://github.com/DEADC1DE/Ferric/releases/tag/v9.9.9" }; });
+    await page.locator('[data-menu-action="check-update"]').dispatchEvent("click");
+    await expect(badge).toHaveText("Update available");
+    await expect(badge).toHaveAttribute("title", /9\.9\.9/);
+    await badge.click();
+    await expect.poll(() => page.evaluate(() => window.__testTauri.calls.filter((c) => c.cmd === "open_external_url").map((c) => c.args.url)))
+      .toEqual(["https://github.com/DEADC1DE/Ferric/releases/tag/v9.9.9"]);
+  });
+}

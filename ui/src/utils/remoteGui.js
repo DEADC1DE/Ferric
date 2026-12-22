@@ -18,7 +18,7 @@ export function effectiveRssMode(requestedMode, optimizeRemoteGui) {
 }
 
 export function resolveUiStylePreference(saved) {
-  if (saved === "modern-fluent" || saved === "fluent" || saved === "classic") {
+  if (saved === "nachtglas" || saved === "modern-fluent" || saved === "fluent" || saved === "classic") {
     return saved;
   }
   return "modern-fluent";

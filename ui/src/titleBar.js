@@ -78,24 +78,32 @@ export function mountTitleBar({ state, networks, activate, query, searchHistory,
     hits = [];
     hitsEl.hidden = true;
   };
+  // Nachtglas heads each kind of hit and marks the typed part.
+  const glass = () => Boolean(document.documentElement.dataset.glass);
+  const markTyped = (label) => {
+    const typed = input.value.trim().replace(/^#/, "");
+    const pos = typed ? label.toLowerCase().indexOf(typed.toLowerCase()) : -1;
+    if (pos < 0) return escapeHtml(label);
+    return `${escapeHtml(label.slice(0, pos))}<mark>${escapeHtml(label.slice(pos, pos + typed.length))}</mark>${escapeHtml(label.slice(pos + typed.length))}`;
+  };
   const drawHits = () => {
     hitsEl.hidden = !hits.length;
     hitsEl.innerHTML = hits.map((hit, i) =>
-      `<button type="button" data-hit="${i}" class="${i === selected ? "is-selected" : ""}"><span>${escapeHtml(hit.label)}</span><small>${escapeHtml(hit.hint)}</small></button>`).join("");
+      `${glass() && hit.kind !== hits[i - 1]?.kind ? `<h2>${escapeHtml(t(hit.kind))}</h2>` : ""}<button type="button" data-hit="${i}" class="${i === selected ? "is-selected" : ""}"><span>${glass() && hit.hint ? markTyped(hit.label) : escapeHtml(hit.label)}</span><small>${escapeHtml(hit.hint)}</small></button>`).join("");
   };
   const findHits = () => {
     const raw = input.value.trim();
     const text = raw.toLowerCase();
     if (!text) return [];
     const found = [];
-    const add = (label, hint, run) => {
+    const add = (label, hint, run, kind) => {
       const plain = label.toLowerCase().replace(/^#/, "");
       const pos = plain.indexOf(text.replace(/^#/, ""));
-      if (pos >= 0) found.push({ label, hint, run, rank: pos ? 1 : 0 });
+      if (pos >= 0) found.push({ label, hint, run, kind, rank: pos ? 1 : 0 });
     };
     for (const net of networks()) {
       for (const buf of Object.values(net.buffers || {})) {
-        if (!buf.left && buf.name.toLowerCase() !== "status") add(buf.name, networkTitle(net), () => activate(net.id, buf.name));
+        if (!buf.left && buf.name.toLowerCase() !== "status") add(buf.name, networkTitle(net), () => activate(net.id, buf.name), "modern.channels");
       }
     }
     // Nicks from every channel of every connected network, once per network.
@@ -107,13 +115,18 @@ export function mountTitleBar({ state, networks, activate, query, searchHistory,
           const key = user.nick.toLowerCase();
           if (key === own || seen.has(key) || net.buffers[key]) continue;
           seen.add(key);
-          add(user.nick, `${buf.name} · ${networkTitle(net)}`, () => query(net.id, user.nick));
+          add(user.nick, `${buf.name} · ${networkTitle(net)}`, () => query(net.id, user.nick), "modern.nicks");
         }
       }
     }
     found.sort((a, b) => a.rank - b.rank);
     found.length = Math.min(found.length, MAX_HITS);
-    if (isTauri) found.push({ label: t("modern.searchHistory", { text: raw }), hint: "", run: () => searchHistory(raw) });
+    // One heading per kind: the best hit of all decides which kind comes first.
+    if (glass() && found.length) {
+      const first = found[0].kind;
+      found.sort((a, b) => Number(b.kind === first) - Number(a.kind === first));
+    }
+    if (isTauri) found.push({ label: t("modern.searchHistory", { text: raw }), hint: "", kind: "modern.history", run: () => searchHistory(raw) });
     return found;
   };
   const runHit = (i) => {
@@ -159,14 +172,21 @@ export function mountTitleBar({ state, networks, activate, query, searchHistory,
   center.className = "modern-only m-center";
   center.setAttribute("data-tauri-drag-region", "");
   center.append(search);
-  top.append(left, panel, center);
+  // Nachtglas only: address book and options stand between the ticker and the window buttons.
+  const tools = document.createElement("div");
+  tools.className = "modern-only glass-only m-top-tools";
+  tools.append(
+    button("btn-open-abook", "tb.abook", () => action("open-abook")),
+    button("btn-open-options", "tb.options", () => action("open-options")),
+  );
+  top.append(left, panel, center, tools);
   if (isTauri) {
     const controls = document.createElement("div");
     controls.className = "modern-only m-window";
     controls.append(
       button("minimize", "modern.minimize", () => appWindow((w) => w.minimize())),
       button("maximize", "modern.maximize", () => appWindow((w) => w.toggleMaximize())),
-      button("close", "find.close", () => appWindow((w) => w.close())),
+      button("close", "settings.close", () => appWindow((w) => w.close())),
     );
     top.append(controls);
   }
@@ -178,17 +198,22 @@ export function mountTitleBar({ state, networks, activate, query, searchHistory,
   const topicHeading = document.querySelector(".topic-heading");
   const group = plug.parentElement;
   const toolbar = rss.parentElement;
+  // The version and the update mark sit by the Ferric name; Modern has no toolbar, so they join the title bar.
+  const version = byId("app-version");
+  const product = version.parentElement;
   const afterRss = rss.nextElementSibling;
   let active = null;
+  let glassShown = false;
   const setActive = (modern) => {
     if (active === modern) return;
     const first = active === null;
     active = modern;
+    glassShown = false;
     openPanel(!modern);
     // Modern: the news ticker runs across the title bar; the server info and the search sit in the row under it.
     if (modern) {
       sidebarToggle.before(plug);
-      center.append(rss);
+      center.append(rss, version);
       topicBar.prepend(topicHeading);
       topicActions.before(search);
     } else {
@@ -196,6 +221,7 @@ export function mountTitleBar({ state, networks, activate, query, searchHistory,
       center.append(search);
       topicBar.prepend(topicHeading);
       toolbar.insertBefore(rss, afterRss);
+      product.append(version);
       rss.style.marginLeft = "";
       rss.style.marginRight = "";
     }
@@ -209,14 +235,24 @@ export function mountTitleBar({ state, networks, activate, query, searchHistory,
     if (!active || rss.parentElement !== center) return;
     const c = center.getBoundingClientRect();
     const left = topicHeading.getBoundingClientRect().left;
-    const right = topicActions.getBoundingClientRect().left;
+    const right = glass() ? c.right : topicActions.getBoundingClientRect().left;
     rss.style.marginLeft = `${Math.max(0, left - c.left)}px`;
-    rss.style.marginRight = `${Math.max(0, c.right - right)}px`;
+    // The version stands after the ticker and takes its width and the gap from that side.
+    const taken = version.offsetWidth + (parseFloat(getComputedStyle(center).columnGap) || 0);
+    rss.style.marginRight = `${Math.max(0, c.right - right - taken)}px`;
   };
   new ResizeObserver(syncNews).observe(topicBar);
   window.addEventListener("resize", syncNews);
+  new ResizeObserver(syncNews).observe(version);
 
   const update = (net, buf) => {
+    if (glassShown !== glass()) {
+      glassShown = glass();
+      // Glass puts the search at the far right end of its row.
+      if (glassShown) topicActions.after(search);
+      else topicActions.before(search);
+      syncNews();
+    }
     const here = net && buf ? { net: net.id, buf: buf.name.toLowerCase() } : null;
     if (here && (visited[at]?.net !== here.net || visited[at]?.buf !== here.buf)) {
       visited.splice(at + 1, visited.length, here);

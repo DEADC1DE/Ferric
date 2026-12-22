@@ -947,7 +947,7 @@
     background-color: var(--col-background, var(--paper));
   }
   .msg-row {
-    padding: 4px 8px 4px calc(8px + var(--m-time) + var(--m-nick));
+    padding: 1px 8px 1px calc(8px + var(--m-time) + var(--m-nick));
     border-radius: 5px;
     color: var(--col-normal, var(--text));
   }
@@ -1210,11 +1210,7 @@
     .m-nav .m-query {
       padding-block: 1px;
     }
-    .msg-row {
-      padding-block: 1px;
-    }
-    .m-rank,
-    .m-columns {
+    .m-rank {
       display: none;
     }
     .tree-children {

@@ -1,0 +1,484 @@
+/* Nachtglas: a skin on the Modern layout. The glass is a picture blurred beforehand and laid exactly over
+   the sharp one (both fixed to the window), so nothing is blurred while the app runs. */
+:root:not([data-glass]) .glass-only {
+  display: none !important;
+}
+
+:root[data-glass][data-style][data-theme] {
+  --sans: "IBM Plex Sans", "Segoe UI Variable Text", "Segoe UI", "Inter", "Noto Sans", system-ui, sans-serif;
+  --chrome: #1b1a20;
+  --chrome-light: #2a2830;
+  --sidebar: #1b1a20;
+  --paper: #1e1d23;
+  --field: rgb(255 255 255 / 0.08);
+  --menu-bg: #26242c;
+  --dialog: #232129;
+  --dialog-title: transparent;
+  --line: rgb(255 255 255 / 0.14);
+  --line-dark: rgb(255 255 255 / 0.18);
+  --hover: rgb(255 255 255 / 0.08);
+  --text: #f8f7f5;
+  --muted: #d2d4d7;
+  --dim: #d2d4d7;
+  --m-ink: #2a1511;
+  --m-online: #f7bda9;
+  --m-selected: rgb(247 189 169 / 0.2);
+  --m-raised: rgb(255 255 255 / 0.13);
+  --m-nick: 120px;
+  --glass-edge: linear-gradient(135deg, rgb(255 255 255 / 0.55), rgb(255 255 255 / 0.16) 26%, rgb(255 255 255 / 0.06) 62%, rgb(255 255 255 / 0.34));
+  /* Keeps the pictures at night: laid over the sharp one, and the panes are tinted to match. */
+  --shade: rgb(6 7 11 / 0.45);
+  --glass-pick: linear-gradient(rgb(247 189 169 / 0.26), rgb(247 189 169 / 0.14));
+}
+
+:root[data-glass] #app {
+  background:
+    linear-gradient(var(--shade) 0 0),
+    var(--chrome) var(--glass-sharp) center / cover no-repeat fixed;
+
+  /* A pane, from the outside in: a light 1px edge, 4px of the sharp picture slightly enlarged and
+     shifted (refraction), then the blurred picture with a dark tint. */
+  .chat-container::before,
+  #m-search,
+  .m-hits,
+  #m-panel,
+  .menu-popover,
+  .context-menu,
+  .reference-flyout {
+    padding: 4px;
+    border: 1px solid transparent;
+    border-radius: 14px;
+    background:
+      linear-gradient(rgb(10 12 18 / var(--tint, 0.66)) 0 0) content-box,
+      var(--glass-blur) center / cover no-repeat fixed content-box,
+      linear-gradient(var(--shade) 0 0) padding-box,
+      var(--glass-sharp) calc(50% - 10px) calc(50% - 10px) / max(105vw, 168vh) auto no-repeat fixed padding-box,
+      var(--glass-edge) border-box;
+    box-shadow: 0 6px 18px rgb(0 0 0 / 0.3);
+  }
+
+  /* Dialogs have their own inner spacing, so their glass goes up to the edge. */
+  .modal-card,
+  .fish-modal-card,
+  .m-picker {
+    border: 1px solid transparent;
+    border-radius: 14px;
+    background:
+      linear-gradient(rgb(10 12 18 / 0.72) 0 0) padding-box,
+      var(--glass-blur) center / cover no-repeat fixed padding-box,
+      var(--glass-edge) border-box;
+  }
+
+  /* Top row: menu, news ticker, address book, options, window buttons */
+  .m-top {
+    grid-template-columns: max-content minmax(0, 1fr) max-content max-content;
+    flex-basis: 48px;
+    background: linear-gradient(rgb(255 255 255 / 0.05), rgb(255 255 255 / 0.015));
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.2), inset 0 -1px 0 rgb(255 255 255 / 0.08);
+  }
+  .m-top-left {
+    align-items: center;
+  }
+  .m-top-left .m-button:not(#m-logo),
+  .m-top-left #btn-open-connect {
+    width: 28px;
+    height: 28px;
+    padding: 5px;
+  }
+  .m-center > .toolbar-rss {
+    border: 0;
+    background: none;
+  }
+  .rss-ticker-item {
+    color: #e2e1df;
+  }
+  .rss-source {
+    color: var(--accent);
+    font-size: 12.5px;
+    text-transform: none;
+  }
+  .m-top-tools {
+    display: flex;
+    gap: 2px;
+    padding: 0 6px 0 12px;
+  }
+
+  /* Second row: server info on the left, search at the right end, above the nick list too */
+  --people: calc(min(var(--nicklist-width), 30vw) + 1px);
+  &.hide-nicklist {
+    --people: 10px;
+  }
+  .workspace {
+    padding: 0;
+  }
+  &.hide-nicklist .workspace {
+    padding-right: 10px;
+  }
+  #nicklist-resizer {
+    background: none;
+  }
+  .topic-bar {
+    height: 50px;
+    min-height: 50px;
+    margin: 0 calc(-13px - var(--people)) 0 -13px;
+    padding: 0 10px 0 20px;
+  }
+  .topic-heading {
+    padding: 0;
+    background: none;
+  }
+  .topic-heading .m-crumb {
+    padding-left: 0;
+    color: var(--text);
+    font-weight: 600;
+  }
+  .topic-heading .m-crumb .m-icon,
+  .topic-heading .topic-text {
+    display: none;
+  }
+  .active-title {
+    padding: 0 0 0 10px;
+    color: var(--muted);
+    font-weight: 400;
+  }
+  .m-crumb[hidden] + .active-title {
+    padding-left: 0;
+  }
+  #m-info {
+    overflow: hidden;
+    color: var(--muted);
+    font: 14px var(--sans);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  #m-info:not(:empty)::before {
+    content: "·";
+    margin: 0 6px;
+  }
+  .topic-actions .m-button[aria-pressed="true"] {
+    background: none;
+    box-shadow: none;
+  }
+  .m-photo {
+    display: none;
+  }
+  #m-search {
+    --tint: 0.62;
+    flex: 0 1 334px;
+    height: 38px;
+    margin-left: 6px;
+    border-radius: 11px;
+  }
+  #m-search input,
+  #m-search input:focus {
+    height: 28px;
+    border: 0;
+    background: none;
+    font-size: 14px;
+  }
+  #m-search:focus-within {
+    outline: 1px solid var(--accent);
+    outline-offset: 1px;
+  }
+  .m-hits {
+    top: 42px;
+    left: -1px;
+    right: -1px;
+  }
+  .m-hits h2 {
+    margin: 0;
+    padding: 7px 10px 4px;
+    color: var(--muted);
+    font: 500 13px var(--sans);
+  }
+  .m-hits button {
+    border-radius: 8px;
+    font-size: 14px;
+  }
+  .m-hits mark {
+    background: none;
+    color: var(--accent);
+    font-weight: 600;
+  }
+  :is(.m-hits button:hover, .m-hits .is-selected, .context-menu-item:hover:not(.is-disabled), .menu-popover button:hover:not(:disabled)) {
+    background: var(--glass-pick);
+  }
+
+  /* Scrollers on glass get their own layer. Without it every scroll step repaints the pictures behind
+     them: measured 82% of a core instead of 20%. */
+  .messages-log,
+  .nav-section,
+  .nicklist-users {
+    will-change: transform;
+  }
+
+  /* The chat pane. It stands behind the content, so scrolling the log never repaints it. */
+  .chat-container {
+    z-index: 1;
+    isolation: isolate;
+    padding: 0 13px 23px;
+    border: 0;
+    border-radius: 0;
+    overflow: visible;
+  }
+  .chat-container::before {
+    --tint: 0.62;
+    content: "";
+    position: absolute;
+    z-index: -1;
+    inset: 50px 0 10px;
+    background:
+      linear-gradient(rgb(255 255 255 / 0.06), transparent 60px) content-box,
+      linear-gradient(rgb(10 12 18 / var(--tint)) 0 0) content-box,
+      var(--glass-blur) center / cover no-repeat fixed content-box,
+      linear-gradient(var(--shade) 0 0) padding-box,
+      var(--glass-sharp) calc(50% - 10px) calc(50% - 10px) / max(105vw, 168vh) auto no-repeat fixed padding-box,
+      var(--glass-edge) border-box;
+  }
+  #m-chat-head {
+    display: flex;
+    flex: none;
+    align-items: baseline;
+    gap: 12px;
+    margin-top: 5px;
+    padding: 13px 12px 9px;
+    overflow: hidden;
+    white-space: nowrap;
+  }
+  #m-chat-head[hidden] {
+    display: none;
+  }
+  #m-chat-head h1 {
+    flex: none;
+    margin: 0;
+    font: 600 21px/1.2 var(--sans);
+  }
+  #m-chat-topic {
+    min-width: 0;
+    overflow: hidden;
+    color: var(--muted);
+    font: 14px var(--sans);
+    text-overflow: ellipsis;
+  }
+  .log-find {
+    top: 62px;
+  }
+  .m-columns {
+    height: 26px;
+    margin: 0;
+    padding: 0 12px;
+  }
+  .m-columns span:nth-child(2),
+  .msg-sender {
+    padding-right: 16px;
+    text-align: right;
+  }
+  .messages-log {
+    padding: 4px 0 6px;
+  }
+  .msg-row {
+    padding: 1px 12px 1px calc(12px + var(--m-time) + var(--m-nick));
+    border-radius: 8px;
+  }
+  .msg-row.highlight {
+    background: rgb(240 176 154 / 0.13);
+    box-shadow: inset 0 0 0 1px rgb(240 176 154 / 0.22);
+  }
+  .msg-unread-divider {
+    margin: 0;
+    padding: 7px 12px;
+    color: var(--accent);
+    font-size: 13px;
+    font-weight: 500;
+    letter-spacing: 0;
+    text-transform: none;
+  }
+  .msg-unread-divider::before,
+  .msg-unread-divider::after {
+    background: var(--accent);
+    opacity: 0.35;
+  }
+  &.no-log-columns .msg-row {
+    padding-left: 12px;
+  }
+  &.no-log-columns .msg-sender {
+    padding-right: 0;
+    text-align: left;
+  }
+  .input-area {
+    padding: 0;
+  }
+  .input-row {
+    align-items: center;
+    min-height: 46px;
+    padding: 0 5px 0 15px;
+    border: 1px solid rgb(255 255 255 / 0.16);
+    border-top-color: rgb(255 255 255 / 0.45);
+    border-radius: 10px;
+    box-shadow: none;
+  }
+  .input-row:focus-within {
+    border-color: rgb(247 189 169 / 0.6);
+    box-shadow: none;
+  }
+  #m-input-nick {
+    flex: none;
+    max-width: 140px;
+    overflow: hidden;
+    color: #f2dfa2;
+    font: 600 14px var(--sans);
+    text-overflow: ellipsis;
+  }
+  #m-send {
+    width: 34px;
+    height: 34px;
+    border-radius: 7px;
+    background: linear-gradient(#f9c9b7, #e59f88);
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.6);
+    color: var(--m-ink);
+  }
+
+  /* The lists stand on the picture itself */
+  .sidebar,
+  .nicklist {
+    border: 0;
+    border-radius: 0;
+  }
+  .nicklist {
+    padding-top: 50px;
+  }
+  .m-art-box,
+  .app-status,
+  .m-foot {
+    display: none;
+  }
+  .nav-section,
+  .nicklist-users {
+    padding: 2px 10px 12px;
+  }
+  .m-nav,
+  .m-favorites {
+    margin-inline: 10px;
+  }
+  .m-nav {
+    margin-top: 8px;
+  }
+  .context-menu {
+    min-width: 222px;
+  }
+  .context-menu-header,
+  .context-menu-item {
+    padding: 6px 12px;
+    font-size: 14px;
+  }
+  .context-menu-item {
+    gap: 6px;
+    border-radius: 8px;
+  }
+  .context-menu-separator {
+    margin: 5px 10px;
+  }
+  .tree-net + .tree-net {
+    border-top: 0;
+  }
+  .network-header .network-name {
+    color: var(--muted);
+    font-weight: 500;
+  }
+  .channel-item {
+    padding: 0 10px;
+    border: 0;
+    border-radius: 8px;
+    font: var(--font-tree, 14px var(--sans));
+  }
+  .channel-item.active,
+  .network-header.is-status-active {
+    border: 0;
+    border-radius: 8px;
+    background: linear-gradient(rgb(240 176 154 / 0.24), rgb(240 176 154 / 0.13));
+    box-shadow: inset 0 0 0 1px rgb(240 176 154 / 0.32), inset 0 1px 0 rgb(255 255 255 / 0.14);
+    font-weight: 600;
+  }
+  .nicklist-header {
+    display: none;
+  }
+  .m-rank {
+    padding: 14px 8px 5px;
+    font: 500 13px var(--sans);
+  }
+  .nick-item {
+    font: var(--font-nicklist, 500 14px var(--sans));
+  }
+  .nick-item.is-away {
+    opacity: 0.75;
+  }
+  .nick-away {
+    flex: none;
+    margin-left: auto;
+    padding-left: 6px;
+    color: var(--muted);
+    font-size: 13px;
+    font-weight: 400;
+  }
+
+  &.compact {
+    #m-chat-head {
+      padding-block: 6px 4px;
+    }
+  }
+}
+
+/* These dialogs hang on the page itself, outside #app. */
+:root[data-glass][data-style] :is(.ircv3-modal, .avatar-dialog, .m-picker) {
+  border: 1px solid transparent;
+  border-radius: 14px;
+  background:
+    linear-gradient(rgb(10 12 18 / 0.72) 0 0) padding-box,
+    var(--glass-blur) center / cover no-repeat fixed padding-box,
+    var(--glass-edge) border-box;
+  color: var(--text);
+}
+
+/* A saved color scheme changes the text colors; the surfaces stay glass. */
+:root[data-glass][data-style][data-theme] #app :is(.chat-container, .messages-log, .history-load-bar, .sidebar, .nicklist) {
+  background: none;
+}
+:root[data-glass][data-style][data-theme] #app .input-row {
+  background: linear-gradient(rgb(255 255 255 / 0.15), rgb(255 255 255 / 0.08));
+}
+
+/* Options > Display > Background */
+.glass-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  padding: 6px;
+}
+.glass-grid button {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.glass-preview {
+  height: 74px;
+  border-radius: 9px;
+  background: center / cover;
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.25);
+}
+.glass-grid button[aria-pressed="true"] .glass-preview {
+  box-shadow: 0 0 0 2px var(--accent), 0 0 0 4px rgb(0 0 0 / 0.5);
+}
+.glass-grid button:focus-visible {
+  outline: none;
+}
+.glass-grid button:focus-visible .glass-preview {
+  outline: 2px solid var(--text);
+  outline-offset: 4px;
+}

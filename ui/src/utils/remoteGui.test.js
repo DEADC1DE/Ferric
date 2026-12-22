@@ -39,6 +39,7 @@ test("resolveUiStylePreference defaults to modern-fluent and preserves saved flu
   assert.equal(resolveUiStylePreference(""), "modern-fluent");
   assert.equal(resolveUiStylePreference("unknown"), "modern-fluent");
   assert.equal(resolveUiStylePreference("modern-fluent"), "modern-fluent");
+  assert.equal(resolveUiStylePreference("nachtglas"), "nachtglas");
   assert.equal(resolveUiStylePreference("fluent"), "fluent");
   assert.equal(resolveUiStylePreference("classic"), "classic");
 });

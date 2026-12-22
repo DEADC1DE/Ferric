@@ -45,7 +45,9 @@ import {
 
 import { renderOptionsShell, optionsPageLabel, nickPreviewHtml } from "./optionsModal.js";
 import { NICK_FORMATS, NICK_FORMAT_CUSTOM_MAX, DEFAULT_NICK_FORMAT, DEFAULT_NICK_FORMAT_CUSTOM, formatNick } from "./nickFormat.js";
+import { initDialogDrag } from "./dialogDrag.js";
 import { mountModern, rankLabel, rankGroup, chooseFavoriteIcon } from "./modern.js";
+import { GLASS_STYLE, applyGlass, glassPreviews, readGlassBackground, saveGlassBackground } from "./nachtglas.js";
 import { isChannelName, isFavorite, nameHue, toggleFavorite } from "./favorites.js";
 import { avatarHtml, avatarVersion, avatarEvent, editAvatar, syncAvatars } from "./avatars.js";
 import {
@@ -427,14 +429,29 @@ function systemThemeName() {
 }
 
 let activeTheme = followSystemTheme ? systemThemeName() : readThemePreference();
-document.documentElement.dataset.theme = activeTheme;
+// Nachtglas is Modern with another skin: every layout check below keeps asking for "modern-fluent".
+let glassActive = false;
+let activeUiStyle;
+showUiStyle(readUiStylePreference());
 
-let activeUiStyle = readUiStylePreference();
-document.documentElement.dataset.style = activeUiStyle;
+function showUiStyle(style) {
+  glassActive = style === GLASS_STYLE;
+  activeUiStyle = glassActive ? "modern-fluent" : style;
+  document.documentElement.dataset.style = activeUiStyle;
+  applyGlass(glassActive);
+  showTheme();
+}
+
+// Nachtglas is always dark; the saved light or dark choice stays for the other styles.
+function showTheme() {
+  document.documentElement.dataset.theme = glassActive ? "dark" : activeTheme;
+}
+
+const uiStyleName = () => (glassActive ? GLASS_STYLE : activeUiStyle);
 
 function applyTheme(theme, persist = true) {
   activeTheme = theme === "dark" ? "dark" : "light";
-  document.documentElement.dataset.theme = activeTheme;
+  showTheme();
   if (persist) {
     try {
       localStorage.setItem(THEME_STORAGE_KEY, activeTheme);
@@ -446,11 +463,10 @@ function applyTheme(theme, persist = true) {
 
 function applyUiStyle(style, persist = true) {
   const pinLog = isLogAtBottom();
-  activeUiStyle = (style === "classic" || style === "fluent" || style === "modern-fluent") ? style : "modern-fluent";
-  document.documentElement.dataset.style = activeUiStyle;
+  showUiStyle(resolveUiStylePreference(style));
   if (persist) {
     try {
-      localStorage.setItem(UI_STYLE_STORAGE_KEY, activeUiStyle);
+      localStorage.setItem(UI_STYLE_STORAGE_KEY, uiStyleName());
     } catch { }
   }
   applyWorkspaceWidths();
@@ -464,8 +480,8 @@ function applyUiStyle(style, persist = true) {
 function syncDarkModeCheckbox() {
   const box = document.getElementById("options-dark-mode");
   if (!box) return;
-  box.checked = activeTheme === "dark";
-  box.disabled = followSystemTheme;
+  box.checked = glassActive || activeTheme === "dark";
+  box.disabled = glassActive || followSystemTheme;
 }
 
 function onSystemThemeChange() {
@@ -513,7 +529,7 @@ const state = {
   showTreebar: readViewFlag("showTreebar", true),
   // Modern hides the server strip until it is switched on; the other styles keep showing it.
   showServerList: readViewFlag("showServerList", activeUiStyle !== "modern-fluent"),
-  compact: readViewFlag("compact", false),
+  compact: readViewFlag("compact", true),
   // Window state is not persisted: the window always starts normal.
   fullscreen: false,
   onTop: false,
@@ -716,7 +732,7 @@ function mountAppShell() {
         </div>
       </div>
       <span class="toolbar-divider" aria-hidden="true"></span>
-      <span class="toolbar-product"><span>Ferric</span></span>
+      <span class="toolbar-product"><span>Ferric</span><span class="app-version" id="app-version"><button type="button" class="app-update" id="app-update" data-i18n="upd.badge" hidden></button><span>v${__APP_VERSION__}</span></span></span>
     </div>
 
     </div>
@@ -878,8 +894,12 @@ function mountAppShell() {
   initWorkspaceResizers();
   initContextMenu();
   rssManager.init();
+  initDialogDrag();
+  document.getElementById("app-update")?.addEventListener("click", () => {
+    if (updateOffer) void invoke("open_external_url", { url: updateOffer.url });
+  });
   // Double-clicking the topic bar opens Channel Central for the active channel.
-  document.querySelector(".topic-heading")?.addEventListener("dblclick", openChannelCentralForActive);
+  document.querySelectorAll(".topic-heading, #m-chat-head").forEach((el) => el.addEventListener("dblclick", openChannelCentralForActive));
   // The empty part of the chat (the log itself, not a message row) does the same.
   // A click in the chat puts the cursor in the message box, unless the click ends a text selection.
   const messagesLog = document.getElementById("messages-log");
@@ -1084,18 +1104,23 @@ const DEFAULT_SIDEBAR_WIDTH = 176;
 const DEFAULT_NICKLIST_WIDTH = 148;
 const MODERN_SIDEBAR_WIDTH = 218;
 const MODERN_NICKLIST_WIDTH = 200;
+const GLASS_SIDEBAR_WIDTH = 220;
+const GLASS_NICKLIST_WIDTH = 178;
 const MIN_SIDEBAR_WIDTH = 100;
 const MIN_NICKLIST_WIDTH = 80;
 
 function defaultSidebarWidth() {
+  if (glassActive) return GLASS_SIDEBAR_WIDTH;
   return activeUiStyle === "modern-fluent" ? MODERN_SIDEBAR_WIDTH : DEFAULT_SIDEBAR_WIDTH;
 }
 
 function defaultNicklistWidth() {
+  if (glassActive) return GLASS_NICKLIST_WIDTH;
   return activeUiStyle === "modern-fluent" ? MODERN_NICKLIST_WIDTH : DEFAULT_NICKLIST_WIDTH;
 }
 
 function widthKey(key) {
+  if (glassActive) return key + "-nachtglas";
   return activeUiStyle === "modern-fluent" ? key + "-modern" : key;
 }
 
@@ -1660,7 +1685,7 @@ function attachStaticHandlers() {
         case "set-normal":
         case "set-compact": {
           const wantCompact = item.dataset.menuAction === "set-compact";
-          if (state.compact !== wantCompact && !(wantCompact && state.fullscreen)) {
+          if (state.compact !== wantCompact) {
             state.compact = wantCompact;
             clearRowCaches();
             saveViewFlag("compact");
@@ -1681,7 +1706,7 @@ function attachStaticHandlers() {
           openOptionsModal("themes");
           break;
         case "toggle-fullscreen":
-          if (!state.compact) void setWindowFlag("set_fullscreen", "fullscreen");
+          void setWindowFlag("set_fullscreen", "fullscreen");
           break;
         case "toggle-ontop":
           void setWindowFlag("set_always_on_top", "onTop");
@@ -1955,14 +1980,13 @@ function syncViewMenu() {
   for (const [action, checked] of Object.entries(checks)) {
     document.querySelector(`[data-menu-action="${action}"]`)?.setAttribute("aria-checked", String(checked));
   }
-  // Full Screen and Compact disable each other. The window items need the Tauri backend.
+  // The window items need the Tauri backend.
   const disabled = {
     // The server list is the icon strip of the Modern style.
     "toggle-serverlist": activeUiStyle !== "modern-fluent",
     // Modern keeps the menus behind its logo.
     "toggle-menubar": activeUiStyle === "modern-fluent",
-    "toggle-fullscreen": state.compact || !isTauri,
-    "set-compact": state.fullscreen,
+    "toggle-fullscreen": !isTauri,
     "avatar": !state.networks[state.active_network],
     "toggle-ontop": !isTauri,
   };
@@ -2485,6 +2509,20 @@ async function loadBufferHistory(networkId, key) {
 function loadActiveHistory() {
   const net = state.networks[state.active_network];
   if (net?.active_buffer) void loadBufferHistory(state.active_network, net.active_buffer);
+}
+
+const isUnread = (networkId, buf) =>
+  Boolean(buf.unread_count || buf.highlight_count || state.attention.has(`${networkId}/${buf.name.toLowerCase()}`));
+
+// The counts start again from here, as they do for a window that was opened.
+function markBufferRead(networkId, key) {
+  const buf = state.networks[networkId]?.buffers[key];
+  if (!buf) return;
+  buf.unread_count = 0;
+  buf.highlight_count = 0;
+  readBaseline[`${networkId}/${key}`] = { u: buf._rawUnread || 0, h: buf._rawHighlight || 0 };
+  state.attention.delete(`${networkId}/${key}`);
+  renderSoon();
 }
 
 // /clear: empties the window here and in the backend. Opening a window loads its scrollback from
@@ -3028,6 +3066,7 @@ function render({ pinLog = false } = {}) {
     if (rendered.topic !== rawTopic) {
       rendered.topic = rawTopic;
       topicText.innerHTML = parseIrcToHtml(rawTopic);
+      document.getElementById("m-chat-topic").innerHTML = topicText.innerHTML;
     }
   }
 
@@ -3382,6 +3421,7 @@ const LOG_MIN_OVERSCAN_PX = 300;
 let logPinJob = 0;
 const logWin = {
   key: null,        // "network/buffer" the rows belong to
+  follow: true,     // the view shows the newest line; a resize keeps it there
   sigs: [],         // rowSig of every message, in order
   offsets: null,    // tops of every message, from logWindow.buildOffsets
   lo: 0,
@@ -3625,6 +3665,7 @@ function syncLogWindow(log, msgs, bufKey, { stick = false, full = false, anchorI
     const nextTop = newIdx >= 0 ? offsets[newIdx] + anchorRel : Math.min(oldTop, offsets[n]);
     if (Math.abs(nextTop - log.scrollTop) >= 0.5) log.scrollTop = nextTop;
   }
+  logWin.follow = stick || isLogAtBottom(log);
   logPhaseMs.tail = performance.now() - tTail0;
 }
 
@@ -3634,6 +3675,7 @@ function onLogScroll() {
   const log = document.getElementById("messages-log");
   const buf = logActiveBuffer();
   if (!log || !buf || !logWin.offsets || logBufferKey(buf) !== logWin.key) return;
+  logWin.follow = isLogAtBottom(log);
   const n = logWin.offsets.length - 1;
   const top = log.scrollTop;
   const viewport = log.clientHeight;
@@ -3661,8 +3703,10 @@ function observeLogOnce(log) {
     lastH = box.height;
     const buf = logActiveBuffer();
     if (!buf || logBufferKey(buf) !== logWin.key) return;
+    const stick = logWin.follow;
     const t0 = performance.now();
-    syncLogWindow(log, buf.messages, logWin.key);
+    syncLogWindow(log, buf.messages, logWin.key, { stick });
+    if (stick) keepLogPinned(log);
     const ms = performance.now() - t0;
     frontendPerf.logResizes++;
     const worst = frontendPerf.slowestLogResize;
@@ -3814,6 +3858,7 @@ function logClockKey() {
 
 // Returns true when the caller should scroll the log to the bottom (after all other writes).
 const entryReadMarker = new Map();
+const IRC_CODES = /\x03(\d{1,2}(,\d{1,2})?)?|[\x00-\x1f]/g;
 
 function updateHistoryLoadBar(net, activeBuf) {
   const bar = document.getElementById("history-load-bar");
@@ -3964,7 +4009,10 @@ function renderMessageRowList(list) {
       senderMetaMap.set(sender, meta);
     }
     const row = renderMessageRow(msg, meta);
-    return firstUnread ? `<div class="msg-unread-divider"><span>${escapeHtml(t("ws.unreadDivider"))}</span></div>${row}` : row;
+    if (!firstUnread) return row;
+    const clock = glassActive ? formatClock(msg.timestamp).replace(IRC_CODES, "") : "";
+    const label = clock ? t("modern.newSince", { time: clock }) : t("ws.unreadDivider");
+    return `<div class="msg-unread-divider"><span>${escapeHtml(label)}</span></div>${row}`;
   });
 }
 
@@ -4366,7 +4414,7 @@ function updateNicklist(activeBuf) {
       ? `<span class="nick-status-hint">${escapeHtml(meta.status)}</span>` : "";
     return `${heading}
       <div class="nick-item${user.away ? " is-away" : ""}" style="color: ${escapeHtml(color)}" data-net="${escapeHtml(state.active_network || "")}" data-nick="${escapeHtml(user.nick)}" title="${escapeHtml(tipParts.join(" · "))}">
-        ${activeUiStyle === "modern-fluent" && state.showNicklistAvatars ? avatarHtml(activeNet, user.nick) : ""}<span class="nick-prefix">${escapeHtml(user.prefix || "")}</span><span class="nick-name">${escapeHtml(label)}</span>${statusHint}
+        ${activeUiStyle === "modern-fluent" && state.showNicklistAvatars ? avatarHtml(activeNet, user.nick) : ""}<span class="nick-prefix">${escapeHtml(user.prefix || "")}</span><span class="nick-name">${escapeHtml(label)}</span>${statusHint}${glassActive && user.away ? `<span class="nick-away">${escapeHtml(t("modern.away"))}</span>` : ""}
       </div>
     `;
   }).join("");
@@ -5691,6 +5739,16 @@ function reportUpdate(text) {
   else window.alert(text);
 }
 
+// A newer release stays marked in the header; a click opens its download.
+let updateOffer = null;
+function showUpdate(offer) {
+  updateOffer = offer;
+  const badge = document.getElementById("app-update");
+  if (!badge) return;
+  badge.hidden = false;
+  badge.title = t("upd.available", { version: offer.version });
+}
+
 // Asks GitHub for a newer release. A quiet check says nothing when this build is current.
 async function checkForUpdate(interactive) {
   if (!isTauri) {
@@ -5704,9 +5762,8 @@ async function checkForUpdate(interactive) {
       if (interactive) reportUpdate(t("upd.none"));
       return;
     }
-    if (window.confirm(t("upd.available", { version: offer.version }))) {
-      await invoke("open_external_url", { url: offer.url });
-    }
+    showUpdate(offer);
+    if (interactive) reportUpdate(`${t("upd.badge")}: ${offer.version}`);
   } catch (err) {
     if (interactive) reportUpdate(t("upd.failed"));
     else console.warn("update check:", err);
@@ -6300,6 +6357,9 @@ function handleContextMenu(e) {
       <div class="context-menu-item" data-action="copy" data-text="${escapeHtml(bufName)}">
         ${t("ctx.copyName")}
       </div>
+      ${glassActive && isOpen && isUnread(netId, openBuf) ? `<div class="context-menu-item" data-action="mark-read" data-net="${escapeHtml(netId)}" data-buf="${escapeHtml(bufName)}">
+        ${t("ctx.markRead")}
+      </div>` : ""}
       ${isOpen ? `<div class="context-menu-item" data-action="clear" data-net="${escapeHtml(netId)}" data-buf="${escapeHtml(bufName)}">
         ${t("ctx.clearBuffer")}
       </div>
@@ -6413,6 +6473,10 @@ function handleContextMenu(e) {
         case "favorite": {
           toggleFavorite(item.dataset.net, item.dataset.target);
           renderSoon();
+          break;
+        }
+        case "mark-read": {
+          markBufferRead(item.dataset.net, item.dataset.buf.toLowerCase());
           break;
         }
         case "favorite-icon": {
@@ -7541,7 +7605,8 @@ function snapshotOptionsLive() {
   optionsLiveSnapshot = {
     followSystemTheme,
     theme: activeTheme,
-    style: activeUiStyle,
+    style: uiStyleName(),
+    glassBackground: readGlassBackground(),
     language: getLanguageChoice(),
     showNicklist: state.showNicklist,
     showNicklistAvatars: state.showNicklistAvatars,
@@ -7591,6 +7656,7 @@ function restoreOptionsLive() {
   selectedDropRules = saved.selectedDropRules;
   state.showOptionsModal = false;
   optionsSubdialog = null;
+  saveGlassBackground(saved.glassBackground);
   applyUiStyle(saved.style);
   applyTheme(saved.followSystemTheme ? systemThemeName() : saved.theme);
   if (getLanguageChoice() !== saved.language) setLanguage(saved.language);
@@ -7638,6 +7704,8 @@ function renderOptionsModal() {
     followSystemTheme,
     activeUiStyle,
     activeTheme,
+    uiStyleName: uiStyleName(),
+    glass: glassActive ? { active: readGlassBackground(), previews: glassPreviews() } : null,
     activeSchemeName: getActiveSchemeName(),
     rssStatus: rssManager.statusText || "",
     isTauri,
@@ -7778,6 +7846,11 @@ function renderOptionsModal() {
     btn.addEventListener("click", () => {
       const style = btn.dataset.themeStyle;
       const mode = btn.dataset.themeMode;
+      if (style === GLASS_STYLE) {
+        applyUiStyle(style);
+        renderOptionsModal();
+        return;
+      }
       if (followSystemTheme) {
         followSystemTheme = false;
         try { localStorage.setItem(FOLLOW_SYSTEM_THEME_STORAGE_KEY, "off"); } catch { }
@@ -7785,6 +7858,14 @@ function renderOptionsModal() {
       applyUiStyle(style);
       applyTheme(mode);
       renderOptionsModal();
+    });
+  });
+  container.querySelectorAll("[data-glass-background]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      saveGlassBackground(btn.dataset.glassBackground);
+      applyGlass(true);
+      renderOptionsModal();
+      document.querySelector(`[data-glass-background="${btn.dataset.glassBackground}"]`)?.focus();
     });
   });
   // The language applies at once: setLanguage redraws the whole interface, this dialog included.
@@ -8633,11 +8714,16 @@ async function initTauri() {
         if (appOptions.connectOnStartup) await loadConnectdWithProxy();
         await syncFromBackend();
         loadActiveHistory();
-        void checkForUpdate(false);
       } catch (err) {
         console.warn("Auto load_connectd error:", err);
         pushStatusNotice(state.active_network, translateBackend(err));
       }
+      // Ferric often runs for days. With an IRC proxy nothing is fetched around it unasked.
+      const quietUpdateCheck = () => {
+        if (!proxySettings.enabled) void checkForUpdate(false);
+      };
+      quietUpdateCheck();
+      setInterval(quietUpdateCheck, 6 * 60 * 60 * 1000);
     } catch (e) {
       console.warn("Tauri API init failed:", e);
     }

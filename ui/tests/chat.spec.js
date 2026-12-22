@@ -74,7 +74,7 @@ test("the settings dialog uses its own groups, shortcuts and saves switches with
 
   await dialog.locator('.os-card [data-goto-page="themes"]').click();
   await expect(dialog.locator(".os-page-title")).toHaveText("Themes");
-  await expect(dialog.locator(".os-theme-card")).toHaveCount(6);
+  await expect(dialog.locator(".os-theme-card")).toHaveCount(7);
 
   await dialog.locator('.os-nav [data-page="irc-options"]').click();
   const typing = dialog.locator('[data-opt="sendTypingNotifications"]');
@@ -290,6 +290,8 @@ async function showServerList(page) {
 }
 
 test("Modern workspace switches networks, channels, artwork and density", async ({ page }) => {
+  await page.evaluate(() => localStorage.setItem("ferric-compact", "off")); // normal view
+  await page.reload();
   await showServerList(page);
   const title = page.locator("#topic-title");
   const rail = page.locator("#m-rail .m-network");
