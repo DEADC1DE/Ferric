@@ -4600,7 +4600,7 @@ async function closeBuffer(network, bufferName) {
 // Close on a network: QUIT, drop the backend client and state, then remove it from the tree.
 async function closeNetwork(netId) {
   if (!netId || !state.networks[netId]) return;
-  if (!window.confirm(t("net.confirmClose", { id: netId }))) return;
+  if (!await window.confirm(t("net.confirmClose", { id: netId }))) return;
   if (!(await dropNetwork(netId))) return;
   await syncFromBackend();
 }
@@ -7888,7 +7888,7 @@ function renderOptionsModal() {
   });
   document.getElementById("options-language-remove")?.addEventListener("click", async () => {
     const code = getLanguage();
-    if (!window.confirm(t("opt.languageRemoveConfirm", { name: getAvailableLanguages().find((l) => l.code === code)?.name || code }))) return;
+    if (!await window.confirm(t("opt.languageRemoveConfirm", { name: getAvailableLanguages().find((l) => l.code === code)?.name || code }))) return;
     try {
       await invoke("remove_language_file", { code });
       unregisterLocale(code);
@@ -8085,12 +8085,12 @@ async function importBlowIni() {
     const summary = t("fishm.importSummary", report)
       + (report.unreadable ? `
 ${t("fishm.importUnreadable", { count: report.unreadable })}` : "");
-    if (!window.confirm(`${summary}\n\n${t("fishm.importQuestion")}`)) return;
+    if (!await window.confirm(`${summary}\n\n${t("fishm.importQuestion")}`)) return;
     const overwrite = report.different > 0
-      && window.confirm(t("fishm.importOverwrite", { count: report.different }));
+      && await window.confirm(t("fishm.importOverwrite", { count: report.different }));
     let done = await invoke("import_blow_ini", { path, apply: true, overwrite, remove: false });
     const allStored = (overwrite || done.different === 0) && !done.unreadable;
-    if (allStored && window.confirm(t("fishm.importDelete", { path: done.path }))) {
+    if (allStored && await window.confirm(t("fishm.importDelete", { path: done.path }))) {
       done = await invoke("import_blow_ini", { path, apply: true, overwrite, remove: true });
     }
     await refreshFishDialog();

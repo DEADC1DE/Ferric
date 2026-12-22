@@ -268,7 +268,7 @@ async function submitForm() {
 async function onAction(action, index) {
   if (action === "reload") return reload();
   if (action === "forget") {
-    if (!window.confirm(t("sm.forgetConfirm"))) return;
+    if (!await window.confirm(t("sm.forgetConfirm"))) return;
     try {
       await call("forget_server_master");
       await reload();
@@ -323,7 +323,7 @@ async function onAction(action, index) {
     return;
   }
   if (action === "delete") {
-    if (!window.confirm(t("sm.confirmDelete", { server: `${row.host}:${row.port}`, file: view.file }))) return;
+    if (!await window.confirm(t("sm.confirmDelete", { server: `${row.host}:${row.port}`, file: view.file }))) return;
     const remaining = orderedRows().filter((item) => item.index !== i);
     view.form = null;
     await persistServerChanges({

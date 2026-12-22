@@ -742,7 +742,7 @@ function bindDomEvents(container) {
           window.alert(t("sd.selectFirst"));
           return;
         }
-        if (!window.confirm(confirmMsg)) return; // cancelled
+        if (!await window.confirm(confirmMsg)) return; // cancelled
       }
 
       collectDraftsFromDOM();

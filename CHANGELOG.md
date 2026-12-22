@@ -6,6 +6,7 @@ All notable changes to Ferric are documented in this file.
 
 ### Fixed
 
+- Confirmation questions did not wait: deleting a server or a color scheme, forgetting the master password, the `blow.ini` import, closing a network and Kill or G-line ran at once, without the question ever showing.
 - Switching to a channel from a favourite or the search scrolls the channel list to it, so it is visible and marked.
 
 ## [0.6.1] - 2026-12-22

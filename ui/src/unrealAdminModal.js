@@ -246,7 +246,7 @@ export function renderUnrealAdmin() {
 
   modalEl.querySelectorAll("[data-ua-kill]").forEach((btn) => {
     btn.addEventListener("click", async () => {
-      if (!window.confirm(t("ua.confirmKill", { nick: btn.dataset.uaKill }))) return;
+      if (!await window.confirm(t("ua.confirmKill", { nick: btn.dataset.uaKill }))) return;
       try {
         await runRpc("user.kill", { nick: btn.dataset.uaKill, reason: "Killed via UnrealIRCd Admin" });
         await refreshTab();
@@ -262,7 +262,7 @@ export function renderUnrealAdmin() {
       const target = btn.dataset.uaGline;
       if (!target) return;
       const mask = target.includes("@") ? target : `*@${target}`;
-      if (!window.confirm(t("ua.confirmGline", { mask }))) return;
+      if (!await window.confirm(t("ua.confirmGline", { mask }))) return;
       try {
         await runRpc("server_ban.add", { name: mask, type: "gline", reason: "Banned via UnrealIRCd Admin", duration_string: "1d" });
         await refreshTab();

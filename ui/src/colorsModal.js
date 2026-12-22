@@ -659,11 +659,11 @@ function attachModalEvents(container) {
     renderColorsModal();
   });
 
-  container.querySelector("#btn-color-scheme-add")?.addEventListener("click", () => {
+  container.querySelector("#btn-color-scheme-add")?.addEventListener("click", async () => {
     const name = window.prompt(t("colors.newName"), nextSchemeName());
     if (!name || !name.trim()) return;
     const clean = name.trim();
-    if (colorSchemes[clean] && !window.confirm(t("colors.confirmReplace", { name: clean }))) return;
+    if (colorSchemes[clean] && !await window.confirm(t("colors.confirmReplace", { name: clean }))) return;
     if (autoCreatedScheme && autoCreatedScheme !== clean) {
       delete colorSchemes[autoCreatedScheme];
       autoCreatedScheme = null;
@@ -676,9 +676,9 @@ function attachModalEvents(container) {
     renderColorsModal();
   });
 
-  container.querySelector("#btn-color-scheme-delete")?.addEventListener("click", () => {
+  container.querySelector("#btn-color-scheme-delete")?.addEventListener("click", async () => {
     if (!activeSchemeName || Object.keys(colorSchemes).length <= 1) return;
-    if (!window.confirm(t("colors.confirmDelete", { name: activeSchemeName }))) return;
+    if (!await window.confirm(t("colors.confirmDelete", { name: activeSchemeName }))) return;
     if (autoCreatedScheme === activeSchemeName) autoCreatedScheme = null;
     delete colorSchemes[activeSchemeName];
     activeSchemeName = "";
