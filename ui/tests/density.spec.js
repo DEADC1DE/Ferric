@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./app.js";
 
 // Distance from one chat line to the next, minus the text's own line height: the gap the eye sees.
 const rows = (page) => page.evaluate(() => {

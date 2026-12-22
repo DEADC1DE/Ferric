@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./app.js";
 
 const root = (page) => page.locator("html");
 

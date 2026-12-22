@@ -3711,6 +3711,10 @@ async fn finish_exit(state: Arc<AppSharedState>, app_handle: tauri::AppHandle) {
         run_lifecycle_event(&state, Some(&app_handle), None, "exit", String::new()),
     )
     .await;
+    let _ = with_store(&state, |s| {
+        keep_side_files(&state.paths, s);
+        Ok(())
+    });
     app_handle.exit(0);
 }
 
@@ -4468,6 +4472,8 @@ async fn main() {
             let script_dir = paths.script_dir();
             let scripts = ScriptStore::new(script_dir.clone());
             let mut runtime = Runtime::new();
+            let store = open_server_store(&paths)?;
+            keep_side_files(&paths, &store);
             for name in read_loaded_list(&script_dir) {
                 if !is_python_script(&name) {
                     let _ = load_aliases(&scripts, &mut runtime, &name);
@@ -4488,7 +4494,7 @@ async fn main() {
                 python_runtime,
                 script_budgets: std::sync::Mutex::new(HashMap::new()),
                 reconnect: std::sync::Mutex::new(HashMap::new()),
-                server_store: std::sync::Mutex::new(open_server_store(&paths)?),
+                server_store: std::sync::Mutex::new(store),
                 paths,
                 scripts_dirty: AtomicBool::new(false),
                 exiting: AtomicBool::new(false),
@@ -4633,6 +4639,8 @@ async fn main() {
             save_server_list,
             server_store_status,
             unlock_server_store,
+            load_ui_state,
+            save_ui_state,
             forget_login_unlock,
             set_server_master_password,
             forget_server_master,
@@ -4699,6 +4707,25 @@ struct ServerListView {
 /// The database next to where connectd.mrc was; a connectd.mrc found there is imported once.
 fn open_server_store(paths: &AppConfigPaths) -> Result<ServerStore, String> {
     ServerStore::open(&paths.connectd_mrc.with_file_name("ferric.db")).map_err(|e| e.to_string())
+}
+
+/// The settings and address book of the interface, as kept in `ferric.db`.
+#[tauri::command]
+async fn load_ui_state(state: State<'_, Arc<AppSharedState>>) -> Result<BTreeMap<String, String>, String> {
+    with_store(&state, |s| s.ui_state())
+}
+
+#[tauri::command]
+async fn save_ui_state(set: BTreeMap<String, String>, remove: Vec<String>, state: State<'_, Arc<AppSharedState>>) -> Result<(), String> {
+    with_store(&state, |s| s.save_ui_state(&set, &remove))
+}
+
+/// Keeps the pinned certificates and the autoload list in `ferric.db` too, and writes them back
+/// where a copied database has them and the folder does not. Run at start, before they are read,
+/// and at exit. The files stay the ones in use, so a database error only costs the copy.
+fn keep_side_files(paths: &AppConfigPaths, store: &ServerStore) {
+    let _ = store.keep_file(&tls_pins_path(paths));
+    let _ = store.keep_file(&paths.script_dir().join(LOADED_SCRIPTS_FILE));
 }
 
 /// Runs `f` on the store. A locked store answers with an error that starts with `LOCKED`.

@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./app.js";
 
 const grid = (page) => page.locator(".m-fav-grid [data-fav]");
 

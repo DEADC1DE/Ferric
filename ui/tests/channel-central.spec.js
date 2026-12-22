@@ -1,4 +1,4 @@
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./app.js";
 
 async function openDialog(page, overrides = {}) {
   await page.goto("/");

@@ -9,7 +9,7 @@
 //! A `connectd.mrc` found next to the database is imported once and then deleted, together with
 //! the old order file, so the passwords do not stay on disk in plain text.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -78,7 +78,8 @@ impl ServerStore {
                 username TEXT NOT NULL, realname TEXT NOT NULL, name TEXT NOT NULL DEFAULT '',
                 enabled INTEGER NOT NULL DEFAULT 1);
              CREATE TABLE IF NOT EXISTS fish_keys (
-                section TEXT PRIMARY KEY COLLATE NOCASE, key BLOB NOT NULL, date TEXT NOT NULL);",
+                section TEXT PRIMARY KEY COLLATE NOCASE, key BLOB NOT NULL, date TEXT NOT NULL);
+             CREATE TABLE IF NOT EXISTS ui_state (key TEXT PRIMARY KEY, value TEXT NOT NULL);",
         )?;
         let mut store = ServerStore { conn, key: None };
         #[cfg(any(windows, target_os = "linux"))]
@@ -105,6 +106,45 @@ impl ServerStore {
 
     fn set_meta(&self, key: &str, value: &[u8]) -> R<()> {
         self.conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?1, ?2)", params![key, value])?;
+        Ok(())
+    }
+
+    /// The interface settings and the address book, one row per setting. They are stored as they
+    /// are, so they are there before the master password is given. No password belongs here.
+    pub fn ui_state(&self) -> R<BTreeMap<String, String>> {
+        let mut rows = self.conn.prepare("SELECT key, value FROM ui_state")?;
+        let pairs = rows.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(pairs.collect::<Result<_, _>>()?)
+    }
+
+    /// Stores changed settings and drops removed ones, all or nothing.
+    pub fn save_ui_state(&mut self, set: &BTreeMap<String, String>, remove: &[String]) -> R<()> {
+        let tx = self.conn.transaction()?;
+        for key in remove {
+            tx.execute("DELETE FROM ui_state WHERE key = ?1", [key])?;
+        }
+        for (key, value) in set {
+            tx.execute("INSERT OR REPLACE INTO ui_state (key, value) VALUES (?1, ?2)", params![key, value])?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Keeps a copy of a small text file of the Scripts folder, so that it travels with the
+    /// database. A file that is there wins and updates the copy; a missing one is written back.
+    pub fn keep_file(&self, path: &Path) -> R<()> {
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else { return Ok(()) };
+        let key = format!("file:{name}");
+        match std::fs::read(path) {
+            Ok(bytes) => self.set_meta(&key, &bytes)?,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                if let Some(bytes) = self.meta(&key)? {
+                    // Writing it back can fail on a read-only folder; the next start tries again.
+                    let _ = std::fs::write(path, bytes);
+                }
+            }
+            Err(_) => {}
+        }
         Ok(())
     }
 
@@ -602,6 +642,32 @@ fn decrypt(key: &[u8; 32], data: &[u8]) -> Result<Vec<u8>, ()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_copied_database_brings_the_settings_and_the_small_files_along() {
+        let old = temp_dir("ui-old");
+        let new = temp_dir("ui-new");
+        let pins = "host:1\tab12\n";
+        fs::write(old.join("ferric-tls-pins.txt"), pins).unwrap();
+        {
+            let mut s = ServerStore::open(&old.join("ferric.db")).unwrap();
+            let set = BTreeMap::from([("ferric-theme".to_string(), "dark".to_string()), ("ferric-gone".to_string(), "1".to_string())]);
+            s.save_ui_state(&set, &[]).unwrap();
+            s.save_ui_state(&BTreeMap::new(), &["ferric-gone".to_string()]).unwrap();
+            s.keep_file(&old.join("ferric-tls-pins.txt")).unwrap();
+        }
+        fs::copy(old.join("ferric.db"), new.join("ferric.db")).unwrap();
+        let s = ServerStore::open(&new.join("ferric.db")).unwrap();
+        assert_eq!(s.ui_state().unwrap(), BTreeMap::from([("ferric-theme".to_string(), "dark".to_string())]));
+        s.keep_file(&new.join("ferric-tls-pins.txt")).unwrap();
+        assert_eq!(fs::read_to_string(new.join("ferric-tls-pins.txt")).unwrap(), pins);
+        // A file that is there wins over the copy, so deleting a line in it stays deleted.
+        fs::write(new.join("ferric-tls-pins.txt"), "").unwrap();
+        s.keep_file(&new.join("ferric-tls-pins.txt")).unwrap();
+        fs::remove_file(new.join("ferric-tls-pins.txt")).unwrap();
+        s.keep_file(&new.join("ferric-tls-pins.txt")).unwrap();
+        assert_eq!(fs::read_to_string(new.join("ferric-tls-pins.txt")).unwrap(), "");
+    }
 
     fn row(host: &str, password: Option<&str>) -> ServerRow {
         ServerRow {

@@ -195,7 +195,7 @@ Only load scripts you trust. They can access files under your account, and loade
 
 ## Configuration
 
-Ferric normally creates `Scripts/ferric.db` beside the application. This SQLite database holds the server list, connection order, passwords and FiSH keys. **Tools → Server manager → Master password** controls encryption.
+Ferric normally creates `Scripts/ferric.db` beside the application. This SQLite database holds the server list, connection order, passwords, FiSH keys, your settings and the address book, so copying `ferric.db` into the `Scripts` folder of another Ferric folder takes them along. Scripts, chat logs, notes and imported languages are separate files. **Tools → Server manager → Master password** controls encryption.
 
 **Automatic unlock** is optional. Windows uses DPAPI for your account. Linux uses an unlocked Secret Service keyring. Keep your master password for other devices or a locked keyring. Programs with access to your unlocked account may also be able to unlock the database.
 
@@ -212,7 +212,9 @@ Ferric never searches the working directory or parent folders. `ferric.db` is cr
 
 Imported languages live in the `languages` folder next to `ferric-app.exe`, one `<code>.json` file each.
 
-Next to `ferric.db` Ferric keeps two small files: `ferric-tls-pins.txt` (pinned certificate fingerprints) and `loaded-scripts.txt` (scripts to load at start).
+Next to `ferric.db` Ferric keeps two small files: `ferric-tls-pins.txt` (pinned certificate fingerprints) and `loaded-scripts.txt` (scripts to load at start). `ferric.db` holds a copy of both and writes them back where they are missing.
+
+Settings and the address book, including your notes on nicks, are stored in `ferric.db` without encryption, also with a master password, because Ferric needs them before you unlock it. The proxy password is never stored.
 
 ### Passwords, FiSH keys and the master password
 

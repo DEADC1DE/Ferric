@@ -1,4 +1,4 @@
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./app.js";
 
 async function openTauriUi(page, { locked = false, platform = "windows", history = 0, wrapped = false, second = false, logged = 0 } = {}) {
   await page.addInitScript(({ locked, platform, history, wrapped, second, logged }) => {
