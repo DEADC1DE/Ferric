@@ -4,6 +4,8 @@ All notable changes to Ferric are documented in this file.
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-22
+
 ### Changed
 
 - Settings and the address book are kept in `ferric.db` too, along with the pinned certificates and the list of scripts to load at start, so a copied database brings them along. What an earlier version had stored is taken over on the first start.
