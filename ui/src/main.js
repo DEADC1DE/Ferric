@@ -3406,6 +3406,9 @@ function activateBuffer(networkId, bufferName) {
     updateSidebar();
     updateSwitchbar();
   }
+  // A favourite or the search can lead to a row that is scrolled out of the channel list.
+  flushRestores();
+  document.querySelector("#nav-section .channel-item.active")?.scrollIntoView({ block: "nearest" });
   if (pending) {
     pending.syncMs = performance.now() - switchT0;
     markSwitch(pending, "sync");

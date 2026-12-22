@@ -4,6 +4,10 @@ All notable changes to Ferric are documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- Switching to a channel from a favourite or the search scrolls the channel list to it, so it is visible and marked.
+
 ## [0.6.1] - 2026-12-22
 
 ### Changed

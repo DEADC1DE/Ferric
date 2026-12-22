@@ -226,3 +226,29 @@ test("the search hits show over the chat, in the row under the title bar", async
   });
   expect(onTop).toBe(true);
 });
+
+test("a favourite scrolls the channel list to its channel", async ({ page }) => {
+  await page.goto("/");
+  await page.setViewportSize({ width: 1000, height: 330 });
+  const list = page.locator("#nav-section");
+  await page.locator('.channel-item[data-buf="#sandbox"]').click({ button: "right" });
+  await page.locator('.context-menu-item[data-action="favorite"]').click();
+  await list.evaluate((el) => { el.scrollTop = 0; });
+  const inList = () => page.evaluate(() => {
+    const box = document.getElementById("nav-section").getBoundingClientRect();
+    const row = document.querySelector('#nav-section .channel-item[data-buf="#sandbox"]').getBoundingClientRect();
+    return row.top >= box.top - 1 && row.bottom <= box.bottom + 1;
+  });
+  expect(await inList()).toBe(false);
+  const favourite = page.locator('[data-fav][data-buf="#sandbox"]');
+  const before = await favourite.boundingBox();
+  await favourite.click();
+  await expect(page.locator(".channel-item.active")).toHaveAttribute("data-buf", "#sandbox");
+  await expect.poll(inList).toBe(true);
+  // Only the list moves, the favourites stay where they are.
+  expect((await favourite.boundingBox()).y).toBe(before.y);
+  // A second click brings the row back after it was scrolled away again.
+  await list.evaluate((el) => { el.scrollTop = 0; });
+  await favourite.click();
+  await expect.poll(inList).toBe(true);
+});
