@@ -11,6 +11,7 @@ All notable changes to Ferric are documented in this file.
 
 ### Changed
 
+- Nachtglas: night mountains, forest, sea, stars, dunes, city and rain are now photos (CC0 and public domain) instead of drawn pictures. A saved choice stays.
 - Modern styles: the version and the update mark stand by the icons on the left instead of next to the news ticker.
 
 ## [0.6.2] - 2026-12-22
