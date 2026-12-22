@@ -19,9 +19,9 @@
   <a href="CHANGELOG.md">Changelog</a>
 </p>
 
-![Modern Fluent in dark mode with a custom title bar, favorites, two networks, a channel skyline, unread messages and a nick list grouped by IRC rank](assets/screenshots/workspace.png)
+![Nachtglas: dark glass panes over a night mountain picture, with a news ticker in the title bar, two networks, unread messages and a nick list with IRC rank prefixes](assets/screenshots/nachtglas.png)
 
-**[Ferric v0.5.2](CHANGELOG.md)** adds stability and usability fixes (per-window input history, unread blinking for unfocused new queries, chat input focus recovery after FiSH/menu actions, `MODE` lines in chat/status, wider touch/remote scrollbars, and validated image uploads) on top of the nickname format, refreshed **Modern Fluent** workspace (custom title bar with `Ctrl+P` quick finder, back/forward history, favorites grid, and optional server rail under **View → Server list**) alongside full IRCv3 history, message redaction, read markers, metadata profiles, bouncer network management, global log search (`Ctrl+Shift+F`), and opt-in link/media previews. Pick a skyline for each channel or switch to compact mode. The screenshots use fictional networks, nicks and conversations.
+**[Ferric v0.6.0](CHANGELOG.md)** brings **Nachtglas**, a dark glass theme with nine night backgrounds, makes the **compact view** the default with close chat lines in both views, shows its version in the header and marks a newer release there. It also fixes see-through bouncer, profile and search dialogs in Classic and Fluent. The screenshots use fictional networks, nicks, headlines and conversations.
 
 ## Two networks. One ping with your name on it.
 
@@ -29,14 +29,22 @@ You’re halfway up the scrollback in `#Demo` when a friend sends you a private 
 
 - **Jump straight to a conversation.** Queries with unread messages appear at the top of the sidebar until you open them, and you can pin channels or nicks to **Favorites** via right-click.
 - **Navigate fast.** Use **Ctrl+P** in the Modern Fluent bar to jump to any channel, nick, or message, and step back or forward through windows you visited.
-- **Spot an op at a glance.** The nick list groups people by rank and keeps the familiar `~ & @ % +` prefixes. Double-click a nick to start a query.
+- **Spot an op at a glance.** The nick list sorts people by rank and keeps the familiar `~ & @ % +` prefixes. Double-click a nick to start a query.
 - **Find that one line.** Press **Ctrl+F**, type the fragment you remember and hit **F3** to step through matches, or press **Ctrl+Shift+F** (`/search`) to search across all saved logs.
 
 ## Same channel, different moods
 
-Give each channel its own pixel skyline in **Modern Fluent**. Prefer more lines on screen? Switch to compact mode, or bring back the server tree with **Fluent** or **Classic**.
+Pick dark glass with **Nachtglas**, the calm **Modern Fluent** workspace, or bring back the server tree with **Fluent** or **Classic**. Ferric starts in compact view; in Modern Fluent and Nachtglas the normal view adds rank headings, and Modern Fluent also gives each channel its own pixel skyline.
 
 <table>
+<tr>
+<td width="50%"><img src="assets/screenshots/workspace.png" alt="Modern Fluent in dark mode, compact view, with favorites, two networks, unread messages and a nick list with IRC rank prefixes"></td>
+<td width="50%"><img src="assets/screenshots/nachtglas-forest.png" alt="Nachtglas with the misty forest background"></td>
+</tr>
+<tr>
+<td align="center"><b>Modern Fluent</b></td>
+<td align="center"><b>Nachtglas · Misty forest</b></td>
+</tr>
 <tr>
 <td width="50%"><img src="assets/screenshots/fluent-day.png" alt="Fluent Light with a network tree and a white chat background"></td>
 <td width="50%"><img src="assets/screenshots/classic-night.png" alt="Classic Dark with compact IRC lines and a black chat background"></td>
@@ -47,7 +55,7 @@ Give each channel its own pixel skyline in **Modern Fluent**. Prefer more lines 
 </tr>
 </table>
 
-Press **Alt+O** and open **Themes** to pick a layout and choose light, dark or system colors. Use **Alt+K** to fine-tune the chat palette.
+Press **Alt+O** and open **Themes** to pick a layout and choose light, dark or system colors. The Nachtglas background is chosen under **Options → Interface**. Use **Alt+K** to fine-tune the chat palette.
 
 ## Quick start
 
@@ -68,12 +76,12 @@ Press **Alt+O** and open **Themes** to pick a layout and choose light, dark or s
 | Bringing your FiSH keys along | Import `blow.ini` in **Tools → FiSH key manager**. Keep ECB and CBC keys side by side or exchange a new key over DH1080 in a query. An offer never replaces a key you already have: type `/keyx nick` to change it. |
 | Shortening a daily routine | Turn a sequence of commands into an alias, add a right-click action or write a Python script in the [Scripts Editor](#scripting). |
 | Administering UnrealIRCd | Open **Tools → UnrealIRCd Admin** to inspect users, channels and server bans with your JSON-RPC endpoint and admin credentials. |
-| Using your own language | Start with English or German. Export a translation template from **Options → Display → Language** to add another language. |
+| Using your own language | Start with English or German. Export a translation template from **Options → Language** to add another language. |
 
 IRCv3 features such as history, replies and reactions depend on support from your network and the clients involved.
 
 <details>
-<summary><b>Avatars and network icons in Modern Fluent</b></summary>
+<summary><b>Avatars and network icons in Modern Fluent and Nachtglas</b></summary>
 
 The colored initials in the screenshot come from each nick. They work even on a plain IRC server. Pick your own picture in **Tools → My avatar**, click someone’s initials to choose a local image for them, or right-click a network icon to change it.
 
@@ -182,6 +190,7 @@ Only load scripts you trust. They can access files under your account, and loade
 - **Connection.** Use TLS before sending credentials; Ferric warns in the status window when a password goes out without it. A certificate that passes the public authority check is required again on later connects. A self-signed one is pinned by its fingerprint on first sight, without any check, and saved in `ferric-tls-pins.txt`; delete the line for a server to let Ferric pin its new certificate. To refuse self-signed certificates altogether, enable **Reject invalid certificates** under **Options → Connect**. For a manually pinned server, verify the SHA-256 fingerprint with its operator through a separate channel.
 - **Messages.** FiSH encrypts messages for targets with a configured key when outgoing encryption is enabled. Check the FiSH indicator and confirm key changes with the other person. By default, `+p` followed by a space sends plaintext. Notices, actions and topics have separate encryption settings. FiSH does not hide channel membership or protect local chat logs.
 - **Local storage.** Set a master password to encrypt saved server passwords and FiSH keys. Without one, Ferric stores them in plaintext. Keep the database, logs, scripts and configuration files private.
+- **Updates.** At start and every six hours Ferric asks GitHub for the latest release, and only marks a newer one in the header; it downloads and installs nothing by itself. With an IRC proxy configured it checks only when you choose **Check for updates…**.
 - **Administration.** For remote UnrealIRCd administration, use HTTPS with certificate checking enabled. Keep the option to allow self-signed certificates off for public endpoints.
 
 ## Configuration

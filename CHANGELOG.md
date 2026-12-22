@@ -4,6 +4,25 @@ All notable changes to Ferric are documented in this file.
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-22
+
+### Added
+- **Nachtglas** theme under Options → Themes: the Modern layout as dark glass over a night picture, with nine backgrounds under Options → Interface. The glass is blurred beforehand, so nothing is blurred while Ferric runs. It is always dark.
+- The version number stands in the header, and a newer release is marked there with **Update available**. Ferric looks at start and every six hours; with an IRC proxy it does not look on its own.
+- IRCv3, avatar and picture dialogs can be moved by their title.
+- With Nachtglas: a nick that is away says so in the nick list, a window can be marked as read from its right-click menu, the unread line shows the time, and the title bar search groups its hits.
+
+### Changed
+- **Compact is the default view.** The normal view keeps the chat lines just as close as compact does.
+- The column header of the chat log follows its own switch and also shows in compact view.
+- Full Screen and Compact no longer exclude each other.
+
+### Fixed
+- Modern: the window’s close button no longer says “Close find”.
+- The soju bouncer, profile and search dialogs were see-through in Classic and Fluent and stuck in the top left corner.
+- A newer release found at start was announced in a box that did not show up.
+- The chat stays at the newest line when the window gets smaller.
+
 ## [0.5.2] - 2026-12-20
 
 ### Fixed
