@@ -7889,8 +7889,8 @@ function renderOptionsModal() {
   });
   container.querySelectorAll("[data-glass-background]").forEach((btn) => {
     btn.addEventListener("click", () => {
-      // Without an own picture yet, its tile opens the file chooser.
-      if (btn.dataset.glassBackground === GLASS_OWN && !readOwnPicture()) return glassFile.click();
+      // The own tile opens the file chooser: without a picture yet, and to change the one in use.
+      if (btn.dataset.glassBackground === GLASS_OWN && (!readOwnPicture() || btn.getAttribute("aria-pressed") === "true")) return glassFile.click();
       saveGlassBackground(btn.dataset.glassBackground);
       applyGlass(true);
       renderOptionsModal();

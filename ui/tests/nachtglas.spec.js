@@ -81,6 +81,10 @@ test("an own picture can be chosen, the panes can be darkened, and Cancel takes 
   await expect(root(page)).toHaveAttribute("data-glass", "eigenes");
   await expect.poll(() => style("--glass-sharp")).toMatch(/^url\("blob:/);
   await expect.poll(() => style("--glass-blur")).toMatch(/^url\("blob:/);
+  // A second click on the picture in use asks for another one.
+  const chooser = page.waitForEvent("filechooser");
+  await page.locator('[data-glass-background="eigenes"]').click();
+  await chooser;
   await page.locator("#options-cancel").click();
   await expect(root(page)).toHaveAttribute("data-glass", "berge");
   await expect.poll(() => style("--glass-dim")).toBe("1");
