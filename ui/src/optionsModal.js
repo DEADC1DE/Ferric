@@ -138,13 +138,19 @@ function renderDisplayPage(ctx) {
     `)}
     ${ctx.glass ? card(t("glass.background"), `<div class="glass-grid">${ctx.glass.previews.map(({ id, url }) => `
       <button type="button" data-glass-background="${id}" aria-pressed="${id === ctx.glass.active}">
-        <span class="glass-preview" style="background-image: url('${escapeHtml(url)}')"></span>
+        <span class="glass-preview"${url ? ` style="background-image: url('${escapeHtml(url)}')"` : ""}></span>
         <span>${escapeHtml(t(`glass.${id}`))}</span>
       </button>`).join("")}</div>
-      <label class="glass-blur"><span>${escapeHtml(t("glass.blur"))}</span>
-        <input type="range" id="options-glass-blur" min="0" max="100" step="5" value="${ctx.glass.blur}">
-        <output>${ctx.glass.blur} %</output>
-      </label>`) : ""}
+      ${[["blur", ctx.glass.blur], ["dim", ctx.glass.dim]].map(([name, value]) => `
+      <label class="glass-slider glass-${name}"><span>${escapeHtml(t(`glass.${name}`))}</span>
+        <input type="range" id="options-glass-${name}" min="0" max="100" step="5" value="${value}">
+        <output>${value} %</output>
+      </label>`).join("")}
+      <div class="glass-own">
+        <button type="button" class="btn btn-secondary" id="options-glass-pick">${escapeHtml(t("glass.pick"))}</button>
+        <input type="file" id="options-glass-file" accept="image/jpeg,image/png,image/webp" hidden>
+        <span class="glass-own-error" role="alert">${ctx.glass.error ? escapeHtml(t("glass.ownFailed")) : ""}</span>
+      </div>`) : ""}
     ${card(t("settings.secWindow"), [
       idToggle("options-follow-system", t("opt.followWindowsDarkMode"), ctx.followSystemTheme),
       idToggle("options-dark-mode", t("opt.darkMode"), Boolean(ctx.glass) || ctx.activeTheme === "dark", { disabled: Boolean(ctx.glass) || ctx.followSystemTheme }),

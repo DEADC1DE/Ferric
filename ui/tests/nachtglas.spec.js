@@ -26,7 +26,7 @@ test("Nachtglas is always dark, keeps the light choice and remembers the backgro
 
   await options(page, "display");
   await expect(page.locator("#options-dark-mode")).toBeDisabled();
-  await expect(page.locator("[data-glass-background]")).toHaveCount(9);
+  await expect(page.locator("[data-glass-background]")).toHaveCount(10);
   await page.locator('[data-glass-background="meer"]').click();
   await expect(root(page)).toHaveAttribute("data-glass", "meer");
   await page.locator("#options-ok").click();
@@ -69,6 +69,35 @@ test("the blur slider changes the picture behind the panes and Cancel takes it b
   await page.locator("#options-ok").click();
   await page.reload();
   await expect.poll(pane).toMatch(/^url\("blob:/);
+});
+
+test("an own picture can be chosen, the panes can be darkened, and Cancel takes both back", async ({ page }) => {
+  const style = (name) => page.evaluate((name) => document.documentElement.style.getPropertyValue(name), name);
+  await choose(page, "nachtglas");
+  await options(page, "display");
+  await page.locator("#options-glass-dim").fill("0");
+  await expect.poll(() => style("--glass-dim")).toBe("0.3");
+  await page.locator("#options-glass-file").setInputFiles("src/assets/nachtglas/meer-scharf.jpg");
+  await expect(root(page)).toHaveAttribute("data-glass", "eigenes");
+  await expect.poll(() => style("--glass-sharp")).toMatch(/^url\("blob:/);
+  await expect.poll(() => style("--glass-blur")).toMatch(/^url\("blob:/);
+  await page.locator("#options-cancel").click();
+  await expect(root(page)).toHaveAttribute("data-glass", "berge");
+  await expect.poll(() => style("--glass-dim")).toBe("1");
+
+  // Kept, it is there again after a restart.
+  await options(page, "display");
+  await page.locator("#options-glass-file").setInputFiles("src/assets/nachtglas/meer-scharf.jpg");
+  await expect(root(page)).toHaveAttribute("data-glass", "eigenes");
+  await page.locator("#options-ok").click();
+  await page.reload();
+  await expect(root(page)).toHaveAttribute("data-glass", "eigenes");
+  await expect.poll(() => style("--glass-sharp")).toMatch(/^url\("blob:/);
+
+  await options(page, "display");
+  await page.locator("#options-glass-file").setInputFiles({ name: "kein.jpg", mimeType: "image/jpeg", buffer: Buffer.from("kein Bild") });
+  await expect(page.locator(".glass-own-error")).not.toBeEmpty();
+  await expect(root(page)).toHaveAttribute("data-glass", "eigenes");
 });
 
 test("the search stays at the right end after leaving Nachtglas and coming back", async ({ page }) => {

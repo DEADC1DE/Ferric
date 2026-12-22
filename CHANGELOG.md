@@ -7,6 +7,7 @@ All notable changes to Ferric are documented in this file.
 ### Added
 
 - Nachtglas: a slider under Options sets how strongly the background picture behind the panes is blurred, from sharp to stronger than before.
+- Nachtglas: an own picture can be chosen as background (it is kept in `ferric.db`), and a second slider sets how dark the panes are.
 
 ### Changed
 
