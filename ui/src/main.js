@@ -47,7 +47,7 @@ import { renderOptionsShell, optionsPageLabel, nickPreviewHtml } from "./options
 import { NICK_FORMATS, NICK_FORMAT_CUSTOM_MAX, DEFAULT_NICK_FORMAT, DEFAULT_NICK_FORMAT_CUSTOM, formatNick } from "./nickFormat.js";
 import { initDialogDrag } from "./dialogDrag.js";
 import { mountModern, rankLabel, rankGroup, chooseFavoriteIcon } from "./modern.js";
-import { GLASS_STYLE, applyGlass, glassPreviews, readGlassBackground, saveGlassBackground } from "./nachtglas.js";
+import { GLASS_STYLE, applyGlass, glassPreviews, readGlassBackground, readGlassBlur, saveGlassBackground, saveGlassBlur } from "./nachtglas.js";
 import { isChannelName, isFavorite, nameHue, toggleFavorite } from "./favorites.js";
 import { avatarHtml, avatarVersion, avatarEvent, editAvatar, syncAvatars } from "./avatars.js";
 import {
@@ -7610,6 +7610,7 @@ function snapshotOptionsLive() {
     theme: activeTheme,
     style: uiStyleName(),
     glassBackground: readGlassBackground(),
+    glassBlur: readGlassBlur(),
     language: getLanguageChoice(),
     showNicklist: state.showNicklist,
     showNicklistAvatars: state.showNicklistAvatars,
@@ -7660,6 +7661,7 @@ function restoreOptionsLive() {
   state.showOptionsModal = false;
   optionsSubdialog = null;
   saveGlassBackground(saved.glassBackground);
+  saveGlassBlur(saved.glassBlur);
   applyUiStyle(saved.style);
   applyTheme(saved.followSystemTheme ? systemThemeName() : saved.theme);
   if (getLanguageChoice() !== saved.language) setLanguage(saved.language);
@@ -7708,7 +7710,7 @@ function renderOptionsModal() {
     activeUiStyle,
     activeTheme,
     uiStyleName: uiStyleName(),
-    glass: glassActive ? { active: readGlassBackground(), previews: glassPreviews() } : null,
+    glass: glassActive ? { active: readGlassBackground(), blur: readGlassBlur(), previews: glassPreviews() } : null,
     activeSchemeName: getActiveSchemeName(),
     rssStatus: rssManager.statusText || "",
     isTauri,
@@ -7870,6 +7872,12 @@ function renderOptionsModal() {
       renderOptionsModal();
       document.querySelector(`[data-glass-background="${btn.dataset.glassBackground}"]`)?.focus();
     });
+  });
+  const glassBlur = document.getElementById("options-glass-blur");
+  glassBlur?.addEventListener("input", () => { glassBlur.nextElementSibling.textContent = `${glassBlur.value} %`; });
+  glassBlur?.addEventListener("change", () => {
+    saveGlassBlur(glassBlur.value);
+    applyGlass(true);
   });
   // The language applies at once: setLanguage redraws the whole interface, this dialog included.
   document.getElementById("options-language")?.addEventListener("change", (event) => {

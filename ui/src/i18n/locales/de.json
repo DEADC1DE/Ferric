@@ -1375,6 +1375,7 @@
     "glass.regen": "Regenscheibe",
     "glass.wellen": "Graphitwellen",
     "glass.pur": "Pur",
+    "glass.blur": "Unschärfe",
     "modern.away": "weg",
     "modern.newSince": "Neu seit {time}",
     "modern.userCount": "{count} Nutzer",

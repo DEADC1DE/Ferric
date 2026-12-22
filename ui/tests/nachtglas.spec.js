@@ -46,6 +46,31 @@ test("Nachtglas is always dark, keeps the light choice and remembers the backgro
   await expect(page.locator(".glass-only:visible")).toHaveCount(0);
 });
 
+test("the blur slider changes the picture behind the panes and Cancel takes it back", async ({ page }) => {
+  const pane = () => page.evaluate(() => document.documentElement.style.getPropertyValue("--glass-blur"));
+  await choose(page, "nachtglas");
+  await expect.poll(pane).toMatch(/berge-glas/);
+
+  await options(page, "display");
+  const slider = page.locator("#options-glass-blur");
+  await expect(slider).toHaveValue("50");
+  await slider.fill("80");
+  await expect.poll(pane).toMatch(/^url\("blob:/);
+  await expect(page.locator(".glass-blur output")).toHaveText("80 %");
+  const strong = await pane();
+  await slider.fill("0");
+  await expect.poll(async () => { const now = await pane(); return now !== strong && now.startsWith('url("blob:'); }).toBe(true);
+  await page.locator("#options-cancel").click();
+  await expect.poll(pane).toMatch(/berge-glas/);
+
+  // A kept value is there again after a restart.
+  await options(page, "display");
+  await slider.fill("80");
+  await page.locator("#options-ok").click();
+  await page.reload();
+  await expect.poll(pane).toMatch(/^url\("blob:/);
+});
+
 test("the search stays at the right end after leaving Nachtglas and coming back", async ({ page }) => {
   const searchAfterActions = () => page.evaluate(() =>
     document.getElementById("m-search").getBoundingClientRect().left

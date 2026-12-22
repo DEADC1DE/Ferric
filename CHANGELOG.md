@@ -4,6 +4,10 @@ All notable changes to Ferric are documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- Nachtglas: a slider under Options sets how strongly the background picture behind the panes is blurred, from sharp to stronger than before.
+
 ### Changed
 
 - Modern styles: the version and the update mark stand by the icons on the left instead of next to the news ticker.

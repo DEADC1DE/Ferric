@@ -448,6 +448,21 @@
 }
 
 /* Options > Display > Background */
+.glass-blur {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 12px 6px;
+}
+.glass-blur input {
+  flex: 1;
+  accent-color: var(--accent);
+}
+.glass-blur output {
+  min-width: 4.5em;
+  text-align: right;
+  color: var(--dim);
+}
 .glass-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));

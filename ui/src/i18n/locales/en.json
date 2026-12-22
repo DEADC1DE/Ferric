@@ -1375,6 +1375,7 @@
     "glass.regen": "Rainy window",
     "glass.wellen": "Graphite waves",
     "glass.pur": "Plain",
+    "glass.blur": "Blur",
     "modern.away": "away",
     "modern.newSince": "New since {time}",
     "modern.userCount": "{count} users",

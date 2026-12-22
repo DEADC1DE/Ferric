@@ -140,7 +140,11 @@ function renderDisplayPage(ctx) {
       <button type="button" data-glass-background="${id}" aria-pressed="${id === ctx.glass.active}">
         <span class="glass-preview" style="background-image: url('${escapeHtml(url)}')"></span>
         <span>${escapeHtml(t(`glass.${id}`))}</span>
-      </button>`).join("")}</div>`) : ""}
+      </button>`).join("")}</div>
+      <label class="glass-blur"><span>${escapeHtml(t("glass.blur"))}</span>
+        <input type="range" id="options-glass-blur" min="0" max="100" step="5" value="${ctx.glass.blur}">
+        <output>${ctx.glass.blur} %</output>
+      </label>`) : ""}
     ${card(t("settings.secWindow"), [
       idToggle("options-follow-system", t("opt.followWindowsDarkMode"), ctx.followSystemTheme),
       idToggle("options-dark-mode", t("opt.darkMode"), Boolean(ctx.glass) || ctx.activeTheme === "dark", { disabled: Boolean(ctx.glass) || ctx.followSystemTheme }),
