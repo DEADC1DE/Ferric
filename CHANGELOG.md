@@ -4,6 +4,8 @@ All notable changes to Ferric are documented in this file.
 
 ## [Unreleased]
 
+## [0.6.2] - 2026-12-22
+
 ### Fixed
 
 - Confirmation questions did not wait: deleting a server or a color scheme, forgetting the master password, the `blow.ini` import, closing a network and Kill or G-line ran at once, without the question ever showing.
