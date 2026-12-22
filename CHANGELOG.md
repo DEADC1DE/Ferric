@@ -4,6 +4,8 @@ All notable changes to Ferric are documented in this file.
 
 ## [Unreleased]
 
+## [0.6.3] - 2026-12-22
+
 ### Added
 
 - Nachtglas: a slider under Options sets how strongly the background picture behind the panes is blurred, from sharp to stronger than before.

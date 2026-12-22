@@ -21,7 +21,7 @@
 
 ![Nachtglas: dark glass panes over a night mountain picture, with a news ticker in the title bar, two networks, unread messages and a nick list with IRC rank prefixes](assets/screenshots/nachtglas.png)
 
-**[Ferric v0.6.2](CHANGELOG.md)** fixes confirmation questions that did not wait for an answer and scrolls the channel list to the channel you switch to. Since 0.6.1 your settings and the address book are kept in `ferric.db`, so they travel with a copy of it. Version 0.6 brought **Nachtglas**, a dark glass theme with nine night backgrounds, made the **compact view** the default with close chat lines in both views, put the version in the header with a mark for a newer release, and fixed see-through bouncer, profile and search dialogs in Classic and Fluent. The screenshots use fictional networks, nicks, headlines and conversations.
+**[Ferric v0.6.3](CHANGELOG.md)** turns most **Nachtglas** backgrounds into photos, lets you use your own picture and sets how strongly it is blurred and darkened. Since 0.6.1 your settings and the address book are kept in `ferric.db`, so they travel with a copy of it. Version 0.6 brought **Nachtglas**, a dark glass theme with nine built-in night backgrounds, made the **compact view** the default with close chat lines in both views, put the version in the header with a mark for a newer release, and fixed see-through bouncer, profile and search dialogs in Classic and Fluent. The screenshots use fictional networks, nicks, headlines and conversations.
 
 ## Two networks. One ping with your name on it.
 
