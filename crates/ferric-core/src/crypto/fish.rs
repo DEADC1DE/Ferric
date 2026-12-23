@@ -23,6 +23,9 @@ const STD_BASE64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuv
 /// Marker used in blow.ini / key entry to select CBC mode ("cbc:<key>").
 const CBC_KEY_MARKER: &[u8] = b"cbc:";
 const BLOCK_SIZE: usize = 8;
+/// Minimum base64 length where a malformed CBC tail is treated as an IRC line-limit cut
+/// rather than a corrupt short payload (keeps short malformed inputs rejected).
+const TRUNCATED_CBC_MIN_B64: usize = 384;
 
 pub struct FishCipher {
     key: Vec<u8>,
@@ -110,13 +113,27 @@ impl FishCipher {
             .bytes()
             .take_while(|b| *b == b'=' || STD_BASE64.contains(b))
             .collect();
-        let data = std_b64_decode(&b64)?;
+        let (mut data, mut truncated) = match std_b64_decode(&b64) {
+            Ok(bytes) => (bytes, false),
+            Err(err) if b64.len() >= TRUNCATED_CBC_MIN_B64 => {
+                (decode_truncated_cbc_b64(&b64).ok_or(err)?, true)
+            }
+            Err(err) => return Err(err),
+        };
 
         if data.len() < BLOCK_SIZE {
             return Err("FiSH CBC payload too short (missing IV)".into());
         }
-        if data.len() % BLOCK_SIZE != 0 {
-            return Err("FiSH CBC payload length is not a multiple of 8 bytes".into());
+        let rem = data.len() % BLOCK_SIZE;
+        if rem != 0 {
+            if b64.len() < TRUNCATED_CBC_MIN_B64 {
+                return Err("FiSH CBC payload length is not a multiple of 8 bytes".into());
+            }
+            data.truncate(data.len() - rem);
+            truncated = true;
+        } else if truncated && b64.ends_with(b"=") && b64.len() % 4 == 3 {
+            // Only the final '=' of '==' was clipped; every ciphertext block arrived intact.
+            truncated = false;
         }
 
         let cipher = Blowfish::<BigEndian>::new_from_slice(&self.key)
@@ -142,7 +159,11 @@ impl FishCipher {
             decrypted_bytes.pop();
         }
 
-        Ok(bytes_to_text(decrypted_bytes))
+        let mut text = bytes_to_text(decrypted_bytes);
+        if truncated {
+            text.push('…');
+        }
+        Ok(text)
     }
 
     fn encrypt_ecb(&self, message: &str) -> Result<String, String> {
@@ -344,6 +365,24 @@ fn std_b64_decode(input: &[u8]) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
+/// Decodes a long base64 run that was clipped by an IRC line-length limit: tolerates
+/// a missing second '=' on a '==' tail or one dangling trailing base64 char (len % 4 == 1).
+fn decode_truncated_cbc_b64(input: &[u8]) -> Option<Vec<u8>> {
+    let mut end = input.len();
+    while end > 0 && input[end - 1] == b'=' {
+        end -= 1;
+    }
+    let pad = input.len() - end;
+    if !(pad == 0 || (pad == 1 && input.len() % 4 == 3)) {
+        return None;
+    }
+    let mut body = &input[..end];
+    if body.len() % 4 == 1 {
+        body = &body[..body.len() - 1];
+    }
+    std_b64_decode(body).ok()
+}
+
 /// Decrypts a key from blow.ini if it was encrypted with the standard master key "blowinikey"
 pub fn decrypt_ini_key(raw_val: &str) -> String {
     let trimmed = raw_val.trim();
@@ -512,6 +551,30 @@ mod tests {
         if let Ok(dec) = other.decrypt(&enc) {
             assert_ne!(dec, "secret");
         }
+    }
+
+    #[test]
+    fn test_cbc_recovers_long_line_truncated_by_irc_limit() {
+        let fish = FishCipher::new(TEST_CBC_KEY);
+        // 344 bytes plaintext -> 352 bytes (IV + 43 blocks) -> 472 base64 chars ending in "=="
+        let exact_plain = "a".repeat(344);
+        let exact_enc = fish.encrypt_cbc(&exact_plain).unwrap();
+        assert_eq!(exact_enc.len(), 5 + 472);
+        assert!(exact_enc.ends_with("=="));
+        let clipped_pad = &exact_enc[..exact_enc.len() - 1];
+        assert_eq!(clipped_pad.len(), 5 + 471);
+        assert_eq!(fish.decrypt(clipped_pad).unwrap(), exact_plain);
+
+        // 352 bytes plaintext -> 360 bytes -> 480 base64 chars; clipped to 471 and 469 chars
+        let long_plain = "b".repeat(352);
+        let long_enc = fish.encrypt_cbc(&long_plain).unwrap();
+        assert_eq!(long_enc.len(), 5 + 480);
+        let clipped_471 = &long_enc[..5 + 471];
+        let dec_471 = fish.decrypt(clipped_471).unwrap();
+        assert_eq!(dec_471, format!("{}…", &long_plain[..344]));
+        let clipped_469 = &long_enc[..5 + 469];
+        let dec_469 = fish.decrypt(clipped_469).unwrap();
+        assert_eq!(dec_469, format!("{}…", &long_plain[..336]));
     }
 
     #[test]
