@@ -4,6 +4,18 @@ All notable changes to Ferric are documented in this file.
 
 ## [Unreleased]
 
+## [0.6.4] - 2026-12-23
+
+### Added
+
+- Auto-away: Options can set you away after a chosen idle time, with your own reason. Sending a message ends it. Off by default.
+- Options: a search field finds settings across all pages and marks the matches.
+
+### Fixed
+
+- `/away` sends a reason of several words as one reason, and the server's away replies appear in the status window.
+- FiSH: a long CBC message cut off by the IRC line limit shows the part that arrived, ending in "…", instead of an error.
+
 ## [0.6.3] - 2026-12-22
 
 ### Added
