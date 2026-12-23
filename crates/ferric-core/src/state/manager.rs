@@ -2306,7 +2306,9 @@ impl AppState {
                     let key = nick.to_lowercase();
                     for buf in net.buffers.values_mut() {
                         if let Some(user) = buf.users.get_mut(&key) {
-                            if user.away != *away {
+                            let keep_reason = away.as_deref() == Some("*")
+                                && user.away.as_deref().is_some_and(|cur| !cur.is_empty() && cur != "*");
+                            if !keep_reason && user.away != *away {
                                 user.away = away.clone();
                                 buf.invalidate_lists_hash();
                             }
@@ -3930,6 +3932,18 @@ mod query_focus_tests {
         assert_eq!(st.networks["n1"].active_buffer, "status");
         assert_eq!(st.networks["n1"].buffers["alice"].unread_count, 1);
         assert_eq!(st.networks["n1"].buffers["bob"].unread_count, 1);
+    }
+
+    #[test]
+    fn generic_nowaway_marker_does_not_overwrite_explicit_away_reason() {
+        let mut st = AppState::default();
+        st.ensure_network("n1").nick = "Me".into();
+        st.handle_event(&IrcEvent::Join { network: "n1".into(), channel: "#c".into(), nick: "Me".into(), host: None, address: None });
+        st.handle_event(&IrcEvent::UserAway { network: "n1".into(), nick: "Me".into(), away: Some("Lunch".into()) });
+        st.handle_event(&IrcEvent::UserAway { network: "n1".into(), nick: "Me".into(), away: Some("*".into()) });
+        assert_eq!(st.networks["n1"].buffers["#c"].users["me"].away.as_deref(), Some("Lunch"));
+        st.handle_event(&IrcEvent::UserAway { network: "n1".into(), nick: "Me".into(), away: None });
+        assert_eq!(st.networks["n1"].buffers["#c"].users["me"].away, None);
     }
 }
 

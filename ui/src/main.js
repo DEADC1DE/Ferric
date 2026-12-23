@@ -43,7 +43,7 @@ import {
   setWhoisInfo
 } from "./addressBookModal.js";
 
-import { renderOptionsShell, optionsPageLabel, nickPreviewHtml } from "./optionsModal.js";
+import { renderOptionsShell, renderOptionsNavHtml, optionsPageLabel, nickPreviewHtml } from "./optionsModal.js";
 import { cleanAwayMessage, isIdleForAutoAway } from "./autoAway.js";
 import { NICK_FORMATS, NICK_FORMAT_CUSTOM_MAX, DEFAULT_NICK_FORMAT, DEFAULT_NICK_FORMAT_CUSTOM, formatNick } from "./nickFormat.js";
 import { initDialogDrag } from "./dialogDrag.js";
@@ -5368,6 +5368,16 @@ async function handleUserInput(text, networkId = state.active_network) {
         }
         break;
       }
+      case "AWAY": {
+        const reason = argTail.replace(/^:/, "").replace(/[\r\n\x00]/g, " ").trim();
+        if (reason.length > 400) break;
+        if (isTauri) {
+          await invoke("send_raw", { network: net.id, raw: reason ? `AWAY :${reason}` : "AWAY" });
+          trackManualAway(net.id, reason);
+          pushStatusNotice(net.id, reason ? t("cmd.awaySet", { reason }) : t("cmd.awayCleared"), net.active_buffer);
+        }
+        break;
+      }
       case "QUIT": {
         // /quit [reason]: without a reason the Options quit text is sent.
         if (isTauri) await invoke("send_raw", { network: net.id, raw: quitLine(argTail) });
@@ -5380,10 +5390,6 @@ async function handleUserInput(text, networkId = state.active_network) {
             await syncFromBackend();
           } else if (IRC_PASSTHROUGH_COMMANDS.has(cmd)) {
             await invoke("send_raw", { network: net.id, raw: text.slice(1) });
-            if (cmd === "AWAY") {
-              const awayArg = text.slice(1).trim().slice(4).replace(/^[\s:]+/, "").trim();
-              trackManualAway(net.id, awayArg);
-            }
           } else {
             // Not sent: a typo would otherwise reach the server. /raw sends any line on purpose.
             pushStatusNotice(net.id, t("cmd.unknown", { name: parts[0] }), net.active_buffer);
@@ -5609,7 +5615,7 @@ function prefixModesFor(networkId) {
 // Standard IRC verbs sent to the server as typed when Ferric has no command of its own and no
 // script alias matches. Any other unknown /word is shown as an error, not sent.
 const IRC_PASSTHROUGH_COMMANDS = new Set([
-  "MODE", "KICK", "TOPIC", "NICK", "AWAY", "INVITE", "QUIT", "LIST", "NAMES", "WHO", "WHOWAS",
+  "MODE", "KICK", "TOPIC", "NICK", "INVITE", "QUIT", "LIST", "NAMES", "WHO", "WHOWAS",
   "OPER", "KILL", "PING", "PONG", "SETNAME", "STATS", "TIME", "VERSION", "ADMIN", "INFO", "LINKS",
   "MOTD", "LUSERS", "USERHOST", "ISON", "SILENCE", "SERVICE", "SQUIT", "WALLOPS", "CAP",
   "AUTHENTICATE", "MARKREAD", "CHATHISTORY", "METADATA", "REDACT", "RENAME", "REGISTER", "VERIFY", "BOUNCER",
@@ -7742,11 +7748,14 @@ function restoreOptionsLive() {
   else render();
 }
 
+let optionsSearch = "";
+
 function openOptionsModal(initialPage = null) {
   if (isServerManagerOpen()) closeServerManager();
   pendingOptions = { ...appOptions };
   snapshotOptionsLive();
   optionsSubdialog = null;
+  optionsSearch = "";
   if (initialPage) {
     state.optionsPage = initialPage;
   } else if (!state.optionsPage) {
@@ -7763,7 +7772,32 @@ function openOptionsModal(initialPage = null) {
 function closeOptionsModal() {
   state.showOptionsModal = false;
   optionsSubdialog = null;
+  optionsSearch = "";
   renderModal();
+}
+
+function highlightOptionsSearch(pageEl, query, scroll = false) {
+  if (!pageEl) return;
+  const terms = String(query || "").toLowerCase().trim().split(/\s+/).filter(Boolean);
+  if (terms.length === 0) return;
+  let first = null;
+  for (const el of pageEl.querySelectorAll(".os-toggle, .os-field, .os-inline-field")) {
+    const text = (el.textContent || "").toLowerCase();
+    if (terms.every((term) => text.includes(term))) {
+      el.classList.add("is-search-match");
+      if (!first) first = el;
+    }
+  }
+  if (!first) {
+    for (const card of pageEl.querySelectorAll(".os-card")) {
+      const text = (card.textContent || "").toLowerCase();
+      if (terms.every((term) => text.includes(term))) {
+        card.classList.add("is-search-match");
+        if (!first) first = card;
+      }
+    }
+  }
+  if (scroll && first) first.scrollIntoView({ block: "nearest" });
 }
 
 function renderOptionsModal() {
@@ -7776,10 +7810,11 @@ function renderOptionsModal() {
   const oldPage = container.querySelector(".os-page-scroll");
   const pageTop = oldPage?.dataset.shown === state.optionsPage ? oldPage.scrollTop : 0;
 
-  container.innerHTML = renderOptionsShell({
+  const optionsCtx = {
     state,
     p: pendingOptions,
     subdialog: optionsSubdialog,
+    searchQuery: optionsSearch,
     followSystemTheme,
     activeUiStyle,
     activeTheme,
@@ -7796,9 +7831,14 @@ function renderOptionsModal() {
     mouseTargets: MOUSE_DBLCLICK_TARGETS,
     readMouseDblclick,
     readDropRules,
-  });
+  };
+  container.innerHTML = renderOptionsShell(optionsCtx);
   container.querySelector(".os-nav").scrollTop = navTop;
-  container.querySelector(".os-page-scroll").scrollTop = pageTop;
+  const pageScroll = container.querySelector(".os-page-scroll");
+  pageScroll.scrollTop = pageTop;
+  if (optionsSearch.trim()) {
+    highlightOptionsSearch(pageScroll, optionsSearch, oldPage?.dataset.shown !== state.optionsPage);
+  }
 
   // Bind subdialog buttons
   container.querySelectorAll("[data-subdialog]").forEach((btn) => {
@@ -8100,13 +8140,49 @@ function renderOptionsModal() {
     });
   }
 
-  // Tree category click & toggle handlers
-  document.querySelectorAll(".os-nav [data-page]").forEach((el) => {
-    el.addEventListener("click", () => {
-      state.optionsPage = el.dataset.page;
-      renderOptionsModal();
+  const bindNavPages = () => {
+    container.querySelectorAll(".os-nav [data-page]").forEach((el) => {
+      el.addEventListener("click", () => {
+        state.optionsPage = el.dataset.page;
+        renderOptionsModal();
+      });
     });
-  });
+  };
+  bindNavPages();
+  const searchInput = container.querySelector("#options-search");
+  if (searchInput) {
+    searchInput.addEventListener("input", () => {
+      optionsSearch = searchInput.value;
+      const navEl = container.querySelector(".os-nav");
+      if (navEl) {
+        navEl.innerHTML = renderOptionsNavHtml(state.optionsPage, optionsCtx, optionsSearch);
+        bindNavPages();
+      }
+      container.querySelectorAll(".os-page-scroll .is-search-match").forEach((el) => el.classList.remove("is-search-match"));
+      if (optionsSearch.trim()) highlightOptionsSearch(container.querySelector(".os-page-scroll"), optionsSearch);
+    });
+    searchInput.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && optionsSearch) {
+        e.preventDefault();
+        e.stopPropagation();
+        optionsSearch = "";
+        searchInput.value = "";
+        const navEl = container.querySelector(".os-nav");
+        if (navEl) {
+          navEl.innerHTML = renderOptionsNavHtml(state.optionsPage, optionsCtx, "");
+          bindNavPages();
+        }
+        container.querySelectorAll(".os-page-scroll .is-search-match").forEach((el) => el.classList.remove("is-search-match"));
+      } else if (e.key === "Enter") {
+        const first = container.querySelector(".os-nav [data-page]");
+        if (first) {
+          e.preventDefault();
+          state.optionsPage = first.dataset.page;
+          renderOptionsModal();
+        }
+      }
+    });
+  }
   container.querySelectorAll("[data-goto-page]").forEach((btn) => {
     btn.addEventListener("click", () => {
       state.optionsPage = btn.dataset.gotoPage;
@@ -8116,6 +8192,7 @@ function renderOptionsModal() {
   container.querySelectorAll("[data-options-close]").forEach((btn) => {
     btn.addEventListener("click", () => {
       pendingOptions = { ...appOptions };
+      optionsSearch = "";
       restoreOptionsLive();
       renderModal();
     });

@@ -1991,3 +1991,18 @@ test("auto-away sets AWAY after idle minutes and sending a message clears it", a
   await expect.poll(() => page.evaluate(() => window.__testTauri.calls.filter((c) => c.cmd === "send_raw").map((c) => c.args.raw)))
     .toContain("AWAY");
 });
+
+test("/away frames multi-word reasons with a colon and confirms in the active window", async ({ page }) => {
+  await openTauriUi(page);
+  const input = page.locator("#chat-input");
+  await input.fill("/away back soon");
+  await input.press("Enter");
+  await expect.poll(() => page.evaluate(() => window.__testTauri.calls.filter((c) => c.cmd === "send_raw").map((c) => c.args.raw)))
+    .toContain("AWAY :back soon");
+  await expect(page.locator("#messages-log")).toContainText("*** You are now away: back soon");
+  await input.fill("/away");
+  await input.press("Enter");
+  await expect.poll(() => page.evaluate(() => window.__testTauri.calls.filter((c) => c.cmd === "send_raw").map((c) => c.args.raw)))
+    .toContain("AWAY");
+  await expect(page.locator("#messages-log")).toContainText("*** You are no longer away");
+});

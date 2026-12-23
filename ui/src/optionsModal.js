@@ -646,6 +646,64 @@ function renderOptionsPage(ctx) {
   }
 }
 
+function htmlToSearchText(html) {
+  return String(html || "")
+    .replace(/<[^>]*>/g, " ")
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLowerCase();
+}
+
+export function searchOptionsPages(ctx, query) {
+  const terms = String(query || "").toLowerCase().trim().split(/\s+/).filter(Boolean);
+  if (terms.length === 0) return [];
+  const hits = [];
+  for (const group of OPTIONS_GROUPS) {
+    const groupTitle = t(`settings.group.${group.id}`);
+    for (const id of group.pages) {
+      const title = t(`settings.page.${id}.title`);
+      const desc = t(`settings.page.${id}.desc`);
+      const pageHtml = renderOptionsPage({ ...ctx, state: { ...ctx.state, optionsPage: id } });
+      const hay = `${groupTitle} ${title} ${desc} ${htmlToSearchText(pageHtml)}`.toLowerCase();
+      if (!terms.every((term) => hay.includes(term))) continue;
+      const cards = [];
+      for (const section of pageHtml.split('<section class="os-card').slice(1)) {
+        const text = htmlToSearchText(section);
+        if (!terms.every((term) => text.includes(term))) continue;
+        const m = section.match(/class="os-card-title">([^<]+)</);
+        if (m) cards.push(m[1].replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"'));
+      }
+      hits.push({ id, group: groupTitle, title, cards });
+    }
+  }
+  return hits;
+}
+
+export function renderOptionsNavHtml(current, ctx, query = "") {
+  const trimmed = String(query || "").trim();
+  if (!trimmed) return renderOptionsNav(current);
+  const hits = searchOptionsPages(ctx, trimmed);
+  if (hits.length === 0) {
+    return `<div class="os-search-empty">${escapeHtml(t("settings.searchEmpty"))}</div>`;
+  }
+  return `<div class="os-nav-group">${hits.map((hit) => {
+    const selected = hit.id === current;
+    const sub = hit.cards.slice(0, 2).join(" · ") || hit.group;
+    return `<button type="button" class="os-nav-item${selected ? " is-selected" : ""}" data-page="${hit.id}"${selected ? ' aria-current="page"' : ""}>
+      <span class="os-nav-icon">${pageIcon(hit.id)}</span>
+      <span class="os-nav-text">
+        <span class="os-nav-label">${escapeHtml(hit.title)}</span>
+        <span class="os-nav-sub">${escapeHtml(sub)}</span>
+      </span>
+    </button>`;
+  }).join("")}</div>`;
+}
+
 function renderOptionsNav(current) {
   return OPTIONS_GROUPS.map((group) => {
     const items = group.pages.map((id) => {
@@ -735,7 +793,10 @@ export function renderOptionsShell(ctx) {
         </div>
         <div class="os-body">
           <aside class="os-sidebar">
-            <nav class="os-nav" aria-label="${escapeHtml(t("opt.optionCategories"))}">${renderOptionsNav(page)}</nav>
+            <div class="os-search-wrap">
+              <input id="options-search" type="search" class="form-input os-search-input" autocomplete="off" spellcheck="false" placeholder="${escapeHtml(t("settings.searchPlaceholder"))}" aria-label="${escapeHtml(t("settings.searchPlaceholder"))}" value="${escapeHtml(ctx.searchQuery || "")}" />
+            </div>
+            <nav class="os-nav" aria-label="${escapeHtml(t("opt.optionCategories"))}">${renderOptionsNavHtml(page, ctx, ctx.searchQuery || "")}</nav>
           </aside>
           <div class="os-detail">
             <div class="os-page-head">

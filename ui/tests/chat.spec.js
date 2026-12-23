@@ -624,3 +624,21 @@ test("Up/Down input history is scoped per channel and query", async ({ page }) =
   await input.press("ArrowDown");
   await expect(input).toHaveValue("");
 });
+
+test("Options search filters pages across settings, highlights matches, and Escape clears it", async ({ page }) => {
+  await page.keyboard.press("Alt+o");
+  const search = page.locator("#options-search");
+  await expect(search).toBeVisible();
+  await search.fill("auto-away");
+  await expect(page.locator(".os-nav [data-page]")).toHaveCount(1);
+  await expect(page.locator('.os-nav [data-page="irc-options"]')).toBeVisible();
+  await search.press("Enter");
+  await expect(page.locator(".os-page-title")).toHaveText("Behavior");
+  await expect(page.locator(".os-card.is-search-match, .os-toggle.is-search-match")).toBeVisible();
+  const afterNav = page.locator("#options-search");
+  await afterNav.focus();
+  await afterNav.press("Escape");
+  await expect(afterNav).toHaveValue("");
+  await expect(page.locator("#options-modal-backdrop")).toBeVisible();
+  await expect(page.locator(".os-nav [data-page]").count()).resolves.toBeGreaterThan(10);
+});

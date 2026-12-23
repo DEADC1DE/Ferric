@@ -2059,6 +2059,37 @@ async fn run_client_loops<R, W>(
                         });
                     }
                 }
+                "305" | "306" => {
+                    let text = msg.params.last().cloned().unwrap_or_default();
+                    let own = own_nick.lock().ok().map(|n| n.clone()).unwrap_or_default();
+                    if !own.is_empty() {
+                        let away = (msg.command == "306").then(|| "*".to_string());
+                        let _ = event_tx.try_send(IrcEvent::UserAway {
+                            network: network.clone(),
+                            nick: own,
+                            away,
+                        });
+                    }
+                    if !text.is_empty() {
+                        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64;
+                        let _ = event_tx.try_send(IrcEvent::Message {
+                            sender_address: None,
+                            network: network.clone(),
+                            target: "status".into(),
+                            sender: "*".into(),
+                            spans: Vec::new(),
+                            text,
+                            is_notice: true,
+                            is_action: false,
+                            is_encrypted: false,
+                            timestamp: now,
+                            sender_host: None,
+                            msgid: None,
+                            reply_to: None,
+                            is_bot: false,
+                        });
+                    }
+                }
                 "318" => {
                     // End of WHOIS: not shown, as before.
                     whois_open = false;
