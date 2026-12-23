@@ -1977,3 +1977,17 @@ for (const style of ["classic", "modern-fluent", "nachtglas"]) {
       .toEqual(["https://github.com/DEADC1DE/Ferric/releases/tag/v9.9.9"]);
   });
 }
+
+test("auto-away sets AWAY after idle minutes and sending a message clears it", async ({ page }) => {
+  await page.clock.install();
+  await setSavedOptions(page, { autoAwayEnabled: true, autoAwayMinutes: "2", autoAwayMessage: "Coffee" });
+  await openTauriUi(page);
+  await page.clock.runFor(2 * 60_000 + 20_000);
+  await expect.poll(() => page.evaluate(() => window.__testTauri.calls.filter((c) => c.cmd === "send_raw").map((c) => c.args.raw)))
+    .toContain("AWAY :Coffee");
+  const input = page.locator("#chat-input");
+  await input.fill("I am back");
+  await input.press("Enter");
+  await expect.poll(() => page.evaluate(() => window.__testTauri.calls.filter((c) => c.cmd === "send_raw").map((c) => c.args.raw)))
+    .toContain("AWAY");
+});

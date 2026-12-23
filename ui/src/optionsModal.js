@@ -323,6 +323,16 @@ function renderBehaviorPage(ctx) {
       optToggle(p, "hideAwayReminders", "opt.hideAwayReminders"),
       optToggle(p, "sendTypingNotifications", "opt.sendTypingNotifications"),
     ].join(""))}
+    ${card(t("settings.secAutoAway"), `
+      ${optToggle(p, "autoAwayEnabled", "opt.autoAwayEnabled")}
+      <div class="os-form-grid">
+        <label for="opt-autoAwayMinutes">${escapeHtml(t("opt.autoAwayMinutes"))}</label>
+        <input id="opt-autoAwayMinutes" class="form-input os-input-sm" type="number" min="1" max="1440" data-opt="autoAwayMinutes" value="${escapeHtml(String(p.autoAwayMinutes ?? "15"))}" />
+        <label for="opt-autoAwayMessage">${escapeHtml(t("opt.autoAwayMessage"))}</label>
+        <input id="opt-autoAwayMessage" class="form-input" type="text" maxlength="400" data-opt="autoAwayMessage" value="${escapeHtml(p.autoAwayMessage ?? "Away")}" />
+      </div>
+      <p class="os-field-note os-indent">${escapeHtml(t("opt.autoAwayHint"))}</p>
+    `)}
   `;
 }
 

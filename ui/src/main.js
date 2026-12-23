@@ -44,6 +44,7 @@ import {
 } from "./addressBookModal.js";
 
 import { renderOptionsShell, optionsPageLabel, nickPreviewHtml } from "./optionsModal.js";
+import { cleanAwayMessage, isIdleForAutoAway } from "./autoAway.js";
 import { NICK_FORMATS, NICK_FORMAT_CUSTOM_MAX, DEFAULT_NICK_FORMAT, DEFAULT_NICK_FORMAT_CUSTOM, formatNick } from "./nickFormat.js";
 import { initDialogDrag } from "./dialogDrag.js";
 import { mountModern, rankLabel, rankGroup, chooseFavoriteIcon } from "./modern.js";
@@ -1895,6 +1896,7 @@ function attachStaticHandlers() {
           if (input.value === original) input.value = "";
           resizeChatInput(input);
           rememberInput(original, histKey);
+          noteUserActivity(true);
           if (reply && pendingReply === reply) clearPendingReply();
           await syncFromBackend();
           return;
@@ -5378,6 +5380,10 @@ async function handleUserInput(text, networkId = state.active_network) {
             await syncFromBackend();
           } else if (IRC_PASSTHROUGH_COMMANDS.has(cmd)) {
             await invoke("send_raw", { network: net.id, raw: text.slice(1) });
+            if (cmd === "AWAY") {
+              const awayArg = text.slice(1).trim().slice(4).replace(/^[\s:]+/, "").trim();
+              trackManualAway(net.id, awayArg);
+            }
           } else {
             // Not sent: a typo would otherwise reach the server. /raw sends any line on purpose.
             pushStatusNotice(net.id, t("cmd.unknown", { name: parts[0] }), net.active_buffer);
@@ -5394,6 +5400,7 @@ async function handleUserInput(text, networkId = state.active_network) {
     } else if (buf && isTauri) {
       try {
         await invoke("send_message", { network: net.id, target: buf.name, text });
+        noteUserActivity(true);
         await syncFromBackend();
       } catch {
         buf.messages.push({
@@ -5804,7 +5811,10 @@ async function runReferencePopupAction(item, context) {
     }
   };
   switch (item.action) {
-    case "raw": await raw(item.command); break;
+    case "raw":
+      await raw(item.command);
+      if (item.command === "AWAY" && context.network) trackManualAway(context.network, "");
+      break;
     case "quit": await raw(quitLine()); break;
     case "names": { const value = ask(t("prompt.names")).trim(); if (validIrcToken(value)) await raw(`NAMES ${value}`); break; }
     case "join": { const value = ask(t("prompt.join")).trim(); if (validIrcToken(value)) await raw(`JOIN ${value}`); break; }
@@ -5855,7 +5865,7 @@ async function runReferencePopupAction(item, context) {
       break;
     }
     case "nick": { const value = ask(t("prompt.newNick")).trim(); if (validIrcToken(value)) await raw(`NICK ${value}`); break; }
-    case "away-prompt": { const value = ask(t("prompt.away")).replace(/[\r\n\x00]/g, " ").trim(); if (value.length <= 400) await raw(`AWAY :${value}`); break; }
+    case "away-prompt": { const value = ask(t("prompt.away")).replace(/[\r\n\x00]/g, " ").trim(); if (value.length <= 400) { await raw(`AWAY :${value}`); trackManualAway(context.network, value); } break; }
     case "notice": { const to = ask(t("prompt.nick")).trim(); const text = ask(t("prompt.notice")).replace(/[\r\n\x00]/g, " ").trim(); const line = `NOTICE ${to} :${text}`; if (validIrcToken(to) && text) { await raw(line); if (isTauri && context.network && line.length <= 510 && !/[\r\n\x00]/.test(line)) echoSentNotice(context.network, to, text); } break; }
     case "ctcp": { const nick = getNick(); if (validIrcToken(nick)) await raw(`PRIVMSG ${nick} :\x01${item.command}\x01`); break; }
     case "invite-here": { const nick = getNick(); const channel = getChannel(); if (validIrcToken(nick) && validIrcToken(channel)) await raw(`INVITE ${nick} ${channel}`); break; }
@@ -6848,6 +6858,9 @@ const DEFAULT_APP_OPTIONS = {
   skipMotdOnConnect: false,
   hidePingPong: true,
   cancelAwayOnActivity: false,
+  autoAwayEnabled: false,
+  autoAwayMinutes: "15",
+  autoAwayMessage: "Away",
   sendTypingNotifications: true,
   hideAwayReminders: false,
   eventsSound: false,
@@ -7046,9 +7059,64 @@ function syncSettingsFromAppOptions() {
 syncSettingsFromAppOptions();
 applyRemoteGuiPreference(document.documentElement, resolveRemoteGuiFlag(appOptions));
 
+let lastUserActivityAt = Date.now();
+let autoAwayTimer = null;
+const autoAwayNetworks = new Set();
+const manualAwayNetworks = new Set();
+
+function trackManualAway(networkId, reason) {
+  if (!networkId) return;
+  if (String(reason ?? "").trim()) {
+    manualAwayNetworks.add(networkId);
+    autoAwayNetworks.delete(networkId);
+  } else {
+    manualAwayNetworks.delete(networkId);
+    autoAwayNetworks.delete(networkId);
+  }
+}
+
+function clearAwayNetworks(sets) {
+  const ids = new Set();
+  for (const set of sets) {
+    for (const id of set) ids.add(id);
+    set.clear();
+  }
+  if (!isTauri) return;
+  for (const id of ids) {
+    if (state.networks[id]?.connected) {
+      void invoke("send_raw", { network: id, raw: "AWAY" }).catch(() => {});
+    }
+  }
+}
+
+function noteUserActivity(isSend = false) {
+  const now = Date.now();
+  if (isSend || now - lastUserActivityAt >= 1000) lastUserActivityAt = now;
+  if (isSend) {
+    if (autoAwayNetworks.size || (appOptions.cancelAwayOnActivity && manualAwayNetworks.size)) {
+      clearAwayNetworks(appOptions.cancelAwayOnActivity ? [autoAwayNetworks, manualAwayNetworks] : [autoAwayNetworks]);
+    }
+  } else if (appOptions.cancelAwayOnActivity && (autoAwayNetworks.size || manualAwayNetworks.size)) {
+    clearAwayNetworks([autoAwayNetworks, manualAwayNetworks]);
+  }
+}
+
+function checkAutoAway() {
+  if (!isTauri || !appOptions.autoAwayEnabled) return;
+  if (!isIdleForAutoAway(Date.now(), lastUserActivityAt, appOptions.autoAwayMinutes)) return;
+  const reason = cleanAwayMessage(appOptions.autoAwayMessage);
+  for (const net of Object.values(state.networks)) {
+    if (!net?.connected || autoAwayNetworks.has(net.id) || manualAwayNetworks.has(net.id)) continue;
+    autoAwayNetworks.add(net.id);
+    void invoke("send_raw", { network: net.id, raw: `AWAY :${reason}` })
+      .catch(() => autoAwayNetworks.delete(net.id));
+  }
+}
+
 function saveAppOptions(opts) {
   appOptions = { ...appOptions, ...opts };
   if (!appOptions.sendTypingNotifications) resetTyping();
+  if (!appOptions.autoAwayEnabled && autoAwayNetworks.size) clearAwayNetworks([autoAwayNetworks]);
   writeJsonSetting(OPTIONS_STORAGE_KEY, withoutSecrets(appOptions));
   syncSettingsFromAppOptions();
   applyRemoteGuiPreference(document.documentElement, resolveRemoteGuiFlag(appOptions));
@@ -8690,6 +8758,13 @@ async function initTauri() {
           if (!document.hidden && changedAvatars.size && !avatarFrame) flushAvatars();
         });
       }
+      if (!autoAwayTimer) {
+        const onInput = () => noteUserActivity(false);
+        document.addEventListener("pointerdown", onInput, { passive: true });
+        document.addEventListener("keydown", onInput, { passive: true });
+        document.addEventListener("wheel", onInput, { passive: true });
+        autoAwayTimer = setInterval(checkAutoAway, 15_000);
+      }
       try {
         await listen("irc-event", (event) => {
           noteActivity("irc");
@@ -8701,6 +8776,10 @@ async function initTauri() {
           }
           if (ircEvent?.type === "Avatar") return;
           if (ircEvent?.type === "Connected" || ircEvent?.type === "Disconnected") invalidateFishModes();
+          if (ircEvent?.type === "Disconnected" && payload?.network) {
+            autoAwayNetworks.delete(payload.network);
+            manualAwayNetworks.delete(payload.network);
+          }
           const net = payload && state.networks[payload.network];
           if (ircEvent?.type === "Message" && typeof payload?.sender === "string" && payload.sender_host) {
             rememberSenderHost(payload.sender, payload.sender_host);
