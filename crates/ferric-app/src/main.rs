@@ -1677,6 +1677,22 @@ fn build_tray_menu(
         .map_err(|e| e.to_string())
 }
 
+/// Why this desktop cannot take a tray icon, as a code the interface translates.
+#[cfg(target_os = "linux")]
+fn tray_problem() -> Option<&'static str> {
+    // The tray crate panics when none of these can be loaded. The library stays loaded: GTK types
+    // it may have registered must not point into unloaded code.
+    let found = [
+        "libayatana-appindicator3.so.1",
+        "libappindicator3.so.1",
+        "libayatana-appindicator3.so",
+        "libappindicator3.so",
+    ]
+    .into_iter()
+    .any(|name| unsafe { libloading::Library::new(name) }.map(std::mem::forget).is_ok());
+    (!found).then_some("TRAY_NO_LIBRARY")
+}
+
 /// `show_label` and `quit_label` are the tray menu texts in the interface language; they default
 /// to English. Calling this again with new labels while the tray exists updates its menu.
 #[tauri::command]
@@ -1687,15 +1703,33 @@ fn set_minimize_to_tray(
     quit_label: Option<String>,
     state: State<'_, Arc<AppSharedState>>,
 ) -> Result<(), String> {
+    state.minimize_to_tray.store(value, Ordering::Relaxed);
+    let result = update_tray(app, value, show_label, quit_label);
+    if result.is_err() {
+        // Without an icon a hidden window could not be brought back.
+        state.minimize_to_tray.store(false, Ordering::Relaxed);
+    }
+    result
+}
+
+fn update_tray(
+    app: tauri::AppHandle,
+    value: bool,
+    show_label: Option<String>,
+    quit_label: Option<String>,
+) -> Result<(), String> {
     use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 
-    state.minimize_to_tray.store(value, Ordering::Relaxed);
     if value {
         let show_label = show_label.unwrap_or_else(|| "Show Ferric".to_string());
         let quit_label = quit_label.unwrap_or_else(|| "Quit".to_string());
         if let Some(tray) = app.tray_by_id("main") {
             let menu = build_tray_menu(&app, &show_label, &quit_label)?;
             return tray.set_menu(Some(menu)).map_err(|e| e.to_string());
+        }
+        #[cfg(target_os = "linux")]
+        if let Some(problem) = tray_problem() {
+            return Err(problem.to_string());
         }
         let menu = build_tray_menu(&app, &show_label, &quit_label)?;
 
