@@ -4476,8 +4476,22 @@ fn is_display_accessible() -> bool {
     false
 }
 
+fn main() {
+    // NVIDIA's driver ends WebKitGTK on Wayland with a protocol error when explicit sync is on.
+    // Set here, because changing the environment is only safe before the runtime starts threads.
+    #[cfg(target_os = "linux")]
+    if std::path::Path::new("/sys/module/nvidia").exists()
+        && (std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty())
+            || std::env::var_os("XDG_SESSION_TYPE").is_some_and(|v| v == "wayland"))
+        && std::env::var_os("__NV_DISABLE_EXPLICIT_SYNC").is_none()
+    {
+        std::env::set_var("__NV_DISABLE_EXPLICIT_SYNC", "1");
+    }
+    run();
+}
+
 #[tokio::main]
-async fn main() {
+async fn run() {
     #[cfg(target_os = "linux")]
     {
         if !is_display_accessible() {
