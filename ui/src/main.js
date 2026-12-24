@@ -7030,6 +7030,10 @@ function readAppOptions() {
   // no choice: the new defaults apply once. From then on the saved value counts.
   if ((saved?.optionsVersion ?? 1) < 3) {
     for (const key of IRC_SWITCHES_RESET_IN_V3) opts[key] = DEFAULT_APP_OPTIONS[key];
+    // The old default feeds move to the new ones. A list saved since then is the user's own, also an empty one.
+    if (!opts.rssUrls || opts.rssUrls.includes("tagesschau.de") || opts.rssUrls.includes("nytimes.com")) {
+      opts.rssUrls = DEFAULT_APP_OPTIONS.rssUrls;
+    }
   }
   for (const key of IRC_SWITCHES_REMOVED) delete opts[key];
   opts.optionsVersion = 3;
@@ -7037,9 +7041,6 @@ function readAppOptions() {
   opts.nickFormatCustom = textSetting(opts.nickFormatCustom, NICK_FORMAT_CUSTOM_MAX, DEFAULT_NICK_FORMAT_CUSTOM);
   // The old default without milliseconds moves to the new one.
   if (opts.timestampFormat === "[HH:nn:ss]") opts.timestampFormat = DEFAULT_APP_OPTIONS.timestampFormat;
-  if (!opts.rssUrls || opts.rssUrls.includes("tagesschau.de") || opts.rssUrls.includes("nytimes.com")) {
-    opts.rssUrls = DEFAULT_APP_OPTIONS.rssUrls;
-  }
   // A password saved by an older build is removed from storage and not loaded.
   if (saved && typeof saved === "object" && "proxyPassword" in saved) {
     writeJsonSetting(OPTIONS_STORAGE_KEY, withoutSecrets(opts));

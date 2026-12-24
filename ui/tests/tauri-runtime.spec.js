@@ -835,6 +835,38 @@ test("an options file saved before version 3 takes the new IRC defaults once, an
   expect(raws.some((raw) => raw.startsWith("WHOIS"))).toBe(false);
 });
 
+const fetchedFeeds = (page) => page.evaluate(() => window.__testTauri.calls.filter((c) => c.cmd === "fetch_rss_feed").map((c) => c.args.url));
+
+test("the old default feeds are replaced once, and a list of the user survives a restart", async ({ page }) => {
+  // Written once, so the reloads below start with what the app saved.
+  await page.addInitScript(() => {
+    if (!localStorage.getItem("ferric-options")) {
+      localStorage.setItem("ferric-options", JSON.stringify({ rssUrls: "https://www.tagesschau.de/xml/rss2/" }));
+    }
+  });
+  await openTauriUi(page);
+  await expect.poll(() => fetchedFeeds(page)).toEqual([
+    "https://wid.cert-bund.de/content/public/securityAdvisory/rss",
+    "https://www.heise.de/security/Alerts/feed.xml",
+  ]);
+
+  const own = ["https://www.tagesschau.de/index~rss2.xml", "https://feeds.example.net/rss"];
+  const saveFeeds = async (text) => {
+    await page.locator("#btn-open-options").evaluate((button) => button.click());
+    await page.locator('.os-nav [data-page="display-rss"]').click();
+    await page.locator('[data-opt="rssUrls"]').fill(text);
+    await page.locator("#options-ok").click();
+  };
+  await saveFeeds(own.join("\n"));
+  await page.reload();
+  await expect.poll(() => fetchedFeeds(page)).toEqual(own);
+
+  await saveFeeds("");
+  await page.reload();
+  await expect(page.locator("#toolbar-rss")).toContainText("No headlines");
+  expect(await fetchedFeeds(page)).toEqual([]);
+});
+
 test("a choice saved at version 3 is kept, not reset", async ({ page }) => {
   await setSavedOptions(page, { channelKeepOpenOnKickQuit: false, showActiveCtcp: true });
   await openTauriUi(page);
