@@ -1677,9 +1677,44 @@ fn build_tray_menu(
         .map_err(|e| e.to_string())
 }
 
-/// Why this desktop cannot take a tray icon, as a code the interface translates.
+/// Whether the desktop shows tray icons now. Waits at most half a second for the answer, on a
+/// thread of its own because D-Bus may not answer at all.
+/// shortcut: a panel with only the old XEmbed tray counts as none, ask X11 for its owner if needed.
 #[cfg(target_os = "linux")]
-fn tray_problem() -> Option<&'static str> {
+fn tray_host_present() -> bool {
+    use gtk::gio;
+    use gtk::glib::variant::ToVariant;
+    const WATCHER: &str = "org.kde.StatusNotifierWatcher";
+    let limit = Duration::from_millis(500);
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let answer = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE).and_then(|bus| {
+            bus.call_sync(
+                Some(WATCHER),
+                "/StatusNotifierWatcher",
+                "org.freedesktop.DBus.Properties",
+                "Get",
+                Some(&(WATCHER, "IsStatusNotifierHostRegistered").to_variant()),
+                None,
+                gio::DBusCallFlags::NO_AUTO_START,
+                limit.as_millis() as i32,
+                gio::Cancellable::NONE,
+            )
+        });
+        let _ = tx.send(answer.is_ok_and(|v| v.get::<(gtk::glib::Variant,)>().and_then(|(v,)| v.get()) == Some(true)));
+    });
+    rx.recv_timeout(limit).unwrap_or(false)
+}
+
+/// Why this desktop cannot take a tray icon, as a code the interface translates. Runs on the main
+/// thread, as GTK demands.
+#[cfg(target_os = "linux")]
+fn tray_problem(at_start: bool) -> Option<&'static str> {
+    use gtk::gdk::prelude::*;
+    // GTK does not report a minimised window on Wayland.
+    if gtk::gdk::Display::default().is_some_and(|display| display.backend().is_wayland()) {
+        return Some("TRAY_WAYLAND");
+    }
     // The tray crate panics when none of these can be loaded. The library stays loaded: GTK types
     // it may have registered must not point into unloaded code.
     let found = [
@@ -1690,7 +1725,18 @@ fn tray_problem() -> Option<&'static str> {
     ]
     .into_iter()
     .any(|name| unsafe { libloading::Library::new(name) }.map(std::mem::forget).is_ok());
-    (!found).then_some("TRAY_NO_LIBRARY")
+    if !found {
+        return Some("TRAY_NO_LIBRARY");
+    }
+    // With autostart Ferric can be there before the tray is. The icon appears once the tray does,
+    // and the minimise event asks again before it hides the window.
+    (!at_start && !tray_host_present()).then_some("TRAY_NO_HOST")
+}
+
+/// Hides the minimised window; the tray icon brings it back.
+fn hide_to_tray(window: &tauri::Window) {
+    let _ = window.set_skip_taskbar(true);
+    let _ = window.hide();
 }
 
 /// `show_label` and `quit_label` are the tray menu texts in the interface language; they default
@@ -1720,6 +1766,12 @@ fn update_tray(
 ) -> Result<(), String> {
     use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 
+    // The interface sends the saved option once at start.
+    #[cfg(target_os = "linux")]
+    let at_start = {
+        static CALLED: AtomicBool = AtomicBool::new(false);
+        !CALLED.swap(true, Ordering::Relaxed)
+    };
     if value {
         let show_label = show_label.unwrap_or_else(|| "Show Ferric".to_string());
         let quit_label = quit_label.unwrap_or_else(|| "Quit".to_string());
@@ -1728,7 +1780,7 @@ fn update_tray(
             return tray.set_menu(Some(menu)).map_err(|e| e.to_string());
         }
         #[cfg(target_os = "linux")]
-        if let Some(problem) = tray_problem() {
+        if let Some(problem) = tray_problem(at_start) {
             return Err(problem.to_string());
         }
         let menu = build_tray_menu(&app, &show_label, &quit_label)?;
@@ -4694,8 +4746,19 @@ async fn run() {
                                 shared.app_state.lock().await.set_window_focused(false);
                             });
                             if state.minimize_to_tray.load(Ordering::Relaxed) {
-                                let _ = window.set_skip_taskbar(true);
-                                let _ = window.hide();
+                                #[cfg(not(target_os = "linux"))]
+                                hide_to_tray(window);
+                                // The tray can be missing or gone. Asked off the main thread, so
+                                // the window may be back by the time the answer is there.
+                                #[cfg(target_os = "linux")]
+                                {
+                                    let window = window.clone();
+                                    std::thread::spawn(move || {
+                                        if tray_host_present() && window.is_minimized().unwrap_or(false) {
+                                            hide_to_tray(&window);
+                                        }
+                                    });
+                                }
                             }
                         }
                     }

@@ -1038,6 +1038,7 @@ version = "0.6.4"
 dependencies = [
  "base64 0.22.1",
  "ferric-core",
+ "gtk",
  "image",
  "libloading",
  "reqwest 0.12.28",
