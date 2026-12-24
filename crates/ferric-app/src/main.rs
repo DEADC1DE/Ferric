@@ -4242,6 +4242,18 @@ fn external_url_allowed(url: &str) -> bool {
             .all(|c| !c.is_control() && !c.is_whitespace() && !matches!(c, '"' | '\'' | '<' | '>' | '`'))
 }
 
+/// Whether a link is `mailto:` with exactly one plain address. Only these characters pass, so no
+/// parameters, escapes or further addresses reach the mail program.
+fn mailto_allowed(url: &str) -> bool {
+    let Some((name, domain)) = url.strip_prefix("mailto:").and_then(|address| address.split_once('@')) else {
+        return false;
+    };
+    let plain = |part: &str, extra: &str| {
+        !part.is_empty() && part.chars().all(|c| c.is_ascii_alphanumeric() || extra.contains(c))
+    };
+    url.len() <= 261 && plain(name, "._+-") && plain(domain, ".-")
+}
+
 /// `latest` is newer than `current`. Both are `major.minor.patch`, with or without a leading `v`.
 fn version_is_newer(latest: &str, current: &str) -> bool {
     fn parts(raw: &str) -> [u64; 3] {
@@ -4337,10 +4349,10 @@ mod update_check_tests {
     }
 }
 
-/// Opens a URL in the user's default browser safely.
+/// Opens a URL in the user's default browser, or a mail address in the mail program, safely.
 #[tauri::command]
 fn open_external_url(url: String) -> Result<(), String> {
-    if !external_url_allowed(&url) {
+    if !external_url_allowed(&url) && !mailto_allowed(&url) {
         return Err("Only http and https URLs without spaces or control characters can be opened".to_string());
     }
     #[cfg(target_os = "windows")]
@@ -4930,7 +4942,7 @@ mod fish_scope_tests {
 
 #[cfg(test)]
 mod external_url_tests {
-    use super::external_url_allowed;
+    use super::{external_url_allowed, mailto_allowed};
 
     #[test]
     fn only_plain_http_urls_are_allowed() {
@@ -4941,6 +4953,32 @@ mod external_url_tests {
         assert!(!external_url_allowed("https://example.com/\"x\""));
         assert!(!external_url_allowed("https://example.com/\n"));
         assert!(!external_url_allowed(&format!("https://e.com/{}", "a".repeat(2100))));
+        assert!(!external_url_allowed("mailto:name@example.net"));
+    }
+
+    #[test]
+    fn only_one_plain_mail_address_is_allowed() {
+        assert!(mailto_allowed("mailto:name@example.net"));
+        assert!(mailto_allowed("mailto:first.last+irc_x-1@mail.example.net"));
+        for bad in [
+            "name@example.net",
+            "https://name@example.net",
+            "mailto:",
+            "mailto:name",
+            "mailto:@example.net",
+            "mailto:name@",
+            "mailto:a@example.net,b@example.net",
+            "mailto:a@b@example.net",
+            "mailto:name@example.net?attach=x",
+            "mailto:na%20me@example.net",
+            "mailto:na me@example.net",
+            "mailto:\"name\"@example.net",
+            "mailto:name@example.net\n",
+            "mailto:name@example.net&calc",
+        ] {
+            assert!(!mailto_allowed(bad), "{bad}");
+        }
+        assert!(!mailto_allowed(&format!("mailto:{}@example.net", "a".repeat(300))));
     }
 }
 
