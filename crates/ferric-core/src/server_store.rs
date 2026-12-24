@@ -71,7 +71,8 @@ impl ServerStore {
     pub fn open(path: &Path) -> R<Self> {
         let conn = Connection::open(path)?;
         conn.execute_batch(
-            "CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value BLOB NOT NULL);
+            "PRAGMA secure_delete = ON;
+             CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value BLOB NOT NULL);
              CREATE TABLE IF NOT EXISTS servers (
                 position INTEGER NOT NULL, host TEXT NOT NULL, port INTEGER NOT NULL,
                 use_tls INTEGER NOT NULL, password BLOB, nick TEXT NOT NULL, altnick TEXT NOT NULL,
@@ -82,6 +83,10 @@ impl ServerStore {
              CREATE TABLE IF NOT EXISTS ui_state (key TEXT PRIMARY KEY, value TEXT NOT NULL);",
         )?;
         let mut store = ServerStore { conn, key: None };
+        // 0: written by a version that left deleted passwords in the file, or the last scrub failed.
+        if store.conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))? == 0 {
+            store.scrub();
+        }
         #[cfg(any(windows, target_os = "linux"))]
         if let (Some(blob), Some(check)) = (store.meta(LOGIN_KEY)?, store.meta("check")?) {
             // Another profile, a stale key or damaged data must leave manual unlock available.
@@ -98,6 +103,13 @@ impl ServerStore {
             }
         }
         Ok(store)
+    }
+
+    /// Rebuilds the file, so no deleted or replaced password stays readable in its unused parts.
+    /// `secure_delete` only covers what is deleted while it is on. The data is already saved, so a
+    /// failure is not reported; `user_version` stays 0 and the next `open` retries.
+    fn scrub(&self) {
+        let _ = self.conn.execute_batch("VACUUM; PRAGMA user_version = 1;");
     }
 
     fn meta(&self, key: &str) -> R<Option<Vec<u8>>> {
@@ -254,6 +266,7 @@ impl ServerStore {
                 self.conn.execute("UPDATE fish_keys SET key = ?1 WHERE section = ?2", params![stored, e.section])?;
             }
             self.bump()?;
+            self.conn.execute_batch("PRAGMA user_version = 0")?;
             Ok(())
         })();
         if result.is_err() {
@@ -261,6 +274,9 @@ impl ServerStore {
             self.key = old_key;
         }
         self.conn.execute_batch(if result.is_ok() { "COMMIT" } else { "ROLLBACK" })?;
+        if result.is_ok() {
+            self.scrub();
+        }
         result
     }
 
@@ -269,10 +285,11 @@ impl ServerStore {
     pub fn forget_master(&mut self) -> R<()> {
         self.conn.execute_batch(
             "BEGIN; DELETE FROM meta WHERE key IN ('salt', 'check', 'windows_key', 'linux_key'); UPDATE servers SET password = NULL;
-             DELETE FROM fish_keys; COMMIT;",
+             DELETE FROM fish_keys; PRAGMA user_version = 0; COMMIT;",
         )?;
         self.key = None;
         self.bump()?;
+        self.scrub();
         Ok(())
     }
 
@@ -768,6 +785,73 @@ mod tests {
         again.set_master(Some("m4ster"), None).unwrap();
         assert!(!ServerStore::open(&db).unwrap().is_locked().unwrap());
         assert_eq!(raw_passwords(&db)[0].as_deref(), Some(b"secret".as_slice()));
+    }
+
+    /// How many of `secrets` can be read in the database file or a file SQLite keeps next to it.
+    fn readable(db: &Path, secrets: &[String]) -> usize {
+        let mut bytes = fs::read(db).unwrap();
+        for side in ["-journal", "-wal"] {
+            bytes.extend(fs::read(format!("{}{side}", db.display())).unwrap_or_default());
+        }
+        secrets.iter().filter(|s| bytes.windows(s.len()).any(|w| w == s.as_bytes())).count()
+    }
+
+    #[test]
+    fn a_master_password_leaves_no_plain_text_in_the_file() {
+        let dir = temp_dir("scrub");
+        let db = dir.join("ferric.db");
+        let passwords: Vec<String> = (0..17).map(|i| format!("server-password-{i:02}")).collect();
+        let keys: Vec<String> = (0..17).map(|i| format!("cbc:channel-key-{i:02}")).collect();
+        let secrets = [passwords.clone(), keys.clone()].concat();
+        let rows: Vec<_> = (0..17).map(|i| row(&format!("s{i}.example.net"), Some(&passwords[i]))).collect();
+        let mut s = ServerStore::open(&db).unwrap();
+        s.save_rows(&rows, None).unwrap();
+        for (i, key) in keys.iter().enumerate() {
+            s.set_fish_key(&format!("net{i}:#room"), key).unwrap();
+        }
+        assert_eq!(readable(&db, &secrets), 34);
+        s.set_master(None, Some("m4ster")).unwrap();
+        assert_eq!(readable(&db, &secrets), 0);
+        assert_eq!(s.rows().unwrap(), rows);
+
+        // Removed and set again, and forgotten afterwards.
+        s.set_master(Some("m4ster"), None).unwrap();
+        assert_eq!(readable(&db, &secrets), 34);
+        s.set_master(None, Some("m4ster")).unwrap();
+        assert_eq!(readable(&db, &secrets), 0);
+        s.forget_master().unwrap();
+        assert_eq!(readable(&db, &secrets), 0);
+
+        // Without a master password a deleted key is overwritten at once.
+        s.set_fish_key("net:#room", &keys[0]).unwrap();
+        assert_eq!(readable(&db, &secrets), 1);
+        s.delete_fish_key("net:#room").unwrap();
+        assert_eq!(readable(&db, &secrets), 0);
+        drop(s);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn plain_text_left_by_an_older_version_goes_at_the_next_start() {
+        let dir = temp_dir("scrub-old");
+        let db = dir.join("ferric.db");
+        let secrets = ["left-by-an-older-version".to_string()];
+        let s = ServerStore::open(&db).unwrap();
+        let old = Connection::open(&db).unwrap();
+        old.execute("INSERT INTO fish_keys VALUES ('net:#room', ?1, '')", [secrets[0].as_bytes()]).unwrap();
+        old.execute_batch("PRAGMA secure_delete = OFF; DELETE FROM fish_keys; PRAGMA user_version = 0;").unwrap();
+        assert_eq!(readable(&db, &secrets), 1);
+
+        // Another reader has the file: the scrub fails, which is not an error, and is tried again.
+        s.conn.busy_timeout(std::time::Duration::ZERO).unwrap();
+        old.execute_batch("BEGIN; SELECT * FROM meta;").unwrap();
+        s.scrub();
+        assert_eq!(readable(&db, &secrets), 1);
+        drop(old);
+        drop(s);
+        drop(ServerStore::open(&db).unwrap());
+        assert_eq!(readable(&db, &secrets), 0);
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
