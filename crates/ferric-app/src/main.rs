@@ -135,20 +135,17 @@ fn resolve_config_paths(
     })
 }
 
-/// Status line shown when blow.ini exists but cannot be parsed.
-const BLOW_UNREADABLE_NOTICE: &str = "blow.ini could not be read; FiSH keys not loaded";
+/// Shown, with the reason after it, when the FiSH keys are locked or cannot be read.
+const FISH_KEYS_NOTICE: &str = "FiSH keys could not be loaded";
 
 /// The FiSH keys from ferric.db. The app's own blow.ini is imported first (new keys only) and
-/// deleted when all its keys are stored. An error or a locked store gives no keys, with `false`
-/// so the caller can show a status line; it never aborts a connect.
-fn load_fish_keys(state: &AppSharedState) -> (HashMap<String, String>, bool) {
-    match with_store(state, |s| {
+/// deleted when all its keys are stored. A locked store or an error gives the line to show.
+fn load_fish_keys(state: &AppSharedState) -> Result<HashMap<String, String>, String> {
+    with_store(state, |s| {
         import_own_blow_ini(state, s)?;
         s.fish_key_map()
-    }) {
-        Ok(keys) => (keys, true),
-        Err(_) => (HashMap::new(), false),
-    }
+    })
+    .map_err(|error| format!("{FISH_KEYS_NOTICE}: {error}"))
 }
 
 /// Imports the app's own blow.ini, if there is one: new keys only, then deletes the file when
@@ -647,6 +644,8 @@ struct ReconnectSpec {
     proxy: Option<ProxyConfig>,
     proxy_password: Option<String>,
     attempts: u32,
+    /// The user has been told in this outage that the FiSH keys are missing.
+    keys_reported: bool,
     /// Counts up with each connect the user starts. A reconnect chain waiting from an earlier
     /// generation stops when it wakes, so only one chain runs per network.
     generation: u64,
@@ -707,9 +706,17 @@ fn remember_connect(
     let generation = specs.get(&config.network).map_or(0, |spec| spec.generation + 1);
     specs.insert(
         config.network.clone(),
-        ReconnectSpec { config: config.clone(), proxy, proxy_password, attempts: 0, generation },
+        ReconnectSpec { config: config.clone(), proxy, proxy_password, attempts: 0, keys_reported: false, generation },
     );
     generation
+}
+
+/// Whether a failed try gets a line: missing FiSH keys are reported once per outage, not on every try.
+fn failure_is_news(specs: &mut HashMap<String, ReconnectSpec>, network: &str, error: &str) -> bool {
+    match specs.get_mut(network) {
+        Some(spec) if error.starts_with(FISH_KEYS_NOTICE) => !std::mem::replace(&mut spec.keys_reported, true),
+        _ => true,
+    }
 }
 
 /// Schedules the next try of the chain `generation` after a lost connection, the Options delay from now.
@@ -752,8 +759,11 @@ async fn reconnect_now(state: Arc<AppSharedState>, app: tauri::AppHandle, networ
         return;
     };
     if let Err(error) = open_connection(Arc::clone(&state), app.clone(), network.clone(), conn_token, config, proxy, proxy_password, generation).await {
-        let text = format!("Reconnect attempt {attempt} failed: {error}");
-        reconnect_status(state.as_ref(), &app, &network, text).await;
+        let news = state.reconnect.lock().is_ok_and(|mut specs| failure_is_news(&mut specs, &network, &error));
+        if news {
+            let text = format!("Reconnect attempt {attempt} failed: {error}");
+            reconnect_status(state.as_ref(), &app, &network, text).await;
+        }
         schedule_reconnect(state, app, network, generation);
     }
 }
@@ -766,35 +776,50 @@ async fn open_connection(
     app: tauri::AppHandle,
     network: String,
     conn_token: u64,
-    mut config: ConnectConfig,
+    config: ConnectConfig,
     proxy: Option<ProxyConfig>,
     proxy_password: Option<String>,
     generation: u64,
 ) -> Result<(), String> {
-    config.allow_self_signed = state.allow_self_signed.load(Ordering::Relaxed);
-    config.skip_motd = state.skip_motd.load(Ordering::Relaxed);
-    if let Err(error) = pin_certificate(&state.paths, &mut config, proxy.as_ref(), proxy_password.as_deref()).await {
-        release_connection(state.as_ref(), &network, conn_token).await;
-        return Err(error);
-    }
-    let (event_tx, event_rx) = mpsc::channel::<IrcEvent>(EVENT_QUEUE);
-    let mut client = IrcClient::new(config, event_tx);
-    client.set_proxy(proxy, proxy_password);
-    client.set_debug_log(Some(Arc::clone(&state.debug_log)));
-    client.use_fish_prefs(Arc::clone(&state.fish_prefs));
-    let (blow_keys, _) = load_fish_keys(state.as_ref());
-    for (target, key) in &blow_keys {
-        client.set_fish_key(target, key).await;
-    }
-    if let Err(error) = client.connect().await {
-        release_connection(state.as_ref(), &network, conn_token).await;
-        return Err(error);
-    }
-    let client = Arc::new(client);
-    if store_connection(state.as_ref(), network.clone(), conn_token, Arc::clone(&client)).await {
+    if let Some((client, event_rx)) = start_client(&state, &network, conn_token, config, proxy, proxy_password).await? {
         spawn_event_loop(state, app, network, client, event_rx, generation);
     }
     Ok(())
+}
+
+/// Checks the certificate, loads the FiSH keys and starts the connection. Without the keys nothing is
+/// connected: keyed channels would be sent in plain text. None when the network was closed meanwhile.
+async fn start_client(
+    state: &AppSharedState,
+    network: &str,
+    conn_token: u64,
+    mut config: ConnectConfig,
+    proxy: Option<ProxyConfig>,
+    proxy_password: Option<String>,
+) -> Result<Option<(Arc<IrcClient>, mpsc::Receiver<IrcEvent>)>, String> {
+    config.allow_self_signed = state.allow_self_signed.load(Ordering::Relaxed);
+    config.skip_motd = state.skip_motd.load(Ordering::Relaxed);
+    let started = async {
+        pin_certificate(&state.paths, &mut config, proxy.as_ref(), proxy_password.as_deref()).await?;
+        let blow_keys = load_fish_keys(state)?;
+        let (event_tx, event_rx) = mpsc::channel::<IrcEvent>(EVENT_QUEUE);
+        let mut client = IrcClient::new(config, event_tx);
+        client.set_proxy(proxy, proxy_password);
+        client.set_debug_log(Some(Arc::clone(&state.debug_log)));
+        client.use_fish_prefs(Arc::clone(&state.fish_prefs));
+        client.replace_fish_keys(blow_keys).await;
+        client.connect().await?;
+        Ok((Arc::new(client), event_rx))
+    }
+    .await;
+    match started {
+        Ok((client, event_rx)) => {
+            let stored = store_connection(state, network.to_string(), conn_token, Arc::clone(&client)).await;
+            Ok(stored.then_some((client, event_rx)))
+        }
+        Err(error) if release_connection(state, network, conn_token).await => Err(error),
+        Err(_) => Ok(None),
+    }
 }
 
 /// The settings of a network's last connect, for connecting it again by hand. Starts its count of
@@ -806,6 +831,7 @@ fn remembered_settings(
 ) -> Option<(ConnectConfig, Option<ProxyConfig>, Option<String>, u64)> {
     let spec = specs.get_mut(network)?;
     spec.attempts = 0;
+    spec.keys_reported = false;
     spec.generation += 1;
     Some((spec.config.clone(), spec.proxy.clone(), spec.proxy_password.clone(), spec.generation))
 }
@@ -919,7 +945,7 @@ async fn connect_network(
     if with_store(&state, |s| s.is_locked())? {
         return Err(ferric_core::server_store::StoreError::Locked.to_string());
     }
-    let (blow_keys, blow_ok) = load_fish_keys(&state);
+    let blow_keys = load_fish_keys(&state);
     let Some(conn_token) = reserve_connection(state.inner().as_ref(), &network_id).await else {
         return Err(format!("Network '{}' is already connected or connecting", network_id));
     };
@@ -931,9 +957,8 @@ async fn connect_network(
     client.set_proxy(proxy, proxy_password);
     client.set_debug_log(Some(Arc::clone(&state.debug_log)));
     client.use_fish_prefs(Arc::clone(&state.fish_prefs));
-    for (target, key) in &blow_keys {
-        client.set_fish_key(target, key).await;
-    }
+    let keys_error = blow_keys.as_ref().err().cloned();
+    client.replace_fish_keys(blow_keys.unwrap_or_default()).await;
     if let Err(error) = client.connect().await {
         release_connection(state.inner().as_ref(), &network_id, conn_token).await;
         run_lifecycle_event(state.inner().as_ref(), Some(&app_handle), Some(&network_id), "connectfail", error.clone()).await;
@@ -944,8 +969,8 @@ async fn connect_network(
     if !store_connection(state.inner().as_ref(), network_id.clone(), conn_token, Arc::clone(&client_arc)).await {
         return Err("The connection was closed while it was being set up".to_string());
     }
-    if !blow_ok {
-        dh1080_status(state.inner().as_ref(), &app_handle, &network_id, "", BLOW_UNREADABLE_NOTICE.to_string()).await;
+    if let Some(error) = keys_error {
+        dh1080_status(state.inner().as_ref(), &app_handle, &network_id, "", error).await;
     }
 
     spawn_event_loop(Arc::clone(&state), app_handle.clone(), network_id.clone(), client_arc, event_rx, generation);
@@ -980,8 +1005,7 @@ async fn load_connectd(
         store.import_connectd(&state.paths.connectd_mrc)?;
         store.entries()
     })?;
-    let (blow_keys, blow_ok) = load_fish_keys(&state);
-    let blow_keys = Arc::new(blow_keys);
+    let blow_keys = load_fish_keys(&state);
 
     let mut net_ids = Vec::new();
 
@@ -1081,7 +1105,7 @@ async fn load_connectd(
             skip_motd: state.skip_motd.load(Ordering::Relaxed),
             ..ConnectConfig::from(server)
         };
-        let blow_keys_clone = Arc::clone(&blow_keys);
+        let blow_keys_clone = blow_keys.clone();
         let proxy_clone = proxy.clone();
         let proxy_password_clone = proxy_password.clone();
         let state_clone = Arc::clone(&state);
@@ -1117,10 +1141,8 @@ async fn load_connectd(
             client.set_proxy(proxy_clone, proxy_password_clone);
             client.set_debug_log(Some(Arc::clone(&state_clone.debug_log)));
             client.use_fish_prefs(Arc::clone(&state_clone.fish_prefs));
-
-            for (target, key) in blow_keys_clone.iter() {
-                client.set_fish_key(target, key).await;
-            }
+            let keys_error = blow_keys_clone.as_ref().err().cloned();
+            client.replace_fish_keys(blow_keys_clone.unwrap_or_default()).await;
 
             match client.connect().await {
                 Ok(()) => {
@@ -1128,8 +1150,8 @@ async fn load_connectd(
                     // false: the network was closed while it connected. store_connection has shut the
                     // client down, and the loop below sees that it is no longer current and ends.
                     let still_current = store_connection(state_clone.as_ref(), net_id.clone(), conn_token, Arc::clone(&client_arc)).await;
-                    if still_current && !blow_ok {
-                        dh1080_status(state_clone.as_ref(), &app_handle_clone, &net_id, "", BLOW_UNREADABLE_NOTICE.to_string()).await;
+                    if let Some(error) = keys_error.filter(|_| still_current) {
+                        dh1080_status(state_clone.as_ref(), &app_handle_clone, &net_id, "", error).await;
                     }
                     spawn_event_loop(Arc::clone(&state_clone), app_handle_clone.clone(), net_id.clone(), client_arc, event_rx, generation);
                 }
@@ -2795,6 +2817,7 @@ async fn process_event(state: &AppSharedState, app: Option<&tauri::AppHandle>, n
         if let Ok(mut specs) = state.reconnect.lock() {
             if let Some(spec) = specs.get_mut(network) {
                 spec.attempts = 0;
+                spec.keys_reported = false;
             }
         }
     }
@@ -4996,6 +5019,7 @@ mod tests {
             proxy: None,
             proxy_password: None,
             attempts: 0,
+            keys_reported: false,
             generation: 0,
         }
     }
@@ -5045,6 +5069,49 @@ mod tests {
         assert!(remembered_settings(&mut specs, "net").is_some());
         assert!(matches!(next_reconnect_step(&mut specs, "net", 0, 99), ReconnectStep::Stop));
         assert!(matches!(next_reconnect_step(&mut specs, "net", 1, 99), ReconnectStep::Try { attempt: 1, .. }));
+    }
+
+    /// A state whose server list is protected by a master password that has not been given.
+    fn locked_state(name: &str) -> AppSharedState {
+        let dir = std::env::temp_dir().join(format!("ferric-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("ferric.db");
+        ServerStore::open(&db).unwrap().set_master(None, Some("test master")).unwrap();
+        AppSharedState { server_store: std::sync::Mutex::new(ServerStore::open(&db).unwrap()), ..test_shared_state() }
+    }
+
+    #[tokio::test]
+    async fn a_reconnect_without_the_fish_keys_does_not_connect() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let config = ConnectConfig { port: listener.local_addr().unwrap().port(), ..reconnect_spec().config };
+        let state = locked_state("locked-keys");
+        let token = reserve_connection(&state, "net").await.unwrap();
+        let error = start_client(&state, "net", token, config.clone(), None, None).await.err().expect("no connection");
+        assert!(error.starts_with(FISH_KEYS_NOTICE) && error.contains("LOCKED"), "{error}");
+        assert!(tokio::time::timeout(Duration::from_millis(200), listener.accept()).await.is_err());
+        assert!(state.clients.lock().await.is_empty());
+
+        // The reservation is free again, so the next try can connect once the keys are there.
+        let token = reserve_connection(&state, "net").await.expect("released");
+        state.server_store.lock().unwrap().unlock("test master").unwrap();
+        let (client, _events) = start_client(&state, "net", token, config, None, None).await.unwrap().expect("connected");
+        tokio::time::timeout(Duration::from_secs(5), listener.accept()).await.expect("a connection").unwrap();
+        client.shutdown();
+    }
+
+    #[test]
+    fn missing_keys_are_reported_once_per_outage_and_other_failures_each_time() {
+        let mut specs = HashMap::from([("net".to_string(), reconnect_spec())]);
+        let keys = format!("{FISH_KEYS_NOTICE}: LOCKED");
+        assert!(failure_is_news(&mut specs, "net", &keys));
+        assert!(!failure_is_news(&mut specs, "net", &keys));
+        assert!(failure_is_news(&mut specs, "net", "connection refused"));
+        assert!(failure_is_news(&mut specs, "net", "connection refused"));
+        assert!(!failure_is_news(&mut specs, "net", &keys));
+        // A connect by hand starts over.
+        assert!(remembered_settings(&mut specs, "net").is_some());
+        assert!(failure_is_news(&mut specs, "net", &keys));
     }
 
     #[tokio::test]
