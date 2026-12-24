@@ -316,7 +316,7 @@
     "err.netBusy": "Netzwerk '{id}' ist bereits verbunden oder verbindet gerade",
     "err.connClosedSetup": "Die Verbindung wurde während des Aufbaus geschlossen",
     "err.notInWindow": "Nicht in einem Channel oder einer Query. Benutze /msg <Nick> <Text>.",
-    "err.netNotFound": "Netzwerk '{id}' nicht gefunden",
+    "err.netNotFound": "Netzwerk '{id}' ist nicht verbunden",
     "err.badNick": "Ungültiger Nick: 1–32 Buchstaben, Ziffern oder []\\`_^{|}-",
     "err.dhState": "DH1080-Zustand nicht verfügbar",
     "err.noKeySection": "Kein Schlüsselbereich angegeben",

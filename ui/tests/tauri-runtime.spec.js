@@ -170,6 +170,7 @@ async function openTauriUi(page, { locked = false, platform = "windows", history
         }
         if (cmd === "get_buffer_fish_mode") return "cbc";
         if (cmd === "send_chat_lines" && store.failChat) throw new Error("queue full");
+        if (cmd === "send_raw" && store.failRaw) throw `Network '${args.network}' not found`;
         if (cmd === "send_message") {
           const net = state.networks[args.network];
           const buffer = net?.buffers[args.target.toLowerCase()];
@@ -1706,6 +1707,29 @@ test("rejected multiline submission keeps the complete draft for retry", async (
   await expect(input).toHaveValue("");
   await input.press("ArrowUp");
   await expect(input).toHaveValue("line A\nline B");
+});
+
+test("a command without a connection shows the error and the lines after it still run", async ({ page }) => {
+  await openTauriUi(page);
+  await page.evaluate(() => { window.__testTauri.store.failRaw = true; });
+  const input = page.locator("#chat-input");
+  await input.fill("/join #one\n/whois Alice\nstill sent");
+  await input.press("Enter");
+  const log = page.locator("#messages-log");
+  await expect(log).toContainText("still sent");
+  await expect(log.getByText("Network 'local' is not connected")).toHaveCount(2);
+  await expect(input).toHaveValue("");
+  await input.press("ArrowUp");
+  await input.press("ArrowUp");
+  await input.press("ArrowUp");
+  await expect(input).toHaveValue("/join #one");
+});
+
+test("the toolbar shows the error of a command without a connection", async ({ page }) => {
+  await openTauriUi(page);
+  await page.evaluate(() => { window.__testTauri.store.failRaw = true; });
+  await page.locator("#btn-list").evaluate((button) => button.click());
+  await expect(page.locator("#messages-log").getByText("Network 'local' is not connected")).toHaveCount(1);
 });
 
 test("reaction edits update an interior row without appending or losing history", async ({ page }) => {

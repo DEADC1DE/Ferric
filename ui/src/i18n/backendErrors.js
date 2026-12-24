@@ -81,7 +81,7 @@ export const BACKEND_ERRORS = [
   [/^a certificate fingerprint needs TLS$/, "fpNeedsTls", []],
   [/^no addresses found$/, "noAddr", []],
   [/^Connection was already started$/, "connStarted", []],
-  [/^Not connected$/, "notConnected", []],
+  [/^(?:Not connected|Network not found|Failed to send line: connection closed)$/, "notConnected", []],
   [/^line contains CR, LF or NUL and would send more than one command$/, "lineInjection", []],
   [/^proxy connect timed out$/, "proxyTimeout", []],
   [/^proxy closed connection$/, "proxyClosed", []],

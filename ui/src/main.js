@@ -860,7 +860,7 @@ function mountAppShell() {
     fetchIcon: (url) => invoke("fetch_avatar", { url }),
     notify: pushStatusNotice,
     query: (network, nick) => void openQuery(network, nick),
-    join: (network) => void runReferencePopupAction({ action: "join" }, { network }),
+    join: (network) => void runReferencePopupAction({ action: "join" }, { network }).catch(showCommandError),
     openFavorite, searchHistory: openGlobalSearch, isTauri,
     clock: () => formatClock(Date.now()),
   });
@@ -874,7 +874,7 @@ function mountAppShell() {
       const net = state.networks[state.active_network];
       if (net && isTauri) {
         if (cmd.startsWith("/")) {
-          handleUserInput(cmd);
+          handleUserInput(cmd).catch(showCommandError);
         } else {
           void invoke("send_raw", { network: state.active_network, raw: cmd });
         }
@@ -1804,7 +1804,7 @@ function attachStaticHandlers() {
   const toolbarPopup = (kind, match) => {
     const item = REFERENCE_POPUPS[kind].find(match);
     if (item && state.networks[state.active_network]) {
-      void runReferencePopupAction(item, { network: state.active_network, channel: "", nick: "", nicks: [], fishTarget: "" });
+      void runReferencePopupAction(item, { network: state.active_network, channel: "", nick: "", nicks: [], fishTarget: "" }).catch(showCommandError);
     }
   };
   document.getElementById("btn-join")?.addEventListener("click", () => toolbarPopup("menubar", (i) => i.action === "join"));
@@ -1920,7 +1920,11 @@ function attachStaticHandlers() {
         notifyTyping(false);
         for (const line of lines) {
           rememberInput(line, histKey);
-          await handleUserInput(line);
+          try {
+            await handleUserInput(line);
+          } catch (err) {
+            showCommandError(err);
+          }
         }
       } else if (e.key === "ArrowUp" || e.key === "ArrowDown") {
         // The arrow's own caret move would run after the new text is set; the caret goes to the end.
@@ -4867,6 +4871,11 @@ function openChatColorPopup(input) {
   document.addEventListener("keydown", chatColorPopupEscape, true);
 }
 
+// A command the backend refused, such as one for a network that is not connected.
+function showCommandError(err) {
+  notifyNoNetwork(translateBackend(err));
+}
+
 // `networkId` runs the line on that network instead of the active one (perform on connect).
 async function handleUserInput(text, networkId = state.active_network) {
   // /server works without a network too: it is how the first connection is made.
@@ -5737,7 +5746,7 @@ async function runMouseDblclick(target, ctx) {
   try {
     await invoke("send_raw", { network: ctx.network, raw: line });
   } catch (e) {
-    console.error("send_raw error:", e);
+    showCommandError(e);
   }
 }
 
@@ -6272,7 +6281,7 @@ function bindReferencePopup(root, leaves, flyouts, context) {
     leaf.addEventListener("click", async () => {
       const item = leaves[Number(leaf.dataset.popupIndex)];
       hideContextMenu();
-      if (!item.disabled) await runReferencePopupAction(item, context);
+      if (!item.disabled) await runReferencePopupAction(item, context).catch(showCommandError);
       focusChatInputIfFree();
     });
   });

@@ -74,7 +74,7 @@ test("language matching follows the system list, then the base language", () => 
 
 test("backend errors are translated by their English wording", () => {
   setLanguage("de", false);
-  assert.equal(translateBackend("Network 'libera' not found"), "Netzwerk 'libera' nicht gefunden");
+  assert.equal(translateBackend("Network 'libera' not found"), "Netzwerk 'libera' ist nicht verbunden");
   assert.equal(translateBackend(new Error("Identd port must be 1-65535")), "Der Identd-Port muss zwischen 1 und 65535 liegen");
   assert.equal(
     translateBackend("Cannot open a.mrc: the file or folder does not exist."),
@@ -84,13 +84,13 @@ test("backend errors are translated by their English wording", () => {
   // Unknown messages stay as they are.
   assert.equal(translateBackend("os error 13: permission denied"), "os error 13: permission denied");
   setLanguage("en", false);
-  assert.equal(translateBackend("Network 'libera' not found"), "Network 'libera' not found");
+  assert.equal(translateBackend("Network 'libera' not found"), "Network 'libera' is not connected");
 });
 
 test("coded backend errors use the message key and fall back to the English text", () => {
   setLanguage("en", false);
   const coded = (c, p, m) => `i18n${JSON.stringify({ c, p, m })}`;
-  assert.equal(translateBackend(coded("netNotFound", { id: "x" }, "Network 'x' not found")), "Network 'x' not found");
+  assert.equal(translateBackend(coded("netNotFound", { id: "x" }, "Network 'x' not found")), "Network 'x' is not connected");
   assert.equal(translateBackend(coded("future", { a: "1" }, "Something {a}")), "Something 1");
   assert.equal(translateBackend("i18n{broken"), "i18n{broken");
 });

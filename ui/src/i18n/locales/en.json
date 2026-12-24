@@ -316,7 +316,7 @@
     "err.netBusy": "Network '{id}' is already connected or connecting",
     "err.connClosedSetup": "The connection was closed while it was being set up",
     "err.notInWindow": "Not on a channel or query. Use /msg <nick> <text>.",
-    "err.netNotFound": "Network '{id}' not found",
+    "err.netNotFound": "Network '{id}' is not connected",
     "err.badNick": "Invalid nick: 1-32 letters, digits or []\\`_^{|}-",
     "err.dhState": "DH1080 state unavailable",
     "err.noKeySection": "No key section given",
