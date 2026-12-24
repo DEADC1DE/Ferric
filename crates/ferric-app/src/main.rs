@@ -4360,10 +4360,12 @@ fn open_external_url(url: String) -> Result<(), String> {
     }
     #[cfg(target_os = "linux")]
     {
-        std::process::Command::new("xdg-open")
+        let mut child = std::process::Command::new("xdg-open")
             .arg(&url)
             .spawn()
             .map_err(|e| e.to_string())?;
+        // Without the wait the ended process stays as a zombie until Ferric closes.
+        std::thread::spawn(move || child.wait());
     }
     Ok(())
 }
@@ -4378,6 +4380,34 @@ fn set_fullscreen(enabled: bool, window: tauri::WebviewWindow) -> Result<(), Str
 #[tauri::command]
 fn set_always_on_top(enabled: bool, window: tauri::WebviewWindow) -> Result<(), String> {
     window.set_always_on_top(enabled).map_err(|e| e.to_string())
+}
+
+/// The display number when DISPLAY names this machine. `None` for another host or a form not known
+/// here: GTK connects to those and reports a real failure itself.
+#[cfg(any(target_os = "linux", test))]
+fn local_x11_display(display: &str) -> Option<u16> {
+    let (host, rest) = display.rsplit_once(':')?;
+    if !matches!(host, "" | "unix" | "localhost" | "127.0.0.1") {
+        return None;
+    }
+    rest.split('.').next()?.parse().ok()
+}
+
+#[cfg(test)]
+mod display_tests {
+    use super::local_x11_display;
+
+    #[test]
+    fn only_displays_of_this_machine_are_checked() {
+        assert_eq!(local_x11_display(":0"), Some(0));
+        assert_eq!(local_x11_display(":1.0"), Some(1));
+        assert_eq!(local_x11_display("unix:0"), Some(0));
+        assert_eq!(local_x11_display("localhost:10.0"), Some(10));
+        assert_eq!(local_x11_display(":65535"), Some(65535));
+        for other in ["mybox:10.0", "192.0.2.1:0", "[::1]:0", "/tmp/launch/x:0", ":", ":70000", "0"] {
+            assert_eq!(local_x11_display(other), None, "{other}");
+        }
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -4408,21 +4438,24 @@ fn is_display_accessible() -> bool {
         if display.is_empty() {
             return false;
         }
-        if display.starts_with(':') {
-            let num: String = display.chars().skip(1).take_while(|c| c.is_ascii_digit()).collect();
-            let socket_path = format!("/tmp/.X11-unix/X{}", num);
-            if std::path::Path::new(&socket_path).exists() {
-                return true;
-            }
+        let Some(num) = local_x11_display(&display) else {
+            return true;
+        };
+        let socket_path = format!("/tmp/.X11-unix/X{num}");
+        if std::path::Path::new(&socket_path).exists() {
+            return true;
         }
-        if let Some(colon) = display.rfind(':') {
-            let host = &display[..colon];
-            let rest = &display[colon + 1..];
-            let num: u16 = rest.chars().take_while(|c| c.is_ascii_digit()).collect::<String>().parse().unwrap_or(0);
-            let port = 6000 + num;
-            let target_host = if host.is_empty() || host == "localhost" { "127.0.0.1" } else { host };
-            if let Ok(addr) = format!("{}:{}", target_host, port).parse() {
-                if std::net::TcpStream::connect_timeout(&addr, std::time::Duration::from_millis(200)).is_ok() {
+        // An X server in another container or namespace may only offer the abstract socket.
+        use std::os::linux::net::SocketAddrExt;
+        if std::os::unix::net::SocketAddr::from_abstract_name(&socket_path)
+            .is_ok_and(|addr| std::os::unix::net::UnixStream::connect_addr(&addr).is_ok())
+        {
+            return true;
+        }
+        if let Some(port) = 6000u16.checked_add(num) {
+            for ip in [std::net::IpAddr::from([127, 0, 0, 1]), std::net::Ipv6Addr::LOCALHOST.into()] {
+                let timeout = std::time::Duration::from_millis(200);
+                if std::net::TcpStream::connect_timeout(&(ip, port).into(), timeout).is_ok() {
                     return true;
                 }
             }
