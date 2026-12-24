@@ -1325,6 +1325,14 @@ export function checkAddressBookHighlight(text, sender = "", target = "", ownNic
   return { matched: false, color: null };
 }
 
+// The Ignore entries as the backend takes them; network null means every network.
+export function getIgnoreRules() {
+  if (!state.control?.enabled) return [];
+  return (state.control.entries || [])
+    .filter((entry) => entry.mask && (!entry.type || entry.type === "Ignore"))
+    .map((entry) => ({ mask: entry.mask, network: entry.network && entry.network !== "*" ? entry.network : null }));
+}
+
 const ignoreRegexCache = new Map();
 // `host` is the sender's host when the channel list knows it; without it the user part is `*`.
 export function isUserIgnored(sender, network = "", host = "") {

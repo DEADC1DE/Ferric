@@ -40,6 +40,7 @@ import {
   getAddressBookHighlight,
   matchNickColor,
   checkAddressBookHighlight,
+  getIgnoreRules,
   isUserIgnored,
   setWhoisInfo
 } from "./addressBookModal.js";
@@ -223,6 +224,7 @@ function saveIgnoreList(list) {
   try {
     localStorage.setItem(IGNORE_LIST_KEY, JSON.stringify(list));
   } catch { }
+  void applyIgnoreRules();
 }
 
 function isIgnoredNick(nick) {
@@ -883,6 +885,7 @@ function mountAppShell() {
     () => {
       clearRowCaches();
       render();
+      void applyIgnoreRules();
     }
   );
   setOnColorsChanged(() => {
@@ -7262,6 +7265,18 @@ async function applyIrcPrefs() {
   }
 }
 
+// Both ignore lists, so the backend raises no unread or highlight count for these senders.
+async function applyIgnoreRules() {
+  if (!isTauri) return;
+  try {
+    await invoke("set_ignore_rules", {
+      rules: [...readIgnoreList().map((mask) => ({ mask, network: null })), ...getIgnoreRules()],
+    });
+  } catch (err) {
+    console.warn("set_ignore_rules failed:", err);
+  }
+}
+
 async function applyQueryAutoKeyxSetting() {
   if (!isTauri) return;
   try {
@@ -8855,6 +8870,7 @@ async function initTauri() {
       await applyQueryAutoKeyxSetting();
       await applyQueryFocusOnOpenSetting();
       await applyIrcPrefs();
+      await applyIgnoreRules();
       await applyFishPrefs();
       await applyMinimizeToTraySetting();
 

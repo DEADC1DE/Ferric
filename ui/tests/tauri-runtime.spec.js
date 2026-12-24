@@ -842,6 +842,45 @@ test("a choice saved at version 3 is kept, not reset", async ({ page }) => {
   expect(prefs).toMatchObject({ keepOpenOnKickQuit: false, showActiveCtcp: true });
 });
 
+test("both ignore lists reach the backend before the connect and after a change", async ({ page }) => {
+  await setSavedOptions(page, { connectOnStartup: true });
+  await page.addInitScript(() => {
+    localStorage.setItem("ferric-ignore-list", JSON.stringify(["mal[lory]"]));
+    localStorage.setItem("ferric-abook-control", JSON.stringify({
+      enabled: true, type: "Ignore",
+      entries: [
+        { mask: "*!*@spam.example.net", network: "*", type: "Ignore" },
+        { mask: "Trudy", network: "local" },
+        { mask: "Carol", network: "*", type: "Op" },
+      ],
+    }));
+  });
+  await openTauriUi(page);
+  await expect.poll(() => page.evaluate(() => window.__testTauri.calls.some((c) => c.cmd === "load_connectd"))).toBe(true);
+  const calls = await page.evaluate(() => window.__testTauri.calls);
+  const sent = calls.filter((c) => c.cmd === "set_ignore_rules");
+  const saved = [
+    { mask: "mal[lory]", network: null },
+    { mask: "*!*@spam.example.net", network: null },
+    { mask: "Trudy", network: "local" },
+  ];
+  expect(sent.map((c) => c.args)).toEqual([{ rules: saved }]);
+  expect(calls.findIndex((c) => c.cmd === "set_ignore_rules")).toBeLessThan(calls.findIndex((c) => c.cmd === "load_connectd"));
+
+  const lastRules = () => page.evaluate(() => window.__testTauri.calls.filter((c) => c.cmd === "set_ignore_rules").at(-1).args.rules);
+  page.on("dialog", (dialog) => void dialog.accept("Oscar"));
+  await page.locator("#chat-input").fill("/ignore");
+  await page.locator("#chat-input").press("Enter");
+  await page.locator("#btn-ab-control-add").click();
+  await expect.poll(lastRules).toEqual([...saved, { mask: "Oscar", network: null }]);
+  await page.locator("#btn-abook-ok").click();
+
+  await page.locator('.nick-item[data-nick="Alice"]').click({ button: "right" });
+  await page.locator("#context-menu").getByText("Ignore", { exact: true }).hover();
+  await page.locator(".reference-flyout").getByText("Ignore", { exact: true }).click();
+  await expect.poll(lastRules).toEqual([saved[0], { mask: "alice", network: null }, ...saved.slice(1), { mask: "Oscar", network: null }]);
+});
+
 test("WHOIS on query looks up a nick when its query opens, when the option is on", async ({ page }) => {
   await setSavedOptions(page, { queryWhoisOnOpen: true });
   await openTauriUi(page);
