@@ -1389,7 +1389,7 @@ struct SearchFilter {
 
 impl SearchFilter {
     fn accepts(&self, sender: &str, text: &str, highlight: bool, own: &str) -> bool {
-        let (sender, text) = (sender.to_ascii_lowercase(), text.to_ascii_lowercase());
+        let (sender, text) = (sender.to_lowercase(), text.to_lowercase());
         (self.query.is_empty() || text.contains(&self.query) || sender.contains(&self.query))
             && sender.contains(&self.sender)
             && (!self.links || text.contains("https://") || text.contains("http://"))
@@ -1409,28 +1409,29 @@ async fn search_all_history(
     state: State<'_, Arc<AppSharedState>>,
 ) -> Result<Vec<GlobalSearchHit>, String> {
     let filter = SearchFilter {
-        query: query.trim().to_ascii_lowercase(),
-        sender: sender.unwrap_or_default().trim().to_ascii_lowercase(),
+        query: query.trim().to_lowercase(),
+        sender: sender.unwrap_or_default().trim().to_lowercase(),
         links: links_only.unwrap_or(false),
         mentions: mentions_only.unwrap_or(false),
     };
     let max_hits = limit.unwrap_or(100).clamp(1, 200);
     let mut hits: Vec<GlobalSearchHit> = Vec::new();
     let mut own_nicks: HashMap<String, String> = HashMap::new();
+    let same_name = |a: &str, b: &str| a.eq_ignore_ascii_case(b) || a.to_lowercase() == b.to_lowercase();
 
     {
         let app_st = state.app_state.lock().await;
         for (net_id, net) in &app_st.networks {
             if let Some(ref nf) = network {
-                if !nf.is_empty() && !net_id.eq_ignore_ascii_case(nf) {
+                if !nf.is_empty() && !same_name(net_id, nf) {
                     continue;
                 }
             }
-            let own = net.nick.to_ascii_lowercase();
-            own_nicks.insert(net_id.to_ascii_lowercase(), own.clone());
+            let own = net.nick.to_lowercase();
+            own_nicks.insert(net_id.to_lowercase(), own.clone());
             for (buf_key, buf) in &net.buffers {
                 if let Some(ref bf) = buffer {
-                    if !bf.is_empty() && !buf_key.eq_ignore_ascii_case(bf) && !buf.name.eq_ignore_ascii_case(bf) {
+                    if !bf.is_empty() && !same_name(buf_key, bf) && !same_name(&buf.name, bf) {
                         continue;
                     }
                 }
@@ -1457,11 +1458,12 @@ async fn search_all_history(
     let log_dir = state.logging.lock().map(|s| s.dir.clone()).ok();
     if let Some(dir) = log_dir {
         let nf = network.clone();
-        let bf = buffer.clone();
+        // The log files have lowercase names.
+        let bf = buffer.map(|b| b.to_lowercase());
         let disk_hits = tokio::task::spawn_blocking(move || {
             let keep = |net: &str, line: &str| {
                 let (sender, body, ..) = split_log_line(line);
-                let own = own_nicks.get(&net.to_ascii_lowercase()).map_or("", String::as_str);
+                let own = own_nicks.get(&net.to_lowercase()).map_or("", String::as_str);
                 filter.accepts(sender, body, false, own)
             };
             ChatLog::new(dir).search_logs(keep, nf.as_deref(), bf.as_deref(), max_hits).unwrap_or_default()
@@ -1470,9 +1472,9 @@ async fn search_all_history(
         for dh in disk_hits {
             let ts = dh.secs * 1000;
             let dup = hits.iter().any(|h| {
-                h.network.eq_ignore_ascii_case(&dh.network)
-                    && h.buffer.eq_ignore_ascii_case(&dh.target)
-                    && (h.timestamp / 1000) == dh.secs
+                (h.timestamp / 1000) == dh.secs
+                    && same_name(&h.network, &dh.network)
+                    && same_name(&h.buffer, &dh.target)
                     && dh.text.contains(&h.text.replace('\n', " "))
             });
             if !dup {
@@ -5194,6 +5196,7 @@ mod tests {
                 close_network,
                 send_message_for_test,
                 send_raw,
+                search_all_history,
                 get_state
             ])
             .build(tauri::test::mock_context(tauri::test::noop_assets()))
@@ -5401,6 +5404,38 @@ mod tests {
         assert!(!filter("", "", true, false).accepts("Bob", "http is a protocol", false, "me"));
         assert!(filter("", "", false, true).accepts("Bob", "ping Me", false, "me"));
         assert!(!filter("", "", false, true).accepts("Bob", "ping all", false, ""));
+    }
+
+    /// Umlauts and other letters outside ASCII match in either case: in open windows, in log files and in
+    /// each filter field. A line in both places is one hit.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_search_ignores_case_outside_ascii() {
+        let state = test_shared_state();
+        let dir = std::env::temp_dir().join(format!("ferric-search-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("net")).unwrap();
+        fs::write(
+            dir.join("net").join("#küche.log"),
+            "2001-01-01 10:00:00 <Örjan> Über den Wolken\n2001-01-01 10:00:01 <bob> \u{130}\u{130} ÄRGER\n",
+        ).unwrap();
+        state.logging.lock().unwrap().dir = dir.clone();
+        let secs = ChatLog::new(dir.clone()).read_tail("net", "#küche", 10, u64::MAX).unwrap()[0].secs;
+        process_event(&state, None, "net", &IrcEvent::Connected { network: "net".into(), server: "irc.example.net".into() }).await;
+        let mut live = incoming_message("Örjan", "#Küche", "Über den Wolken");
+        if let IrcEvent::Message { timestamp, .. } = &mut live {
+            *timestamp = secs * 1000;
+        }
+        process_event(&state, None, "net", &live).await;
+
+        let (_app, webview) = ipc_app(Arc::new(state));
+        let search = |body: serde_json::Value| invoke_ipc::<Vec<serde_json::Value>>(&webview, "search_all_history", body).unwrap();
+        for query in ["über", "ÜBER", "Über", "örjan"] {
+            assert_eq!(search(serde_json::json!({ "query": query })).len(), 1, "{query}");
+        }
+        assert_eq!(search(serde_json::json!({ "query": "ärger", "buffer": "#KÜCHE" })).len(), 1);
+        assert_eq!(search(serde_json::json!({ "query": "", "sender": "ÖRJAN" })).len(), 1);
+        assert!(search(serde_json::json!({ "query": "uber" })).is_empty());
+        let _ = fs::remove_dir_all(&dir);
     }
 
     /// The newest log lines from before this run go in front of a window once, and only for the kinds
