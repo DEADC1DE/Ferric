@@ -211,14 +211,6 @@ export function getAddressBookHighlight() {
   return state.highlight;
 }
 
-export function getAddressBookControl() {
-  return state.control;
-}
-
-export function getAddressBookNotify() {
-  return state.notify;
-}
-
 export function setWhoisInfo(info) {
   state.whois = { ...state.whois, ...info };
   if (state.isOpen && state.activeTab === "whois") {

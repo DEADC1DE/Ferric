@@ -14,10 +14,6 @@ export function isScriptDialogOpen() {
   return activeDialog !== null;
 }
 
-export function getOpenScriptDialogId() {
-  return activeDialog ? activeDialog.id : null;
-}
-
 export function getOpenScriptDialogTarget() {
   if (!activeDialog || !activeDialog.spec || !activeDialog.spec.auto_refresh) {
     return null;

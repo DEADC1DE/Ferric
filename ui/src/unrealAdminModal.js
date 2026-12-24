@@ -49,10 +49,6 @@ export function initUnrealAdmin({ callRpc, onClose } = {}) {
   onCloseCb = onClose || null;
 }
 
-export function isUnrealAdminOpen() {
-  return Boolean(modalEl);
-}
-
 export function closeUnrealAdmin() {
   if (modalEl) {
     modalEl.remove();

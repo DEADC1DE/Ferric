@@ -24,10 +24,6 @@ const ALL_EMOJIS = emojiGroups.flatMap((group) =>
 let activePopover = null;
 let cleanupListeners = null;
 
-export function isEmojiPickerOpen() {
-  return Boolean(activePopover);
-}
-
 export function closeEmojiPicker() {
   if (cleanupListeners) {
     cleanupListeners();

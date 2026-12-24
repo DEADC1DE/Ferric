@@ -30,15 +30,6 @@ export function trustPreviewHost(host) {
   } catch {}
 }
 
-export function untrustPreviewHost(host) {
-  const clean = String(host || "").trim().toLowerCase();
-  if (!clean) return;
-  trustedHosts.delete(clean);
-  try {
-    localStorage.setItem(TRUSTED_HOSTS_KEY, JSON.stringify([...trustedHosts]));
-  } catch {}
-}
-
 export function extractHttpsUrls(text) {
   if (!text || typeof text !== "string" || !text.includes("https://")) return [];
   const clean = text.replace(/\x03(?:\d{1,2}(?:,\d{1,2})?)?|[\x02\x0f\x11\x16\x1d\x1e\x1f]/g, "");

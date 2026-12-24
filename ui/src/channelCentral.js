@@ -58,10 +58,6 @@ let drafts = {};
 let renderedSignature = "";
 let listenersAttached = false;
 
-export function isChannelCentralOpen() {
-  return isOpen;
-}
-
 // The network and channel the dialog is showing, or null.
 export function channelCentralTarget() {
   return isOpen && view ? { network: view.network, channel: view.channel } : null;
