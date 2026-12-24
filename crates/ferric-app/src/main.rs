@@ -265,18 +265,45 @@ impl LogWriter {
 
 const MAX_NOTES_BYTES: usize = 64 * 1024;
 
-/// Words that keep an own message out of the log (case-insensitive substring).
-const LOG_BLOCKED_WORDS: [&str; 7] = [
-    "identify", "password", "pass", "ghost", "recover", "register", "oper",
-];
+/// Whether an own line typed into `target` may be logged. Nothing sent to a service, a bouncer module
+/// or the status window is: a password there can stand anywhere in the line. In channels and queries
+/// only a command and a mistyped credential command stay out.
+fn own_line_loggable(target: &str, text: &str) -> bool {
+    !takes_passwords(target) && !text.trim_start().starts_with('/') && !text.lines().any(is_credential_command)
+}
 
-/// True when an own sent line may be logged: not a command and no credential word.
-fn own_line_loggable(text: &str) -> bool {
-    if text.trim_start().starts_with('/') {
-        return false;
+/// The status window, IRC services (also as nick@server) and bouncer modules such as `*controlpanel`.
+fn takes_passwords(target: &str) -> bool {
+    !is_channel_name(target)
+        && (target.eq_ignore_ascii_case("status")
+            || target.starts_with('*')
+            || target.find('@').is_some_and(|at| at > 0)
+            || is_service_name(target))
+}
+
+fn is_service_name(nick: &str) -> bool {
+    is_irc_service(nick) || nick.to_ascii_lowercase().ends_with("serv")
+}
+
+/// A line that begins with a credential command and as many arguments as that command takes, as in
+/// "identify secret" or "msg nickserv identify secret". The upper limits let sentences through that
+/// begin with such a word ("pass auf dich auf").
+fn is_credential_command(line: &str) -> bool {
+    let mut words = line.split_whitespace();
+    while let Some(word) = words.next() {
+        let word = word.trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase();
+        let max_args = match word.as_str() {
+            "identify" | "password" | "register" | "recover" | "ghost" => usize::MAX,
+            "auth" | "id" | "login" | "oper" | "regain" | "release" => 2,
+            "pass" => 1,
+            // What can stand in front of the command: "msg nickserv", "quote", "set".
+            "msg" | "notice" | "query" | "quote" | "raw" | "set" | "ns" => continue,
+            _ if is_service_name(&word) => continue,
+            _ => return false,
+        };
+        return (1..=max_args).contains(&words.count());
     }
-    let lower = text.to_lowercase();
-    !LOG_BLOCKED_WORDS.iter().any(|word| lower.contains(word))
+    false
 }
 
 fn format_log_line(sender: &str, text: &str, is_action: bool) -> String {
@@ -379,7 +406,7 @@ fn log_incoming(state: &AppSharedState, own_nick: &str, event: &IrcEvent) {
         } => {
             // Our own lines come back from a bouncer or with echo-message. The same filter as the send
             // path applies, so a private line with a password in it is not written to the log.
-            if sender.eq_ignore_ascii_case(own_nick) && !own_line_loggable(text) {
+            if sender.eq_ignore_ascii_case(own_nick) && !own_line_loggable(target, text) {
                 return;
             }
             let line = format_log_line(sender, text, *is_action);
@@ -1164,7 +1191,7 @@ async fn record_own_message<R: tauri::Runtime>(state: &AppSharedState, app: Opti
         is_bot: false,
     };
     state.app_state.lock().await.handle_event(&event);
-    if own_line_loggable(&sent.text) {
+    if own_line_loggable(sent.target, &sent.text) {
         let kind = if is_channel_name(sent.target) {
             LogKind::Channel
         } else {
@@ -5629,15 +5656,68 @@ quit", &nicks, "").await.is_err());
     }
 
     #[test]
-    fn own_line_log_exclusion() {
-        assert!(own_line_loggable("hello there"));
-        assert!(!own_line_loggable("/msg nickserv hi"));
-        assert!(!own_line_loggable("  /me waves"));
-        for word in ["identify", "password", "pass", "ghost", "recover", "register", "oper"] {
-            assert!(!own_line_loggable(&format!("x {} y", word)), "{word}");
-            assert!(!own_line_loggable(&word.to_uppercase()), "{word}");
+    fn ordinary_sentences_are_logged_and_mistyped_credential_commands_are_not() {
+        for target in ["#chan", "alice", "@#chan"] {
+            for text in [
+                "hello there", "das passt", "der Kompass ist kaputt", "gestern in der Oper", "I will register tomorrow",
+                "please identify yourself", "pass auf dich auf", "Oper war gestern sehr laut", "password", "NickServ is down",
+                "the ghost of christmas", "",
+            ] {
+                assert!(own_line_loggable(target, text), "{target}: {text}");
+            }
+            for text in [
+                "/msg nickserv hi", "  /me waves", "identify hunter2", "IdEnTiFy alice hunter2", ".identify hunter2",
+                " identify hunter2", "password: hunter2", "pass hunter2", "PASS alice:hunter2", "oper alice hunter2",
+                "register hunter2 alice@example.net", "ghost alice hunter2", "recover alice hunter2",
+                "login alice hunter2", "msg nickserv identify hunter2", "nickserv: identify hunter2",
+                "msg NickServ set password hunter2", "quote pass hunter2", "hello\nidentify hunter2",
+            ] {
+                assert!(!own_line_loggable(target, text), "{target}: {text}");
+            }
         }
-        assert!(!own_line_loggable("IdEnTiFy hunter"));
+    }
+
+    #[test]
+    fn nothing_typed_to_services_bouncer_modules_or_status_is_logged() {
+        for target in [
+            "NickServ", "chanserv", "AuthServ", "BouncerServ", "Q@services.example.net", "NickServ@services.example.net",
+            "*status", "*controlpanel", "*sasl", "status",
+        ] {
+            assert!(!own_line_loggable(target, "hunter2"), "{target}");
+            assert!(!own_line_loggable(target, "set alice hunter2"), "{target}");
+        }
+        assert!(own_line_loggable("#nickserv", "hello there"));
+    }
+
+    /// The send path and our own line echoed back by a bouncer use the same rule.
+    #[tokio::test]
+    async fn sent_and_echoed_lines_are_logged_by_the_same_rule() {
+        let mut state = test_shared_state();
+        let dir = std::env::temp_dir().join(format!("ferric-own-lines-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        state.logging = std::sync::Mutex::new(LogSettings {
+            enabled: true, writer: LogWriter::start(ChatLog::new(dir.clone())), channel: true, query: true, status: true, dir: dir.clone(),
+        });
+        for (target, text) in [("NickServ", "hunter2"), ("alice", "identify hunter2"), ("alice", "das passt")] {
+            let sent = SentLine {
+                reply_to: None, network: "net", target, nick: "me", text: text.into(), is_action: false, is_encrypted: false,
+            };
+            record_own_message::<tauri::Wry>(&state, None, sent).await;
+            log_incoming(&state, "me", &incoming_message("me", target, text));
+        }
+        // Dropping the settings ends the writer thread once its queue is empty; the last line is awaited.
+        drop(state);
+        let read = || fs::read_to_string(dir.join("net").join("alice.log")).unwrap_or_default();
+        for _ in 0..100 {
+            if read().lines().count() == 2 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert_eq!(read().matches("<me> das passt").count(), 2);
+        assert!(!read().contains("hunter2"));
+        assert!(!dir.join("net").join("nickserv.log").exists());
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
