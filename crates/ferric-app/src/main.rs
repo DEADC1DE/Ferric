@@ -379,11 +379,11 @@ fn log_line(state: &AppSharedState, network: &str, target: &str, line: &str, kin
     }
 }
 
-/// Log an incoming chat message (own sends are logged in `send_message`).
 /// Events waiting between the connection tasks and the event loop. A full queue drops
 /// the newest events and so bounds memory when a server or a script floods.
 const EVENT_QUEUE: usize = 2048;
 
+/// Logs an incoming event (own sends are logged in `record_own_message`).
 fn log_incoming(state: &AppSharedState, own_nick: &str, event: &IrcEvent) {
     let addr = |address: &Option<String>| {
         address.as_deref().filter(|a| !a.is_empty()).map(|a| format!(" ({a})")).unwrap_or_default()
@@ -555,10 +555,9 @@ async fn remove_connection_if_current(
     }
 }
 
-/// False once `close_network` (or a newer connection) replaced this client. Its late events
-/// must not re-create the closed network in the shared state.
-/// Whether `expected` is still its network's connection. A closed network's client is retired at once,
-/// and a shut-down one is never current; both are flags, so no client-map lock is taken per line.
+/// Whether `expected` is still its network's connection: false once `close_network` has retired it or it
+/// was shut down. Its late events must not re-create the closed network in the shared state. Both are
+/// flags, so no client-map lock is taken per line.
 async fn is_current_connection(expected: &Arc<IrcClient>) -> bool {
     !expected.is_retired() && !expected.is_shut_down()
 }
@@ -1878,17 +1877,6 @@ async fn tls_fingerprint(
     let password = proxy_password.filter(|p| !p.is_empty());
     let via = proxy.as_ref().map(|cfg| (cfg, password.as_deref()));
     ferric_core::connection::client::probe_tls_fingerprint(&host, port, via).await
-}
-
-#[tauri::command]
-async fn set_fish_key(
-    network: String,
-    target: String,
-    key: String,
-    state: State<'_, Arc<AppSharedState>>,
-) -> Result<(), String> {
-    let net = if network.is_empty() { None } else { Some(network.as_str()) };
-    store_fish_key(state.inner().as_ref(), net, &target, &key).await
 }
 
 #[tauri::command]
@@ -3368,23 +3356,6 @@ struct ScriptAliasResult {
     notices: Vec<String>,
 }
 
-#[allow(dead_code)]
-fn run_loaded_alias(
-    runtime: &mut Runtime,
-    name: &str,
-    args: &[String],
-    ctx: &ScriptContext,
-) -> Option<ScriptAliasResult> {
-    if !runtime.has_alias(name) {
-        return None;
-    }
-    let result = runtime.run_alias_with_context(name, args, ctx);
-    Some(ScriptAliasResult {
-        effects: result.effects.iter().filter(|e| e.is_echo()).map(|e| e.text().to_string()).collect(),
-        notices: result.notices,
-    })
-}
-
 #[tauri::command]
 async fn run_script_alias(
     name: String,
@@ -4640,7 +4611,6 @@ async fn main() {
             send_raw,
             avatar::fetch_avatar,
             avatar::fetch_link_preview,
-            set_fish_key,
             tls_fingerprint,
             set_allow_self_signed,
             set_reconnect_prefs,
@@ -4885,7 +4855,7 @@ mod loaded_scripts_tests {
         for name in read_loaded_list(&dir) {
             load_aliases(&store, &mut runtime, &name).unwrap();
         }
-        assert!(run_loaded_alias(&mut runtime, "hi", &[], &ScriptContext::default()).is_some());
+        assert!(runtime.has_alias("hi"));
 
         forget_loaded(&dir, "Hello.MRC").unwrap();
         assert!(read_loaded_list(&dir).is_empty());
@@ -4944,14 +4914,14 @@ mod tests {
         fs::write(dir.join("test.mrc"), "alias greet { echo hello $1 }\n").unwrap();
         let store = ScriptStore::new(dir.clone());
         let mut runtime = Runtime::new();
-        assert!(run_loaded_alias(&mut runtime, "greet", &[], &ScriptContext::default()).is_none());
+        assert!(!runtime.has_alias("greet"));
         assert!(load_aliases(&store, &mut runtime, "../test.mrc").is_err());
         assert!(load_aliases(&store, &mut runtime, "test.mrc").unwrap().1.is_empty());
-        let result = run_loaded_alias(&mut runtime, "GREET", &["Alice".into()], &ScriptContext::default()).unwrap();
-        assert_eq!(result.effects, ["hello Alice"]);
+        let result = runtime.run_alias_with_context("GREET", &["Alice".into()], &ScriptContext::default());
+        assert_eq!(result.effects.iter().map(|e| e.text()).collect::<Vec<_>>(), ["hello Alice"]);
         assert!(result.notices.is_empty());
         assert!(runtime.unload("test.mrc"));
-        assert!(run_loaded_alias(&mut runtime, "greet", &[], &ScriptContext::default()).is_none());
+        assert!(!runtime.has_alias("greet"));
         fs::remove_file(dir.join("test.mrc")).unwrap();
         fs::remove_dir(dir).unwrap();
     }

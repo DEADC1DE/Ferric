@@ -135,19 +135,9 @@ impl PythonRuntime {
         self.enabled
     }
 
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub fn is_running(&self) -> bool {
         self.child.is_some()
-    }
-
-    #[allow(dead_code)]
-    pub fn has_loaded_scripts(&self) -> bool {
-        !self.loaded_scripts.is_empty()
-    }
-
-    #[allow(dead_code)]
-    pub fn is_script_loaded(&self, name: &str) -> bool {
-        self.loaded_scripts.iter().any(|s| s.eq_ignore_ascii_case(name))
     }
 
     pub fn has_event(&self, event_name: &str) -> bool {
@@ -598,7 +588,7 @@ impl PythonRuntime {
         }
     }
 
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub async fn run_alias(&mut self, name: &str, args: &[String], context: &ScriptContext) -> RunResult {
         self.run_alias_with_state(name, args, context, None).await
     }
@@ -723,7 +713,7 @@ impl PythonRuntime {
         out
     }
 
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub async fn run_menu_item(
         &mut self,
         id: &str,
