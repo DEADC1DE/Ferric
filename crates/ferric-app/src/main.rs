@@ -25,6 +25,7 @@ use ferric_core::mrc::interp::{
     script_events, Effect, EchoTarget, MenuAddress, MenuNode, PlayInfo, RunResult, Runtime, ScriptContext, ScriptEvent,
     WindowEffect, WINDOW_KINDS,
 };
+use ferric_core::private_files::{private_dir, restrict_file};
 use ferric_core::proxy::{ProxyConfig, ProxyKind};
 
 mod python_runtime;
@@ -3844,6 +3845,7 @@ fn save_language_file(code: String, text: String, state: State<'_, Arc<AppShared
     let path = language_file(&state, &code)?;
     fs::create_dir_all(languages_dir(&state)).map_err(|e| e.to_string())?;
     fs::write(&path, text).map_err(|e| format!("Cannot write {}: {e}", path.display()))?;
+    restrict_file(&path);
     Ok(path.display().to_string())
 }
 
@@ -3866,6 +3868,7 @@ fn export_language_template(text: String, state: State<'_, Arc<AppSharedState>>)
     let path = languages_dir(&state).join("template.json");
     fs::create_dir_all(languages_dir(&state)).map_err(|e| e.to_string())?;
     fs::write(&path, text).map_err(|e| format!("Cannot write {}: {e}", path.display()))?;
+    restrict_file(&path);
     Ok(path.display().to_string())
 }
 
@@ -3894,6 +3897,7 @@ fn write_notes(text: String, state: State<'_, Arc<AppSharedState>>) -> Result<()
     let temp = dir.join(format!("notes.txt.{}.{seq}.tmp", std::process::id()));
     let result = fs::File::create(&temp)
         .and_then(|mut file| {
+            restrict_file(&temp);
             file.write_all(text.as_bytes())?;
             file.sync_all()
         })
@@ -4532,6 +4536,8 @@ async fn run() {
             let mut runtime = Runtime::new();
             let store = open_server_store(&paths)?;
             keep_side_files(&paths, &store);
+            private_dir(&log_dir);
+            restrict_file(&paths.project_dir.join("notes.txt"));
             for name in read_loaded_list(&script_dir) {
                 if !is_python_script(&name) {
                     let _ = load_aliases(&scripts, &mut runtime, &name);
@@ -4782,8 +4788,10 @@ async fn save_ui_state(set: BTreeMap<String, String>, remove: Vec<String>, state
 /// where a copied database has them and the folder does not. Run at start, before they are read,
 /// and at exit. The files stay the ones in use, so a database error only costs the copy.
 fn keep_side_files(paths: &AppConfigPaths, store: &ServerStore) {
-    let _ = store.keep_file(&tls_pins_path(paths));
-    let _ = store.keep_file(&paths.script_dir().join(LOADED_SCRIPTS_FILE));
+    for file in [tls_pins_path(paths), paths.script_dir().join(LOADED_SCRIPTS_FILE)] {
+        let _ = store.keep_file(&file);
+        restrict_file(&file);
+    }
 }
 
 /// Runs `f` on the store. A locked store answers with an error that starts with `LOCKED`.

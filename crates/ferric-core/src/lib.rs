@@ -5,6 +5,7 @@ pub mod debuglog;
 pub mod identd;
 pub mod logging;
 pub mod mrc;
+pub mod private_files;
 pub mod protocol;
 pub mod proxy;
 pub mod script_files;

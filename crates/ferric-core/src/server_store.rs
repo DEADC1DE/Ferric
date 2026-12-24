@@ -69,6 +69,7 @@ pub struct ServerStore {
 impl ServerStore {
     /// Opens or creates the database.
     pub fn open(path: &Path) -> R<Self> {
+        crate::private_files::private_db(path);
         let conn = Connection::open(path)?;
         conn.execute_batch(
             "PRAGMA secure_delete = ON;

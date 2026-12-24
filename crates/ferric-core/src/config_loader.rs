@@ -218,6 +218,7 @@ fn write_atomic(path: &Path, data: &[u8]) -> Result<(), String> {
     let tmp = path.with_file_name(tmp_name);
     let result = (|| {
         let mut file = fs::File::create(&tmp)?;
+        crate::private_files::restrict_file(&tmp);
         file.write_all(data)?;
         file.sync_all()?;
         drop(file);
