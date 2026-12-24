@@ -72,6 +72,9 @@ pub struct ChatMessage {
     pub redacted: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub redact_reason: Option<String>,
+    /// Memory only. The sender was ignored when the line came, so it never counts as unread.
+    #[serde(skip)]
+    pub ignored: bool,
 }
 
 impl ChatMessage {
@@ -562,11 +565,49 @@ impl Default for IrcPrefs {
     }
 }
 
+/// An Ignore entry of the address book, as the UI sends it. `network` of None means every network.
+#[derive(Debug, Clone, Deserialize)]
+pub struct IgnoreRule {
+    pub mask: String,
+    pub network: Option<String>,
+}
+
+/// Most ignore rules kept, and the longest mask in bytes; what goes beyond is left out.
+const MAX_IGNORE_RULES: usize = 1000;
+const MAX_IGNORE_MASK: usize = 512;
+
+/// Whether all of `text` matches `mask`, where `*` is any text and `?` one character. The script
+/// matcher is not used: it reads `&` as a word, and nicks can contain it.
+fn mask_matches(mask: &[char], text: &[char]) -> bool {
+    let (mut m, mut t) = (0, 0);
+    // The last `*` and the text position it was tried up to.
+    let mut star = None;
+    while t < text.len() {
+        if mask.get(m) == Some(&'*') {
+            star = Some((m, t));
+            m += 1;
+        } else if mask.get(m).is_some_and(|c| *c == '?' || *c == text[t]) {
+            m += 1;
+            t += 1;
+        } else if let Some((star_m, star_t)) = star {
+            star = Some((star_m, star_t + 1));
+            m = star_m + 1;
+            t = star_t + 1;
+        } else {
+            return false;
+        }
+    }
+    mask[m..].iter().all(|c| *c == '*')
+}
+
 #[derive(Default, Debug, Clone, Serialize, Deserialize)]
 pub struct AppState {
     /// Options > IRC. Not serialised.
     #[serde(skip)]
     pub irc_prefs: IrcPrefs,
+    /// Lower-case (mask, network) of the ignore rules. Not serialised.
+    #[serde(skip)]
+    ignore_rules: Vec<(Vec<char>, Option<String>)>,
     pub networks: BTreeMap<String, NetworkState>,
     pub active_network: Option<String>,
     /// Per-network PREFIX pairs (mode letter, symbol), highest rank first, for the UI mode menu.
@@ -831,6 +872,7 @@ impl AppState {
             .collect();
         AppState {
             irc_prefs: self.irc_prefs,
+            ignore_rules: Vec::new(),
             networks,
             active_network: self.active_network.clone(),
             network_prefix: self.network_prefix.clone(),
@@ -943,6 +985,7 @@ impl AppState {
         }
         AppState {
             irc_prefs: self.irc_prefs,
+            ignore_rules: Vec::new(),
             networks,
             active_network: self.active_network.clone(),
             network_prefix: self.network_prefix.clone(),
@@ -1180,6 +1223,37 @@ impl AppState {
     /// Controls whether an incoming message that opens a new query switches into it.
     pub fn set_focus_new_query(&mut self, value: bool) {
         self.no_focus_new_query = !value;
+    }
+
+    /// Replaces the ignore rules. Lines already here keep their counts.
+    pub fn set_ignore_rules(&mut self, rules: Vec<IgnoreRule>) {
+        self.ignore_rules = rules
+            .into_iter()
+            .filter(|r| r.mask.len() <= MAX_IGNORE_MASK)
+            .take(MAX_IGNORE_RULES)
+            .map(|r| {
+                let network = r.network.filter(|n| !n.is_empty() && n != "*").map(|n| n.to_lowercase());
+                (r.mask.to_lowercase().chars().collect(), network)
+            })
+            .collect();
+    }
+
+    /// Whether an ignore rule matches the sender's nick or `nick!*@host`, the same test as
+    /// `isUserIgnored` in the UI, which hides the line. Our own lines are never ignored.
+    fn is_ignored(&self, network: &str, sender: &str, host: Option<&str>) -> bool {
+        if self.ignore_rules.is_empty() || sender.is_empty() {
+            return false;
+        }
+        if self.networks.get(network).is_some_and(|n| n.nick.eq_ignore_ascii_case(sender)) {
+            return false;
+        }
+        let network = network.to_lowercase();
+        let nick: Vec<char> = sender.to_lowercase().chars().collect();
+        let host = host.filter(|h| !h.is_empty()).unwrap_or("*").to_lowercase();
+        let full: Vec<char> = nick.iter().copied().chain("!*@".chars()).chain(host.chars()).collect();
+        self.ignore_rules.iter().any(|(mask, only)| {
+            only.as_ref().is_none_or(|n| *n == network) && (mask_matches(mask, &nick) || mask_matches(mask, &full))
+        })
     }
 
     /// Tracks whether the main window is focused and visible.
@@ -1439,6 +1513,7 @@ impl AppState {
                     }
                 }
                 let network_shown = self.active_network.as_deref().is_none_or(|n| n == network);
+                let ignored = self.is_ignored(network, sender, sender_host.as_deref());
                 let net = self.ensure_network(network);
                 // Our own lines never highlight, and a nick only highlights as a whole word.
                 let is_highlight = !sender.eq_ignore_ascii_case(&net.nick) && mentions_nick(text, &net.nick);
@@ -1472,10 +1547,11 @@ impl AppState {
                     msgid: msgid.clone(),
                     reply_to: reply_to.clone(),
                     is_bot: *is_bot,
+                    ignored,
                     ..Default::default()
                 });
 
-                let switch_to_query = is_new_query && focus_new_query;
+                let switch_to_query = is_new_query && focus_new_query && !ignored;
                 if switch_to_query {
                     net.active_buffer = buf_key.clone();
                 }
@@ -1483,7 +1559,7 @@ impl AppState {
                 // A network keeps its last window while another one is on screen: that window is unread
                 // then. Status lines of such a network stay uncounted as before.
                 let on_screen = net.active_buffer == buf_key && (switch_to_query || network_shown || buf_key == "status");
-                if !on_screen {
+                if !on_screen && !ignored {
                     buffer.unread_count += 1;
                     if is_highlight {
                         buffer.highlight_count += 1;
@@ -2182,6 +2258,7 @@ impl AppState {
                         } else {
                             let (unread, hl) = buffer.messages.iter().filter(|m| {
                                 !m.from_log
+                                    && !m.ignored
                                     && m.timestamp > buffer.last_read_ts
                                     && !m.sender.eq_ignore_ascii_case(&own)
                                     && m.sender != "*"
@@ -2201,6 +2278,10 @@ impl AppState {
                 let buf_key = stripped.to_lowercase();
                 let mut next_id = self.next_msg_id;
                 let net_active = self.active_network.as_deref() == Some(network);
+                // Each sender once: a batch has many lines of few people.
+                let mut ignored: HashSet<(&str, Option<&str>)> =
+                    items.iter().map(|i| (i.sender.as_str(), i.sender_host.as_deref())).collect();
+                ignored.retain(|(sender, host)| self.is_ignored(network, sender, *host));
                 let net = self.ensure_network(network);
                 let own = net.nick.clone();
                 if !is_chan && buf_key != "status" {
@@ -2221,7 +2302,8 @@ impl AppState {
                     next_id += 1;
                     let from_other = !item.sender.eq_ignore_ascii_case(&own);
                     let is_highlight = from_other && mentions_nick(&item.text, &own);
-                    if !is_shown && buffer.last_read_ts > 0 && item.timestamp > buffer.last_read_ts && from_other && item.sender != "*" {
+                    let ignored = ignored.contains(&(item.sender.as_str(), item.sender_host.as_deref()));
+                    if !ignored && !is_shown && buffer.last_read_ts > 0 && item.timestamp > buffer.last_read_ts && from_other && item.sender != "*" {
                         buffer.unread_count += 1;
                         buffer.highlight_count += u32::from(is_highlight);
                     }
@@ -2241,6 +2323,7 @@ impl AppState {
                         reactions: item.reactions.clone(),
                         redacted: item.redacted,
                         redact_reason: item.redact_reason.clone(),
+                        ignored,
                         ..Default::default()
                     });
                 }
@@ -3901,6 +3984,85 @@ mod query_focus_tests {
         st.handle_event(&msg("n1", "Bob", "Me", "hi"));
         assert_eq!(st.networks["n1"].active_buffer, "status");
         assert_eq!(st.networks["n1"].buffers["bob"].unread_count, 1);
+    }
+
+    fn rule(mask: &str, network: Option<&str>) -> super::IgnoreRule {
+        super::IgnoreRule { mask: mask.into(), network: network.map(str::to_string) }
+    }
+
+    #[test]
+    fn ignore_masks_match_like_the_ui() {
+        let mut st = AppState::default();
+        st.ensure_network("Net").nick = "Me".into();
+        let mut hit = |mask: &str, network: Option<&str>, nick: &str, host: Option<&str>| {
+            st.set_ignore_rules(vec![rule(mask, network)]);
+            st.is_ignored("Net", nick, host)
+        };
+        assert!(hit("BOB", None, "Bob", None));
+        assert!(!hit("bob", None, "Bobby", None));
+        assert!(hit("bo?*", None, "Bobby", None));
+        assert!(hit("*!*@*.Example.net", None, "Bob", Some("Host.EXAMPLE.net")));
+        assert!(!hit("*!*@*.example.net", None, "Bob", Some("192.0.2.1")));
+        assert!(!hit("*!*@*.example.net", None, "Bob", None));
+        assert!(hit("bob!*@*", None, "Bob", None));
+        assert!(hit("bob", Some("nET"), "Bob", None));
+        assert!(hit("bob", Some("*"), "Bob", None));
+        assert!(!hit("bob", Some("other"), "Bob", None));
+        assert!(!hit("", None, "Bob", None));
+        // Only `*` and `?` are wildcards.
+        assert!(hit("[b]{o}^|\\&", None, "[B]{o}^|\\&", None));
+        assert!(!hit("[bob]", None, "b", None));
+        assert!(!hit("&", None, "Bob", None));
+        assert!(!hit("b.b", None, "bob", None));
+        // Our own lines never count as ignored.
+        assert!(!hit("*", None, "me", None));
+
+        st.set_ignore_rules((0..2000).map(|_| rule("bob", None)).chain([rule(&"x".repeat(5000), None)]).collect());
+        assert_eq!(st.ignore_rules.len(), super::MAX_IGNORE_RULES);
+    }
+
+    #[test]
+    fn an_ignored_sender_raises_no_badge_and_takes_no_focus() {
+        let mut st = AppState::default();
+        st.ensure_network("n1").nick = "Me".into();
+        st.active_network = Some("n1".into());
+        st.set_ignore_rules(vec![rule("[Bob]", None)]);
+        let counts = |st: &AppState, key: &str| {
+            let b = &st.networks["n1"].buffers[key];
+            (b.messages.len(), b.unread_count, b.highlight_count)
+        };
+        // Stored, but the new window stays in the background.
+        st.handle_event(&msg("n1", "[Bob]", "Me", "Me: hi"));
+        assert_eq!(st.networks["n1"].active_buffer, "status");
+        assert_eq!(counts(&st, "[bob]"), (1, 0, 0));
+        st.handle_event(&msg("n1", "[Bob]", "#c", "Me: hi"));
+        st.handle_event(&msg("n1", "Alice", "#c", "Me: hi"));
+        assert_eq!(counts(&st, "#c"), (2, 1, 1));
+        // A read marker counts again, still without the ignored line.
+        st.networks.get_mut("n1").unwrap().buffers.get_mut("#c").unwrap().last_read_ts = 0;
+        for m in &mut st.networks.get_mut("n1").unwrap().buffers.get_mut("#c").unwrap().messages {
+            m.timestamp = 10;
+        }
+        st.handle_event(&IrcEvent::ReadMarker { network: "n1".into(), target: "#c".into(), timestamp: 5 });
+        assert_eq!(counts(&st, "#c"), (2, 1, 1));
+
+        // Lines the server replays.
+        let replay = |st: &mut AppState, at: u64| {
+            let items = ["[Bob]", "Alice"].map(|sender| {
+                let line = serde_json::json!({ "sender": sender, "target": "#c", "text": "Me: missed", "timestamp": at });
+                serde_json::from_value(line).unwrap()
+            });
+            st.handle_event(&IrcEvent::HistoryBatch { network: "n1".into(), target: "#c".into(), items: items.into(), end_of_history: false });
+        };
+        replay(&mut st, 100_000);
+        assert_eq!(counts(&st, "#c"), (4, 2, 2));
+
+        // Not ignored any more: both ways count again.
+        st.set_ignore_rules(Vec::new());
+        replay(&mut st, 200_000);
+        assert_eq!(counts(&st, "#c"), (6, 4, 4));
+        st.handle_event(&msg("n1", "[Bob]", "#c", "Me: hi"));
+        assert_eq!(counts(&st, "#c"), (7, 5, 5));
     }
 
     #[test]

@@ -1485,6 +1485,13 @@ async fn set_irc_prefs(prefs: IrcPrefs, state: State<'_, Arc<AppSharedState>>) -
     Ok(())
 }
 
+/// The Ignore entries of the address book. A sender they match raises no unread or highlight count.
+#[tauri::command]
+async fn set_ignore_rules(rules: Vec<ferric_core::IgnoreRule>, state: State<'_, Arc<AppSharedState>>) -> Result<(), String> {
+    state.app_state.lock().await.set_ignore_rules(rules);
+    Ok(())
+}
+
 /// The JOIN line for a channel, with its key when one is known.
 fn join_line(channel: &str, key: Option<&str>) -> String {
     match key.filter(|k| !k.is_empty()) {
@@ -4618,6 +4625,7 @@ async fn main() {
             set_query_auto_keyx,
             set_query_focus_on_open,
             set_irc_prefs,
+            set_ignore_rules,
             set_fish_prefs,
             set_minimize_to_tray,
             set_python_settings,
