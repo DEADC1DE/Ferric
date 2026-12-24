@@ -711,6 +711,19 @@ fn remember_connect(
     generation
 }
 
+/// Reserves the network and remembers its settings before anything is tried, so a server that was never
+/// reached is retried like a lost one. Returns the reservation and the generation; None when the network
+/// is already connected or connecting.
+async fn begin_connect(
+    state: &AppSharedState,
+    config: &ConnectConfig,
+    proxy: Option<ProxyConfig>,
+    proxy_password: Option<String>,
+) -> Option<(u64, u64)> {
+    let conn_token = reserve_connection(state, &config.network).await?;
+    Some((conn_token, remember_connect(state, config, proxy, proxy_password)))
+}
+
 /// Whether a failed try gets a line: missing FiSH keys are reported once per outage, not on every try.
 fn failure_is_news(specs: &mut HashMap<String, ReconnectSpec>, network: &str, error: &str) -> bool {
     match specs.get_mut(network) {
@@ -758,19 +771,14 @@ async fn reconnect_now(state: Arc<AppSharedState>, app: tauri::AppHandle, networ
     let Some(conn_token) = reserve_connection(state.as_ref(), &network).await else {
         return;
     };
-    if let Err(error) = open_connection(Arc::clone(&state), app.clone(), network.clone(), conn_token, config, proxy, proxy_password, generation).await {
-        let news = state.reconnect.lock().is_ok_and(|mut specs| failure_is_news(&mut specs, &network, &error));
-        if news {
-            let text = format!("Reconnect attempt {attempt} failed: {error}");
-            reconnect_status(state.as_ref(), &app, &network, text).await;
-        }
-        schedule_reconnect(state, app, network, generation);
-    }
+    // A failure is reported there, and the next try follows from there.
+    let _ = open_connection(state, app, network, conn_token, config, proxy, proxy_password, generation, true).await;
 }
 
 /// Connects `network` with the given settings and starts its event loop. `conn_token` comes from
 /// reserve_connection and is released again when the connect fails. `generation` is the one of the
-/// connect that started the chain this connection belongs to.
+/// connect that started the chain this connection belongs to. A failure is shown in the status window and
+/// goes the way of a lost connection; it is returned too, for the dialog. False: closed meanwhile.
 async fn open_connection(
     state: Arc<AppSharedState>,
     app: tauri::AppHandle,
@@ -780,15 +788,34 @@ async fn open_connection(
     proxy: Option<ProxyConfig>,
     proxy_password: Option<String>,
     generation: u64,
-) -> Result<(), String> {
-    if let Some((client, event_rx)) = start_client(&state, &network, conn_token, config, proxy, proxy_password).await? {
-        spawn_event_loop(state, app, network, client, event_rx, generation);
+    keys_required: bool,
+) -> Result<bool, String> {
+    match start_client(&state, &network, conn_token, config, proxy, proxy_password, keys_required).await {
+        Ok(Some((client, event_rx, keys_error))) => {
+            if let Some(error) = keys_error {
+                dh1080_status(&state, &app, &network, "", error).await;
+            }
+            spawn_event_loop(state, app, network, client, event_rx, generation);
+            Ok(true)
+        }
+        Ok(None) => Ok(false),
+        Err(error) => {
+            let message = format!("Connection failed: {error}");
+            let may_retry = !certificate_refused(&message);
+            if state.reconnect.lock().is_ok_and(|mut specs| failure_is_news(&mut specs, &network, &error)) {
+                let event = IrcEvent::Error { network: network.clone(), message };
+                process_event(&state, Some(&app), &network, &event).await;
+                emit_to_ui(&app, &event);
+            }
+            connection_ended(state, app, network, generation, may_retry);
+            Err(error)
+        }
     }
-    Ok(())
 }
 
-/// Checks the certificate, loads the FiSH keys and starts the connection. Without the keys nothing is
-/// connected: keyed channels would be sent in plain text. None when the network was closed meanwhile.
+/// Checks the certificate, loads the FiSH keys and starts the connection. With `keys_required` nothing is
+/// connected without the keys: keyed channels would be sent in plain text. Otherwise the reason comes back
+/// with the client. None when the network was closed meanwhile.
 async fn start_client(
     state: &AppSharedState,
     network: &str,
@@ -796,12 +823,17 @@ async fn start_client(
     mut config: ConnectConfig,
     proxy: Option<ProxyConfig>,
     proxy_password: Option<String>,
-) -> Result<Option<(Arc<IrcClient>, mpsc::Receiver<IrcEvent>)>, String> {
+    keys_required: bool,
+) -> Result<Option<(Arc<IrcClient>, mpsc::Receiver<IrcEvent>, Option<String>)>, String> {
     config.allow_self_signed = state.allow_self_signed.load(Ordering::Relaxed);
     config.skip_motd = state.skip_motd.load(Ordering::Relaxed);
     let started = async {
         pin_certificate(&state.paths, &mut config, proxy.as_ref(), proxy_password.as_deref()).await?;
-        let blow_keys = load_fish_keys(state)?;
+        let (blow_keys, keys_error) = match load_fish_keys(state) {
+            Ok(keys) => (keys, None),
+            Err(error) if keys_required => return Err(error),
+            Err(error) => (HashMap::new(), Some(error)),
+        };
         let (event_tx, event_rx) = mpsc::channel::<IrcEvent>(EVENT_QUEUE);
         let mut client = IrcClient::new(config, event_tx);
         client.set_proxy(proxy, proxy_password);
@@ -809,13 +841,13 @@ async fn start_client(
         client.use_fish_prefs(Arc::clone(&state.fish_prefs));
         client.replace_fish_keys(blow_keys).await;
         client.connect().await?;
-        Ok((Arc::new(client), event_rx))
+        Ok((Arc::new(client), event_rx, keys_error))
     }
     .await;
     match started {
-        Ok((client, event_rx)) => {
+        Ok((client, event_rx, keys_error)) => {
             let stored = store_connection(state, network.to_string(), conn_token, Arc::clone(&client)).await;
-            Ok(stored.then_some((client, event_rx)))
+            Ok(stored.then_some((client, event_rx, keys_error)))
         }
         Err(error) if release_connection(state, network, conn_token).await => Err(error),
         Err(_) => Ok(None),
@@ -859,7 +891,7 @@ async fn connect_remembered(
         release_connection(state.inner().as_ref(), &network, conn_token).await;
         return Ok(false);
     };
-    open_connection(Arc::clone(&state), app_handle, network, conn_token, config, proxy, proxy_password, generation).await?;
+    open_connection(Arc::clone(&state), app_handle, network, conn_token, config, proxy, proxy_password, generation, true).await?;
     Ok(true)
 }
 
@@ -881,9 +913,25 @@ async fn connection_lost(client: &Arc<IrcClient>) -> bool {
     is_current_connection(client).await && !client.quit_sent()
 }
 
+/// Whether a "Connection failed" line says that the server's certificate was refused: it is not the pinned
+/// one, or it fails the public authority check. Another try would only meet the same certificate.
+fn certificate_refused(message: &str) -> bool {
+    message.starts_with("Connection failed")
+        && ["is not the pinned one", "invalid peer certificate"].iter().any(|reason| message.contains(reason))
+}
+
+/// What follows a lost connection or a failed connect: the next try, or the end of the tries.
+fn connection_ended(state: Arc<AppSharedState>, app: tauri::AppHandle, network: String, generation: u64, may_retry: bool) {
+    let retry = may_retry && reconnect_prefs(&state).enabled;
+    emit_outage(&app, &network, !retry);
+    if retry {
+        schedule_reconnect(state, app, network, generation);
+    }
+}
+
 /// Runs one connection's events through the app state and the UI until the connection ends. A lost
 /// connection schedules a reconnect, and so does a connect that failed: that one ends the events
-/// without a Disconnected.
+/// without a Disconnected. A refused certificate ends the tries.
 fn spawn_event_loop(
     state: Arc<AppSharedState>,
     app: tauri::AppHandle,
@@ -893,6 +941,7 @@ fn spawn_event_loop(
     generation: u64,
 ) {
     tokio::spawn(async move {
+        let mut refused = false;
         while let Some(event) = event_rx.recv().await {
             if !is_current_connection(&client).await {
                 break;
@@ -901,6 +950,7 @@ fn spawn_event_loop(
                 continue;
             }
             let disconnected = matches!(&event, IrcEvent::Disconnected { .. });
+            refused |= matches!(&event, IrcEvent::Error { message, .. } if certificate_refused(message));
             process_event(state.as_ref(), Some(&app), &network, &event).await;
             emit_to_ui(&app, &event);
             if disconnected {
@@ -909,11 +959,7 @@ fn spawn_event_loop(
         }
         remove_connection_if_current(state.as_ref(), &network, &client).await;
         if connection_lost(&client).await {
-            let retry = reconnect_prefs(&state).enabled;
-            emit_outage(&app, &network, !retry);
-            if retry {
-                schedule_reconnect(state, app, network, generation);
-            }
+            connection_ended(state, app, network, generation, !refused);
         }
     });
 }
@@ -930,51 +976,18 @@ async fn connect_network(
     app_handle: tauri::AppHandle,
 ) -> Result<String, String> {
     let network_id = config.network.clone();
-    let mut config = ConnectConfig {
-        allow_self_signed: state.allow_self_signed.load(Ordering::Relaxed),
-        skip_motd: state.skip_motd.load(Ordering::Relaxed),
-        ..config
-    };
     let proxy = build_proxy(proxy_kind, proxy_host, proxy_port, proxy_username)?;
-    let unpinned = config.clone();
-    if let Err(error) = pin_certificate(&state.paths, &mut config, proxy.as_ref(), proxy_password.as_deref().filter(|p| !p.is_empty())).await {
-        run_lifecycle_event(state.inner().as_ref(), Some(&app_handle), Some(&network_id), "connectfail", error.clone()).await;
-        return Err(error);
-    }
+    let proxy_password = proxy_password.filter(|p| !p.is_empty());
     // A locked store hides the FiSH keys; connecting would send keyed channels in plain text.
     if with_store(&state, |s| s.is_locked())? {
         return Err(ferric_core::server_store::StoreError::Locked.to_string());
     }
-    let blow_keys = load_fish_keys(&state);
-    let Some(conn_token) = reserve_connection(state.inner().as_ref(), &network_id).await else {
+    let Some((conn_token, generation)) = begin_connect(&state, &config, proxy.clone(), proxy_password.clone()).await else {
         return Err(format!("Network '{}' is already connected or connecting", network_id));
     };
-    let proxy_password = proxy_password.filter(|p| !p.is_empty());
-    let generation = remember_connect(state.inner().as_ref(), &unpinned, proxy.clone(), proxy_password.clone());
-    let (event_tx, event_rx) = mpsc::channel::<IrcEvent>(EVENT_QUEUE);
-
-    let mut client = IrcClient::new(config.clone(), event_tx);
-    client.set_proxy(proxy, proxy_password);
-    client.set_debug_log(Some(Arc::clone(&state.debug_log)));
-    client.use_fish_prefs(Arc::clone(&state.fish_prefs));
-    let keys_error = blow_keys.as_ref().err().cloned();
-    client.replace_fish_keys(blow_keys.unwrap_or_default()).await;
-    if let Err(error) = client.connect().await {
-        release_connection(state.inner().as_ref(), &network_id, conn_token).await;
-        run_lifecycle_event(state.inner().as_ref(), Some(&app_handle), Some(&network_id), "connectfail", error.clone()).await;
-        return Err(error);
-    }
-
-    let client_arc = Arc::new(client);
-    if !store_connection(state.inner().as_ref(), network_id.clone(), conn_token, Arc::clone(&client_arc)).await {
+    if !open_connection(Arc::clone(&state), app_handle, network_id.clone(), conn_token, config, proxy, proxy_password, generation, false).await? {
         return Err("The connection was closed while it was being set up".to_string());
     }
-    if let Some(error) = keys_error {
-        dh1080_status(state.inner().as_ref(), &app_handle, &network_id, "", error).await;
-    }
-
-    spawn_event_loop(Arc::clone(&state), app_handle.clone(), network_id.clone(), client_arc, event_rx, generation);
-
     Ok(format!("Connected to {}", network_id))
 }
 
@@ -1005,7 +1018,6 @@ async fn load_connectd(
         store.import_connectd(&state.paths.connectd_mrc)?;
         store.entries()
     })?;
-    let blow_keys = load_fish_keys(&state);
 
     let mut net_ids = Vec::new();
 
@@ -1084,10 +1096,11 @@ async fn load_connectd(
             report.push(ConnectStart { network, host, port, outcome: "disabled" });
             continue;
         }
-        match reserve_connection(state.inner().as_ref(), &server.network_id).await {
-            Some(conn_token) => {
+        let config = ConnectConfig::from(server);
+        match begin_connect(&state, &config, proxy.clone(), proxy_password.clone()).await {
+            Some((conn_token, generation)) => {
                 report.push(ConnectStart { network, host, port, outcome: "started" });
-                pending_servers.push((server, conn_token));
+                pending_servers.push((config, conn_token, generation));
             }
             None => {
                 let connected = state.clients.lock().await.contains_key(&network);
@@ -1098,80 +1111,14 @@ async fn load_connectd(
     }
 
     // Launch each new network connection with a small stagger to avoid bouncer flood limits.
-    for (idx, (server, conn_token)) in pending_servers.into_iter().enumerate() {
-        let net_id = server.network_id.clone();
-        let config = ConnectConfig {
-            allow_self_signed: state.allow_self_signed.load(Ordering::Relaxed),
-            skip_motd: state.skip_motd.load(Ordering::Relaxed),
-            ..ConnectConfig::from(server)
-        };
-        let blow_keys_clone = blow_keys.clone();
-        let proxy_clone = proxy.clone();
-        let proxy_password_clone = proxy_password.clone();
-        let state_clone = Arc::clone(&state);
-        let app_handle_clone = app_handle.clone();
-
+    for (idx, (config, conn_token, generation)) in pending_servers.into_iter().enumerate() {
+        let (state, app, proxy, proxy_password) = (Arc::clone(&state), app_handle.clone(), proxy.clone(), proxy_password.clone());
         tokio::spawn(async move {
             if idx > 0 {
                 tokio::time::sleep(tokio::time::Duration::from_millis(idx as u64 * 120)).await;
             }
-
-            let unpinned = config.clone();
-            let mut config = config;
-            if let Err(e) = pin_certificate(&state_clone.paths, &mut config, proxy_clone.as_ref(), proxy_password_clone.as_deref()).await {
-                if !release_connection(state_clone.as_ref(), &net_id, conn_token).await {
-                    return;
-                }
-                let msg = format!("Connection failed: {}", e);
-                let err_ev = IrcEvent::Error {
-                    network: net_id.clone(),
-                    message: msg.clone(),
-                };
-                {
-                    let mut app_st = state_clone.app_state.lock().await;
-                    app_st.handle_event(&err_ev);
-                }
-                let _ = app_handle_clone.emit("irc-event", &err_ev);
-                run_lifecycle_event(state_clone.as_ref(), Some(&app_handle_clone), Some(&net_id), "connectfail", msg).await;
-                return;
-            }
-            let generation = remember_connect(state_clone.as_ref(), &unpinned, proxy_clone.clone(), proxy_password_clone.clone());
-            let (event_tx, event_rx) = mpsc::channel::<IrcEvent>(EVENT_QUEUE);
-            let mut client = IrcClient::new(config, event_tx);
-            client.set_proxy(proxy_clone, proxy_password_clone);
-            client.set_debug_log(Some(Arc::clone(&state_clone.debug_log)));
-            client.use_fish_prefs(Arc::clone(&state_clone.fish_prefs));
-            let keys_error = blow_keys_clone.as_ref().err().cloned();
-            client.replace_fish_keys(blow_keys_clone.unwrap_or_default()).await;
-
-            match client.connect().await {
-                Ok(()) => {
-                    let client_arc = Arc::new(client);
-                    // false: the network was closed while it connected. store_connection has shut the
-                    // client down, and the loop below sees that it is no longer current and ends.
-                    let still_current = store_connection(state_clone.as_ref(), net_id.clone(), conn_token, Arc::clone(&client_arc)).await;
-                    if let Some(error) = keys_error.filter(|_| still_current) {
-                        dh1080_status(state_clone.as_ref(), &app_handle_clone, &net_id, "", error).await;
-                    }
-                    spawn_event_loop(Arc::clone(&state_clone), app_handle_clone.clone(), net_id.clone(), client_arc, event_rx, generation);
-                }
-                Err(e) => {
-                    if !release_connection(state_clone.as_ref(), &net_id, conn_token).await {
-                        return;
-                    }
-                    let msg = format!("Connection failed: {}", e);
-                    let err_ev = IrcEvent::Error {
-                        network: net_id.clone(),
-                        message: msg.clone(),
-                    };
-                    {
-                        let mut app_st = state_clone.app_state.lock().await;
-                        app_st.handle_event(&err_ev);
-                    }
-                    let _ = app_handle_clone.emit("irc-event", &err_ev);
-                    run_lifecycle_event(state_clone.as_ref(), Some(&app_handle_clone), Some(&net_id), "connectfail", msg).await;
-                }
-            }
+            // A failure is shown in the status window.
+            let _ = open_connection(state, app, config.network.clone(), conn_token, config, proxy, proxy_password, generation, false).await;
         });
     }
 
@@ -5087,7 +5034,7 @@ mod tests {
         let config = ConnectConfig { port: listener.local_addr().unwrap().port(), ..reconnect_spec().config };
         let state = locked_state("locked-keys");
         let token = reserve_connection(&state, "net").await.unwrap();
-        let error = start_client(&state, "net", token, config.clone(), None, None).await.err().expect("no connection");
+        let error = start_client(&state, "net", token, config.clone(), None, None, true).await.err().expect("no connection");
         assert!(error.starts_with(FISH_KEYS_NOTICE) && error.contains("LOCKED"), "{error}");
         assert!(tokio::time::timeout(Duration::from_millis(200), listener.accept()).await.is_err());
         assert!(state.clients.lock().await.is_empty());
@@ -5095,9 +5042,56 @@ mod tests {
         // The reservation is free again, so the next try can connect once the keys are there.
         let token = reserve_connection(&state, "net").await.expect("released");
         state.server_store.lock().unwrap().unlock("test master").unwrap();
-        let (client, _events) = start_client(&state, "net", token, config, None, None).await.unwrap().expect("connected");
+        let (client, _events, _) = start_client(&state, "net", token, config, None, None, true).await.unwrap().expect("connected");
         tokio::time::timeout(Duration::from_secs(5), listener.accept()).await.expect("a connection").unwrap();
         client.shutdown();
+    }
+
+    /// First contact with a TLS server that is down: nothing is pinned or connected, the settings are kept
+    /// without a pin, and the retry chain of this connect goes on.
+    #[tokio::test]
+    async fn a_server_never_reached_is_retried_and_not_pinned() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        drop(listener);
+        let state = test_shared_state();
+        let config = ConnectConfig { port, use_tls: true, ..reconnect_spec().config };
+        let (token, generation) = begin_connect(&state, &config, None, None).await.expect("reserved");
+        assert!(begin_connect(&state, &config, None, None).await.is_none(), "one connect at a time");
+        let error = start_client(&state, "net", token, config, None, None, false).await.err().expect("no connection");
+        assert!(!certificate_refused(&format!("Connection failed: {error}")), "{error}");
+        assert!(state.clients.lock().await.is_empty());
+        assert!(!ferric_core::load_tls_pins(tls_pins_path(&state.paths)).contains_key(&ferric_core::tls_pin_key("127.0.0.1", port)));
+
+        match next_reconnect_step(&mut state.reconnect.lock().unwrap(), "net", generation, 10) {
+            ReconnectStep::Try { attempt: 1, config, .. } => assert!(config.use_tls && config.tls_fingerprint.is_none()),
+            _ => panic!("expected the first retry"),
+        }
+        assert!(reserve_connection(&state, "net").await.is_some(), "released for the retry");
+    }
+
+    #[tokio::test]
+    async fn a_network_closed_during_the_first_contact_is_no_failure() {
+        let state = test_shared_state();
+        let config = ConnectConfig { port: 1, use_tls: true, ..reconnect_spec().config };
+        let (token, _) = begin_connect(&state, &config, None, None).await.expect("reserved");
+        state.connecting.lock().await.remove("net");
+        assert!(matches!(start_client(&state, "net", token, config, None, None, false).await, Ok(None)));
+    }
+
+    #[test]
+    fn only_a_refused_certificate_ends_the_tries() {
+        let at = "Connection failed to irc.example.net:6697 at";
+        for reason in [
+            "tls handshake: unexpected error: the server certificate is not the pinned one: it changed since the first connect",
+            "tls handshake: invalid peer certificate: UnknownIssuer",
+        ] {
+            assert!(certificate_refused(&format!("{at} {reason}")), "{reason}");
+        }
+        for reason in ["tcp connect: connection refused", "tls handshake: timed out after 20s", "dns: no addresses found"] {
+            assert!(!certificate_refused(&format!("{at} {reason}")), "{reason}");
+        }
+        assert!(!certificate_refused("Closing link: invalid peer certificate"));
     }
 
     #[test]
