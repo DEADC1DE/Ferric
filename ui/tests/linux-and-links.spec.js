@@ -79,3 +79,39 @@ test("the address book shows why an address could not be opened", async ({ page 
   await expect(page.locator(".abook-dialog [role=alert]")).toHaveText("Could not open https://example.net/: No such file or directory (os error 2)");
   expect(await opened(page)).toEqual(["https://example.net/"]);
 });
+
+async function setTrayOption(page, on) {
+  await page.keyboard.press("Alt+KeyO");
+  await page.locator('[data-page="display"]').click();
+  await page.locator('[data-opt="minimizeToTray"]').setChecked(on, { force: true });
+  await page.locator("#options-ok").click();
+}
+const trayValues = (page) => page.evaluate(() => window.__calls.filter((c) => c.cmd === "set_minimize_to_tray").map((c) => c.args.value));
+
+for (const [code, text] of [
+  ["TRAY_NO_LIBRARY", "the library libayatana-appindicator3 is not installed"],
+  ["TRAY_NO_HOST", "this desktop shows no tray icons"],
+  ["TRAY_WAYLAND", "under Wayland"],
+]) {
+  test(`switching on the tray option explains ${code} once and keeps the option`, async ({ page }) => {
+    await openApp(page);
+    await expect.poll(() => trayValues(page)).toEqual([false]);
+    await page.evaluate((code) => { window.__fail.set_minimize_to_tray = code; }, code);
+    await setTrayOption(page, true);
+    const notice = page.locator("#messages-log .msg-row", { hasText: text });
+    await expect(notice).toHaveCount(1);
+    // Saving other options later does not repeat it.
+    await setTrayOption(page, true);
+    await expect.poll(() => trayValues(page)).toEqual([false, true, true]);
+    await expect(notice).toHaveCount(1);
+    expect(await page.evaluate(() => JSON.parse(localStorage.getItem("ferric-options")).minimizeToTray)).toBe(true);
+  });
+}
+
+test("a tray that fails at program start is only a console warning", async ({ page }) => {
+  const warnings = [];
+  page.on("console", (message) => { if (message.type() === "warning") warnings.push(message.text()); });
+  await openApp(page, { storage: { "ferric-options": { optionsVersion: 3, minimizeToTray: true } }, fail: { set_minimize_to_tray: "TRAY_WAYLAND" } });
+  await expect.poll(() => warnings.some((text) => text.includes("TRAY_WAYLAND"))).toBe(true);
+  await expect(page.locator("#messages-log")).not.toContainText("Wayland");
+});

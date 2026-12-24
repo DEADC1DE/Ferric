@@ -7297,16 +7297,24 @@ async function applyQueryFocusOnOpenSetting() {
   }
 }
 
+let trayRequested = null;
+
 async function applyMinimizeToTraySetting() {
   if (!isTauri) return;
+  const value = !!appOptions.minimizeToTray;
+  // This also runs at start, on a language change and with every other option.
+  const switchedOn = value && trayRequested === false;
+  trayRequested = value;
   try {
     await invoke("set_minimize_to_tray", {
-      value: !!appOptions.minimizeToTray,
+      value,
       showLabel: t("tray.show"),
       quitLabel: t("tray.quit"),
     });
   } catch (err) {
     console.warn("set_minimize_to_tray failed:", err);
+    // The Options dialog is closed by now, so the reason goes to the active window.
+    if (switchedOn) notifyNoNetwork(translateBackend(err));
   }
 }
 

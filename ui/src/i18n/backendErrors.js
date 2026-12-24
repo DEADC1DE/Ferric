@@ -88,4 +88,7 @@ export const BACKEND_ERRORS = [
   [/^socks4 connect refused$/, "socks4Refused", []],
   [/^socks5 connect refused$/, "socks5Refused", []],
   [/^socks5 authentication failed$/, "socks5Auth", []],
+  [/^TRAY_NO_LIBRARY$/, "trayNoLibrary", []],
+  [/^TRAY_NO_HOST$/, "trayNoHost", []],
+  [/^TRAY_WAYLAND$/, "trayWayland", []],
 ];
