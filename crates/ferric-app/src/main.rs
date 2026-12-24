@@ -4458,16 +4458,16 @@ async fn main() {
     #[cfg(target_os = "linux")]
     {
         if !is_display_accessible() {
-            eprintln!("\n[Ferric] Kein erreichbarer Display-Server gefunden (DISPLAY oder WAYLAND_DISPLAY nicht verfügbar).");
-            eprintln!("Ferric benötigt eine grafische Oberfläche (X11/Wayland).\n");
-            eprintln!("Start-Optionen:");
-            eprintln!("  1. Headless-Test (ohne Fenster):    xvfb-run ferric-app");
-            eprintln!("  2. Remote via SSH:                  ssh -X user@host (mit lokalem X-Server)");
-            eprintln!("  3. Sicher remote (Pixel-Isolation): Xpra oder VNC-Tunnel über SSH");
-            eprintln!("  4. Lokaler Desktop (Monitor):       DISPLAY=:0 ferric-app\n");
-            eprintln!("Sicherheitshinweis bei Remote-Betrieb:");
-            eprintln!("  - Reines X11-Forwarding (ssh -X / -Y) erlaubt App-Zugriff auf lokale Tastatur/Zwischenablage.");
-            eprintln!("  - Für sensible Umgebungen wird Xpra oder ein VNC-Tunnel über SSH empfohlen.\n");
+            eprintln!("\n[Ferric] No reachable display server found (DISPLAY or WAYLAND_DISPLAY not available).");
+            eprintln!("Ferric needs a graphical environment (X11/Wayland).\n");
+            eprintln!("Ways to start it:");
+            eprintln!("  1. Headless test (no window):       xvfb-run ferric-app");
+            eprintln!("  2. Remote over SSH:                 ssh -X user@host (with a local X server)");
+            eprintln!("  3. Secure remote (pixels only):     Xpra or a VNC tunnel over SSH");
+            eprintln!("  4. Local desktop (monitor):         DISPLAY=:0 ferric-app\n");
+            eprintln!("Security note for remote use:");
+            eprintln!("  - Plain X11 forwarding (ssh -X / -Y) gives the app access to the local keyboard and clipboard.");
+            eprintln!("  - For sensitive environments, Xpra or a VNC tunnel over SSH is recommended.\n");
             std::process::exit(1);
         }
 
@@ -4477,9 +4477,9 @@ async fn main() {
                 || display.starts_with("localhost:")
                 || display.starts_with("127.0.0.1:");
             if is_remote_ssh {
-                eprintln!("[Ferric Sicherheitshinweis] SSH X11-Forwarding aktiv (DISPLAY={display}).");
-                eprintln!("  X11-Forwarding erlaubt App-Zugriff auf lokale Tastatur und Zwischenablage.");
-                eprintln!("  Für maximale Isolation wird Xpra oder ein VNC-Tunnel über SSH empfohlen.");
+                eprintln!("[Ferric security note] SSH X11 forwarding is active (DISPLAY={display}).");
+                eprintln!("  X11 forwarding gives the app access to the local keyboard and clipboard.");
+                eprintln!("  For the best isolation, Xpra or a VNC tunnel over SSH is recommended.");
             }
         }
     }
