@@ -15,7 +15,7 @@ test:
   image: rust:bookworm
   before_script:
     - apt-get update
-    - apt-get install -y --no-install-recommends nodejs npm pkg-config build-essential libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev libxdo-dev
+    - apt-get install -y --no-install-recommends nodejs npm pkg-config build-essential libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev
     - npm install --global node@22
     - rustup component add clippy
   script:
@@ -60,7 +60,7 @@ build-linux:
   image: rust:bookworm
   before_script:
     - apt-get update
-    - apt-get install -y --no-install-recommends nodejs npm pkg-config build-essential libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev libxdo-dev
+    - apt-get install -y --no-install-recommends nodejs npm pkg-config build-essential libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev
   script:
     - cd ui && npm ci --workspaces=false && npm run build && cd ..
     - cargo build --release -p ferric-app
