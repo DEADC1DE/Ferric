@@ -987,26 +987,26 @@ impl IrcClient {
             let established = match outcome {
                 Ok(Ok(e)) => e,
                 Ok(Err(fail)) => {
-                    let _ = event_tx.try_send(IrcEvent::Error {
+                    let _ = event_tx.send(IrcEvent::Error {
                         network: network.clone(),
                         message: format!(
                             "Connection failed to {} at {}: {}",
                             addr, fail.step, fail.reason
                         ),
-                    });
+                    }).await;
                     return;
                 }
                 Err(_) => {
                     let at = step.lock().map(|s| *s).unwrap_or("unknown step");
                     let secs = limit.as_secs_f32();
                     trace.step(&format!("timeout at {at}"), &format!("after {secs}s"));
-                    let _ = event_tx.try_send(IrcEvent::Error {
+                    let _ = event_tx.send(IrcEvent::Error {
                         network: network.clone(),
                         message: format!(
                             "Connection failed to {} at {}: timed out after {}s",
                             addr, at, secs
                         ),
-                    });
+                    }).await;
                     return;
                 }
             };
@@ -1016,12 +1016,12 @@ impl IrcClient {
                     // Accepted by fingerprint alone: say so, and show which one.
                     if config_clone.tls_fingerprint.is_some() {
                         if let Some(fingerprint) = peer_fingerprint(&tls_stream) {
-                            let _ = event_tx.try_send(IrcEvent::Error {
+                            let _ = event_tx.send(IrcEvent::Error {
                                 network: network.clone(),
                                 message: format!(
                                     "Certificate accepted by its pinned fingerprint, not by a public certificate authority. SHA-256: {fingerprint}"
                                 ),
-                            });
+                            }).await;
                         }
                     }
                     let (reader, writer) = tokio::io::split(*tls_stream);
@@ -1042,10 +1042,10 @@ impl IrcClient {
                 }
                 Established::Plain(tcp_stream) => {
                     if config_clone.password.is_some() || config_clone.sasl.is_some() {
-                        let _ = event_tx.try_send(IrcEvent::Error {
+                        let _ = event_tx.send(IrcEvent::Error {
                             network: network.clone(),
                             message: "Warning: TLS is off for this server, so your password is sent unencrypted.".into(),
-                        });
+                        }).await;
                     }
                     let (reader, writer) = tokio::io::split(tcp_stream);
                     run_client_loops(
@@ -1415,6 +1415,8 @@ impl Drop for IrcClient {
     }
 }
 
+/// Events go out with `send().await`: a full queue pauses the reading, so TCP slows the server down
+/// and no line is lost. Never hold a lock across such a send, the receiving side may need it.
 async fn run_client_loops<R, W>(
     reader: R,
     mut writer: W,
@@ -1528,10 +1530,10 @@ async fn run_client_loops<R, W>(
         if let Some(msg) = IrcMessage::parse(&line) {
             // The state reads the nick (001) and the server's capabilities (005) from these two only.
             if msg.command == "001" || msg.command == "005" {
-                let _ = event_tx.try_send(IrcEvent::Raw {
+                let _ = event_tx.send(IrcEvent::Raw {
                     network: network.clone(),
                     raw: line.clone(),
-                });
+                }).await;
             }
             let skip_motd_line = config.skip_motd && !motd_done && matches!(msg.command.as_str(), "372" | "375" | "376");
             if matches!(msg.command.as_str(), "376" | "422") {
@@ -1584,19 +1586,19 @@ async fn run_client_loops<R, W>(
                             match batch {
                                 ActiveBatch::Chathistory { target, end_of_history, items } => {
                                     if !target.is_empty() {
-                                        let _ = event_tx.try_send(IrcEvent::HistoryBatch {
+                                        let _ = event_tx.send(IrcEvent::HistoryBatch {
                                             network: network.clone(),
                                             target,
                                             items,
                                             end_of_history,
-                                        });
+                                        }).await;
                                     }
                                 }
                                 ActiveBatch::ChathistoryTargets { targets } => {
-                                    let _ = event_tx.try_send(IrcEvent::HistoryTargets {
+                                    let _ = event_tx.send(IrcEvent::HistoryTargets {
                                         network: network.clone(),
                                         targets,
-                                    });
+                                    }).await;
                                 }
                                 ActiveBatch::Multiline {
                                     target, sender, sender_host, sender_address, timestamp,
@@ -1624,21 +1626,21 @@ async fn run_client_loops<R, W>(
                                             let own_echo = is_own_echo(cap_enabled.contains("echo-message"), &sender, &own);
                                             if own_echo {
                                                 if let Some(id) = msgid {
-                                                    let _ = event_tx.try_send(IrcEvent::EchoMsgId {
+                                                    let _ = event_tx.send(IrcEvent::EchoMsgId {
                                                         network: network.clone(), target, text: display_text, msgid: id, timestamp,
-                                                    });
+                                                    }).await;
                                                 }
                                             } else {
                                                 if is_oper && !sender.is_empty() {
-                                                    let _ = event_tx.try_send(IrcEvent::UserOper {
+                                                    let _ = event_tx.send(IrcEvent::UserOper {
                                                         network: network.clone(), nick: sender.clone(), is_oper: true,
-                                                    });
+                                                    }).await;
                                                 }
-                                                let _ = event_tx.try_send(IrcEvent::Message {
+                                                let _ = event_tx.send(IrcEvent::Message {
                                                     network: network.clone(), target, sender, text: display_text,
                                                     spans: Vec::new(), is_notice, is_action, is_encrypted,
                                                     timestamp, sender_host, sender_address, msgid, reply_to, is_bot,
-                                                });
+                                                }).await;
                                             }
                                         }
                                     }
@@ -1712,14 +1714,14 @@ async fn run_client_loops<R, W>(
                                                         users.push(sender);
                                                     }
                                                 } else {
-                                                    let _ = event_tx.try_send(IrcEvent::Reaction {
+                                                    let _ = event_tx.send(IrcEvent::Reaction {
                                                         network: network.clone(),
                                                         target: msg.params.first().cloned().unwrap_or_else(|| batch_target.clone()),
                                                         nick: sender,
                                                         emoji: emoji.clone(),
                                                         reply_to: rid.clone(),
                                                         timestamp: msg.tags.get("time").and_then(|t| parse_server_time(t)).unwrap_or_else(now_unix_ms),
-                                                    });
+                                                    }).await;
                                                 }
                                             }
                                         } else if let (Some(emoji), Some(rid)) = (msg.tags.get("+unreact").or_else(|| msg.tags.get("+draft/unreact")), reply_to) {
@@ -1730,13 +1732,13 @@ async fn run_client_loops<R, W>(
                                                         if users.is_empty() { item.reactions.remove(emoji); }
                                                     }
                                                 } else {
-                                                    let _ = event_tx.try_send(IrcEvent::ReactionRemove {
+                                                    let _ = event_tx.send(IrcEvent::ReactionRemove {
                                                         network: network.clone(),
                                                         target: msg.params.first().cloned().unwrap_or_else(|| batch_target.clone()),
                                                         nick: sender,
                                                         emoji: emoji.clone(),
                                                         reply_to: rid.clone(),
-                                                    });
+                                                    }).await;
                                                 }
                                             }
                                         }
@@ -1749,13 +1751,13 @@ async fn run_client_loops<R, W>(
                                             item.redacted = true;
                                             item.redact_reason = reason;
                                         } else {
-                                            let _ = event_tx.try_send(IrcEvent::Redacted {
+                                            let _ = event_tx.send(IrcEvent::Redacted {
                                                 network: network.clone(),
                                                 target: t.clone(),
                                                 msgid: mid.clone(),
                                                 sender: msg.prefix.as_ref().map(|p| p.nick.clone()).unwrap_or_default(),
                                                 reason,
-                                            });
+                                            }).await;
                                         }
                                     }
                                 }
@@ -1798,12 +1800,12 @@ async fn run_client_loops<R, W>(
             match msg.command.as_str() {
                 "METADATA" | "761" | "766" if avatar_subscribed => {
                     for event in metadata_events(&network, &msg) {
-                        let _ = event_tx.try_send(event);
+                        let _ = event_tx.send(event).await;
                     }
                 }
                 "760" => {
                     for event in metadata_events(&network, &msg) {
-                        let _ = event_tx.try_send(event);
+                        let _ = event_tx.send(event).await;
                     }
                 }
                 "PING" => {
@@ -1854,10 +1856,10 @@ async fn run_client_loops<R, W>(
                         }
                         "ACK" => {
                             cap_enabled.extend(names.iter().cloned());
-                            let _ = event_tx.try_send(IrcEvent::Capabilities {
+                            let _ = event_tx.send(IrcEvent::Capabilities {
                                 network: network.clone(),
                                 caps: cap_enabled.iter().cloned().collect(),
-                            });
+                            }).await;
                             if !registered && cap_enabled.contains("sasl") && config.sasl.is_some() {
                                 sasl_active = true;
                                 if let Ok(line) = wire_line("AUTHENTICATE PLAIN") {
@@ -1883,10 +1885,10 @@ async fn run_client_loops<R, W>(
                                 cap_enabled.remove(name);
                                 cap_offered.remove(name);
                             }
-                            let _ = event_tx.try_send(IrcEvent::Capabilities {
+                            let _ = event_tx.send(IrcEvent::Capabilities {
                                 network: network.clone(),
                                 caps: cap_enabled.iter().cloned().collect(),
-                            });
+                            }).await;
                         }
                         "LIST" => {
                             let text = if list.is_empty() {
@@ -1894,7 +1896,7 @@ async fn run_client_loops<R, W>(
                             } else {
                                 format!("CAP LIST: {list}")
                             };
-                            let _ = event_tx.try_send(status_notice(&network, text));
+                            let _ = event_tx.send(status_notice(&network, text)).await;
                         }
                         _ => {}
                     }
@@ -1926,7 +1928,7 @@ async fn run_client_loops<R, W>(
                     // SASL failed, was aborted, or is already done. Registration goes on without it.
                     sasl_active = false;
                     let text = format!("SASL: {}", error_text(&msg));
-                    let _ = event_tx.try_send(status_notice(&network, text));
+                    let _ = event_tx.send(status_notice(&network, text)).await;
                     if !cap_ended {
                         if let Ok(line) = wire_line("CAP END") {
                             let _ = writer_tx.try_send(line);
@@ -1937,20 +1939,20 @@ async fn run_client_loops<R, W>(
                 "352" => {
                     // RPL_WHOREPLY: one line per user of a WHO request, in the status window.
                     let text = who_line(&msg).unwrap_or_else(|| error_text(&msg));
-                    let _ = event_tx.try_send(status_notice(&network, text));
+                    let _ = event_tx.send(status_notice(&network, text)).await;
                 }
                 "354" | "315" => {
                     // WHOX reply and end of a WHO list: shown as the server sent them.
-                    let _ = event_tx.try_send(status_notice(&network, error_text(&msg)));
+                    let _ = event_tx.send(status_notice(&network, error_text(&msg))).await;
                 }
                 "INVITE" if invite_for_us(&msg.params, &own_nick.lock().map(|n| n.clone()).unwrap_or_default()) => {
                     // An invite for us; invite-notify lines about others stay status lines below.
                     let by = msg.prefix.as_ref().map(|p| p.nick.clone()).unwrap_or_else(|| "*".into());
-                    let _ = event_tx.try_send(IrcEvent::Invite {
+                    let _ = event_tx.send(IrcEvent::Invite {
                         network: network.clone(),
                         channel: msg.params[1].clone(),
                         by,
-                    });
+                    }).await;
                 }
                 "AWAY" | "ACCOUNT" | "CHGHOST" | "SETNAME" | "INVITE" => {
                     // IRCv3 notifications about other users (away-notify, account-notify, chghost,
@@ -1959,55 +1961,55 @@ async fn run_client_loops<R, W>(
                     match msg.command.as_str() {
                         "CHGHOST" => {
                             if let (Some(user), Some(host)) = (msg.params.first(), msg.params.get(1)) {
-                                let _ = event_tx.try_send(IrcEvent::ChgHost {
+                                let _ = event_tx.send(IrcEvent::ChgHost {
                                     network: network.clone(),
                                     nick: who.clone(),
                                     user: user.clone(),
                                     host: host.clone(),
-                                });
+                                }).await;
                             }
                         }
                         "AWAY" => {
                             let away = msg.params.first().filter(|s| !s.is_empty()).cloned();
-                            let _ = event_tx.try_send(IrcEvent::UserAway {
+                            let _ = event_tx.send(IrcEvent::UserAway {
                                 network: network.clone(),
                                 nick: who.clone(),
                                 away,
-                            });
+                            }).await;
                         }
                         "ACCOUNT" => {
                             let account = msg.params.first().filter(|s| !s.is_empty() && *s != "*").cloned();
-                            let _ = event_tx.try_send(IrcEvent::UserAccount {
+                            let _ = event_tx.send(IrcEvent::UserAccount {
                                 network: network.clone(),
                                 nick: who.clone(),
                                 account,
-                            });
+                            }).await;
                         }
                         "SETNAME" => {
                             if let Some(realname) = msg.params.first() {
-                                let _ = event_tx.try_send(IrcEvent::UserRealname {
+                                let _ = event_tx.send(IrcEvent::UserRealname {
                                     network: network.clone(),
                                     nick: who.clone(),
                                     realname: realname.clone(),
-                                });
+                                }).await;
                             }
                         }
                         _ => {}
                     }
                     let text = capability_notice(&msg.command, &who, &msg.params);
-                    let _ = event_tx.try_send(status_notice(&network, text));
+                    let _ = event_tx.send(status_notice(&network, text)).await;
                 }
                 "473" => {
                     // ERR_INVITEONLYCHAN: we are not in the channel any more, so its buffer leaves the
                     // channel list (its log stays). The reply is shown in the status window as well.
                     if let Some(ev) = join_refused_event(&network, &msg.params) {
-                        let _ = event_tx.try_send(ev);
+                        let _ = event_tx.send(ev).await;
                     }
-                    let _ = event_tx.try_send(status_notice(&network, error_text(&msg)));
+                    let _ = event_tx.send(status_notice(&network, error_text(&msg))).await;
                 }
                 "401" | "403" | "404" | "442" | "471" | "472" | "474" | "475" | "476" | "477" | "478" | "479" | "480" | "481" | "482" => {
                     // Error replies about a nick, a channel or a command, shown in the status window.
-                    let _ = event_tx.try_send(status_notice(&network, error_text(&msg)));
+                    let _ = event_tx.send(status_notice(&network, error_text(&msg))).await;
                 }
                 "433" => {
                     // ERR_NICKNAMEINUSE. Before registration the refused nick is replaced by the next
@@ -2026,7 +2028,7 @@ async fn run_client_loops<R, W>(
                             "All alternative nicknames are in use. Choose one with /nick.".to_string()
                         };
                         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64;
-                        let _ = event_tx.try_send(IrcEvent::Message {
+                        let _ = event_tx.send(IrcEvent::Message {
                             sender_address: None,
                             network: network.clone(),
                             target: "status".into(),
@@ -2041,7 +2043,7 @@ async fn run_client_loops<R, W>(
                             msgid: None,
                             reply_to: None,
                             is_bot: false,
-                        });
+                        }).await;
                     }
                 }
                 "001" => {
@@ -2054,13 +2056,13 @@ async fn run_client_loops<R, W>(
                             *own = nick.clone();
                         }
                     }
-                    let _ = event_tx.try_send(IrcEvent::Connected {
+                    let _ = event_tx.send(IrcEvent::Connected {
                         network: network.clone(),
                         server: config.host.clone(),
-                    });
+                    }).await;
                     if let Some(welcome_text) = msg.params.get(1) {
                         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64;
-                        let _ = event_tx.try_send(IrcEvent::Message {
+                        let _ = event_tx.send(IrcEvent::Message {
                             sender_address: None,
                             network: network.clone(),
                             target: "status".into(),
@@ -2075,7 +2077,7 @@ async fn run_client_loops<R, W>(
                             msgid: None,
                             reply_to: None,
                             is_bot: false,
-                        });
+                        }).await;
                     }
                 }
                 "301" | "307" | "310" | "311" | "312" | "313" | "317" | "319" | "320" | "330" | "338" | "378" | "379" | "569" | "671" => {
@@ -2085,12 +2087,12 @@ async fn run_client_loops<R, W>(
                         whois_open = true;
                     }
                     if let Some(text) = whois_line(&msg) {
-                        let _ = event_tx.try_send(IrcEvent::Whois {
+                        let _ = event_tx.send(IrcEvent::Whois {
                             network: network.clone(),
                             nick: msg.params.get(1).cloned().unwrap_or_default(),
                             text,
                             away_reply: msg.command == "301" && !whois_open,
-                        });
+                        }).await;
                     }
                 }
                 "305" | "306" => {
@@ -2098,15 +2100,15 @@ async fn run_client_loops<R, W>(
                     let own = own_nick.lock().ok().map(|n| n.clone()).unwrap_or_default();
                     if !own.is_empty() {
                         let away = (msg.command == "306").then(|| "*".to_string());
-                        let _ = event_tx.try_send(IrcEvent::UserAway {
+                        let _ = event_tx.send(IrcEvent::UserAway {
                             network: network.clone(),
                             nick: own,
                             away,
-                        });
+                        }).await;
                     }
                     if !text.is_empty() {
                         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64;
-                        let _ = event_tx.try_send(IrcEvent::Message {
+                        let _ = event_tx.send(IrcEvent::Message {
                             sender_address: None,
                             network: network.clone(),
                             target: "status".into(),
@@ -2121,7 +2123,7 @@ async fn run_client_loops<R, W>(
                             msgid: None,
                             reply_to: None,
                             is_bot: false,
-                        });
+                        }).await;
                     }
                 }
                 "318" => {
@@ -2145,7 +2147,7 @@ async fn run_client_loops<R, W>(
                     }
                     let text = msg.params.iter().skip(1).cloned().collect::<Vec<_>>().join(" ");
                     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64;
-                    let _ = event_tx.try_send(IrcEvent::Message {
+                    let _ = event_tx.send(IrcEvent::Message {
                             sender_address: None,
                         network: network.clone(),
                         target: "status".into(),
@@ -2160,7 +2162,7 @@ async fn run_client_loops<R, W>(
                         msgid: None,
                         reply_to: None,
                         is_bot: false,
-                    });
+                    }).await;
                 }
                 // The first message of the day, the one sent while connecting, is left out on request.
                 // A /motd asked for later is shown.
@@ -2168,7 +2170,7 @@ async fn run_client_loops<R, W>(
                 "002" | "003" | "004" | "251" | "252" | "253" | "254" | "255" | "265" | "266" | "372" | "375" | "376" => {
                     let text = msg.params.iter().skip(1).cloned().collect::<Vec<_>>().join(" ");
                     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64;
-                    let _ = event_tx.try_send(IrcEvent::Message {
+                    let _ = event_tx.send(IrcEvent::Message {
                             sender_address: None,
                         network: network.clone(),
                         target: "status".into(),
@@ -2183,14 +2185,14 @@ async fn run_client_loops<R, W>(
                         msgid: None,
                         reply_to: None,
                         is_bot: false,
-                    });
+                    }).await;
                 }
                 cmd if cmd.starts_with('4') || cmd.starts_with('5') => {
                     let err_text = msg.params.join(" ");
-                    let _ = event_tx.try_send(IrcEvent::Error {
+                    let _ = event_tx.send(IrcEvent::Error {
                         network: network.clone(),
                         message: err_text,
-                    });
+                    }).await;
                 }
                 "PRIVMSG" | "NOTICE" => {
                     if let Some(raw_target) = msg.params.first() {
@@ -2202,23 +2204,23 @@ async fn run_client_loops<R, W>(
                         let own_echo = is_own_echo(cap_enabled.contains("echo-message"), &decoded.sender, &own);
                         if own_echo {
                             if let Some(msgid) = decoded.msgid {
-                                let _ = event_tx.try_send(IrcEvent::EchoMsgId {
+                                let _ = event_tx.send(IrcEvent::EchoMsgId {
                                     network: network.clone(),
                                     target: decoded.target,
                                     text: decoded.text,
                                     msgid,
                                     timestamp: decoded.timestamp,
-                                });
+                                }).await;
                             }
                         } else {
                             if decoded.is_oper && !decoded.sender.is_empty() {
-                                let _ = event_tx.try_send(IrcEvent::UserOper {
+                                let _ = event_tx.send(IrcEvent::UserOper {
                                     network: network.clone(),
                                     nick: decoded.sender.clone(),
                                     is_oper: true,
-                                });
+                                }).await;
                             }
-                            let _ = event_tx.try_send(IrcEvent::Message {
+                            let _ = event_tx.send(IrcEvent::Message {
                                 network: network.clone(),
                                 target: decoded.target,
                                 sender: decoded.sender,
@@ -2233,7 +2235,7 @@ async fn run_client_loops<R, W>(
                                 msgid: decoded.msgid,
                                 reply_to: decoded.reply_to,
                                 is_bot: decoded.is_bot,
-                            });
+                            }).await;
                         }
                     }
                 }
@@ -2251,13 +2253,13 @@ async fn run_client_loops<R, W>(
                                     .get("+typing")
                                     .or_else(|| msg.tags.get("+draft/typing"))
                                 {
-                                    let _ = event_tx.try_send(IrcEvent::Typing {
+                                    let _ = event_tx.send(IrcEvent::Typing {
                                         network: network.clone(),
                                         target: target.clone(),
                                         nick: sender.clone(),
                                         status: status.clone(),
                                         timestamp: now,
-                                    });
+                                    }).await;
                                 }
                                 let reply_to = msg.tags.get("+draft/reply").or_else(|| msg.tags.get("+reply")).filter(|s| !s.is_empty());
                                 if let (Some(emoji), Some(rid)) = (
@@ -2265,14 +2267,14 @@ async fn run_client_loops<R, W>(
                                     reply_to,
                                 ) {
                                     if !emoji.is_empty() {
-                                        let _ = event_tx.try_send(IrcEvent::Reaction {
+                                        let _ = event_tx.send(IrcEvent::Reaction {
                                             network: network.clone(),
                                             target: target.clone(),
                                             nick: sender.clone(),
                                             emoji: emoji.clone(),
                                             reply_to: rid.clone(),
                                             timestamp: now,
-                                        });
+                                        }).await;
                                     }
                                 }
                                 if let (Some(emoji), Some(rid)) = (
@@ -2280,13 +2282,13 @@ async fn run_client_loops<R, W>(
                                     reply_to,
                                 ) {
                                     if !emoji.is_empty() {
-                                        let _ = event_tx.try_send(IrcEvent::ReactionRemove {
+                                        let _ = event_tx.send(IrcEvent::ReactionRemove {
                                             network: network.clone(),
                                             target,
                                             nick: sender,
                                             emoji: emoji.clone(),
                                             reply_to: rid.clone(),
-                                        });
+                                        }).await;
                                     }
                                 }
                             }
@@ -2297,13 +2299,13 @@ async fn run_client_loops<R, W>(
                     if let (Some(target), Some(msgid)) = (msg.params.first(), msg.params.get(1)) {
                         let sender = msg.prefix.as_ref().map(|p| p.nick.clone()).unwrap_or_default();
                         let reason = msg.params.get(2).filter(|s| !s.is_empty()).cloned();
-                        let _ = event_tx.try_send(IrcEvent::Redacted {
+                        let _ = event_tx.send(IrcEvent::Redacted {
                             network: network.clone(),
                             target: target.clone(),
                             msgid: msgid.clone(),
                             sender,
                             reason,
-                        });
+                        }).await;
                     }
                 }
                 "MARKREAD" => {
@@ -2314,22 +2316,22 @@ async fn run_client_loops<R, W>(
                             .and_then(|v| v.strip_prefix("timestamp="))
                             .and_then(parse_server_time)
                             .unwrap_or(0);
-                        let _ = event_tx.try_send(IrcEvent::ReadMarker {
+                        let _ = event_tx.send(IrcEvent::ReadMarker {
                             network: network.clone(),
                             target: target.clone(),
                             timestamp: ts,
-                        });
+                        }).await;
                     }
                 }
                 "RENAME" => {
                     if let (Some(old_name), Some(new_name)) = (msg.params.first(), msg.params.get(1)) {
-                        let _ = event_tx.try_send(IrcEvent::ChannelRename {
+                        let _ = event_tx.send(IrcEvent::ChannelRename {
                             network: network.clone(),
                             old_name: old_name.clone(),
                             new_name: new_name.clone(),
                             by: msg.prefix.as_ref().map(|p| p.nick.clone()),
                             reason: msg.params.get(2).filter(|s| !s.is_empty()).cloned(),
-                        });
+                        }).await;
                     }
                 }
                 "BOUNCER" => {
@@ -2338,12 +2340,12 @@ async fn run_client_loops<R, W>(
                             let raw_attrs = msg.params.get(2).map(|s| s.as_str()).unwrap_or("");
                             let removed = raw_attrs == "*";
                             let attrs = if removed { BTreeMap::new() } else { parse_bouncer_attrs(raw_attrs) };
-                            let _ = event_tx.try_send(IrcEvent::BouncerNetwork {
+                            let _ = event_tx.send(IrcEvent::BouncerNetwork {
                                 network: network.clone(),
                                 netid: netid.clone(),
                                 removed,
                                 attrs,
-                            });
+                            }).await;
                         }
                     }
                 }
@@ -2351,17 +2353,17 @@ async fn run_client_loops<R, W>(
                     let status = msg.params.first().cloned().unwrap_or_default();
                     let account = msg.params.get(1).cloned().unwrap_or_default();
                     let message = msg.params.last().cloned().unwrap_or_default();
-                    let _ = event_tx.try_send(IrcEvent::RegisterResult {
+                    let _ = event_tx.send(IrcEvent::RegisterResult {
                         network: network.clone(),
                         command: msg.command.clone(),
                         status: status.clone(),
                         account: account.clone(),
                         message: message.clone(),
-                    });
-                    let _ = event_tx.try_send(status_notice(
+                    }).await;
+                    let _ = event_tx.send(status_notice(
                         &network,
                         format!("[{}] {} {}: {}", msg.command, status, account, message),
-                    ));
+                    )).await;
                 }
                 "730" => {
                     // RPL_MONONLINE: <client> :target1[,target2...]
@@ -2376,14 +2378,14 @@ async fn run_client_loops<R, W>(
                         })
                         .unwrap_or_default();
                     if !targets.is_empty() {
-                        let _ = event_tx.try_send(status_notice(
+                        let _ = event_tx.send(status_notice(
                             &network,
                             format!("Monitor online: {}", targets.join(", ")),
-                        ));
-                        let _ = event_tx.try_send(IrcEvent::MonitorOnline {
+                        )).await;
+                        let _ = event_tx.send(IrcEvent::MonitorOnline {
                             network: network.clone(),
                             targets,
-                        });
+                        }).await;
                     }
                 }
                 "731" => {
@@ -2394,69 +2396,69 @@ async fn run_client_loops<R, W>(
                         .map(|s| s.split(',').filter(|t| !t.is_empty()).map(str::to_string).collect())
                         .unwrap_or_default();
                     if !targets.is_empty() {
-                        let _ = event_tx.try_send(status_notice(
+                        let _ = event_tx.send(status_notice(
                             &network,
                             format!("Monitor offline: {}", targets.join(", ")),
-                        ));
-                        let _ = event_tx.try_send(IrcEvent::MonitorOffline {
+                        )).await;
+                        let _ = event_tx.send(IrcEvent::MonitorOffline {
                             network: network.clone(),
                             targets,
-                        });
+                        }).await;
                     }
                 }
                 "732" => {
                     if let Some(list) = msg.params.get(1) {
-                        let _ = event_tx.try_send(status_notice(&network, format!("Monitor list: {list}")));
+                        let _ = event_tx.send(status_notice(&network, format!("Monitor list: {list}"))).await;
                     }
                 }
                 "733" => {
-                    let _ = event_tx.try_send(status_notice(&network, "End of MONITOR list".into()));
+                    let _ = event_tx.send(status_notice(&network, "End of MONITOR list".into())).await;
                 }
                 "734" => {
                     let detail = msg.params.iter().skip(1).cloned().collect::<Vec<_>>().join(" ");
-                    let _ = event_tx.try_send(status_notice(&network, format!("Monitor list full: {detail}")));
+                    let _ = event_tx.send(status_notice(&network, format!("Monitor list full: {detail}"))).await;
                 }
                 "FAIL" | "WARN" | "NOTE" => {
                     let command = msg.params.first().cloned().unwrap_or_default();
                     let code = msg.params.get(1).cloned().unwrap_or_default();
                     let description = msg.params.last().cloned().unwrap_or_default();
-                    let _ = event_tx.try_send(IrcEvent::StandardReply {
+                    let _ = event_tx.send(IrcEvent::StandardReply {
                         network: network.clone(),
                         kind: msg.command.clone(),
                         command: command.clone(),
                         code: code.clone(),
                         description: description.clone(),
-                    });
-                    let _ = event_tx.try_send(status_notice(
+                    }).await;
+                    let _ = event_tx.send(status_notice(
                         &network,
                         format!("[{}] {} {}: {}", msg.command, command, code, description),
-                    ));
+                    )).await;
                 }
                 "JOIN" => {
                     if let Some(chan) = msg.params.first() {
                         let host = msg.prefix.as_ref().and_then(|p| p.host.clone());
                         let address = msg.prefix.as_ref().and_then(address_of);
                         let nick = msg.prefix.map(|p| p.nick).unwrap_or_default();
-                        let _ = event_tx.try_send(IrcEvent::Join {
+                        let _ = event_tx.send(IrcEvent::Join {
                             network: network.clone(),
                             channel: chan.clone(),
                             nick: nick.clone(),
                             host,
                             address,
-                        });
+                        }).await;
                         if let Some(acct) = msg.params.get(1).filter(|s| !s.is_empty() && *s != "*") {
-                            let _ = event_tx.try_send(IrcEvent::UserAccount {
+                            let _ = event_tx.send(IrcEvent::UserAccount {
                                 network: network.clone(),
                                 nick: nick.clone(),
                                 account: Some(acct.clone()),
-                            });
+                            }).await;
                         }
                         if let Some(realname) = msg.params.get(2).filter(|s| !s.is_empty()) {
-                            let _ = event_tx.try_send(IrcEvent::UserRealname {
+                            let _ = event_tx.send(IrcEvent::UserRealname {
                                 network: network.clone(),
                                 nick,
                                 realname: realname.clone(),
-                            });
+                            }).await;
                         }
                     }
                 }
@@ -2464,13 +2466,13 @@ async fn run_client_loops<R, W>(
                     // KICK <channel> <nick> [reason], sent by the operator in the prefix.
                     if let (Some(chan), Some(victim)) = (msg.params.first(), msg.params.get(1)) {
                         let by = msg.prefix.as_ref().map(|p| p.nick.clone()).unwrap_or_default();
-                        let _ = event_tx.try_send(IrcEvent::Kick {
+                        let _ = event_tx.send(IrcEvent::Kick {
                             network: network.clone(),
                             channel: chan.clone(),
                             nick: victim.clone(),
                             by,
                             reason: msg.params.get(2).cloned(),
-                        });
+                        }).await;
                     }
                 }
                 "PART" => {
@@ -2478,25 +2480,25 @@ async fn run_client_loops<R, W>(
                         let address = msg.prefix.as_ref().and_then(address_of);
                         let nick = msg.prefix.map(|p| p.nick).unwrap_or_default();
                         let message = msg.params.get(1).cloned();
-                        let _ = event_tx.try_send(IrcEvent::Part {
+                        let _ = event_tx.send(IrcEvent::Part {
                             network: network.clone(),
                             channel: chan.clone(),
                             nick,
                             message,
                             address,
-                        });
+                        }).await;
                     }
                 }
                 "QUIT" => {
                     let address = msg.prefix.as_ref().and_then(address_of);
                     let nick = msg.prefix.map(|p| p.nick).unwrap_or_default();
                     let message = msg.params.first().cloned();
-                    let _ = event_tx.try_send(IrcEvent::Quit {
+                    let _ = event_tx.send(IrcEvent::Quit {
                         network: network.clone(),
                         nick,
                         message,
                         address,
-                    });
+                    }).await;
                 }
                 "NICK" => {
                     let host = msg.prefix.as_ref().and_then(|p| p.host.clone());
@@ -2508,13 +2510,13 @@ async fn run_client_loops<R, W>(
                             *own = new_nick.clone();
                         }
                     }
-                    let _ = event_tx.try_send(IrcEvent::NickChange {
+                    let _ = event_tx.send(IrcEvent::NickChange {
                         network: network.clone(),
                         old_nick,
                         new_nick,
                         host,
                         address,
-                    });
+                    }).await;
                 }
                 "TOPIC" | "332" => {
                     // 332 = RPL_TOPIC
@@ -2545,12 +2547,12 @@ async fn run_client_loops<R, W>(
                     } else {
                         msg.prefix.map(|p| p.nick)
                     };
-                    let _ = event_tx.try_send(IrcEvent::Topic {
+                    let _ = event_tx.send(IrcEvent::Topic {
                         network: network.clone(),
                         channel: chan,
                         topic,
                         set_by,
-                    });
+                    }).await;
                 }
                 "353" => {
                     // RPL_NAMREPLY: <client> <symbol> <channel> :[prefix]nick1 [prefix]nick2 ...
@@ -2561,22 +2563,22 @@ async fn run_client_loops<R, W>(
                             .split_whitespace()
                             .map(|s| s.to_string())
                             .collect();
-                        let _ = event_tx.try_send(IrcEvent::Names {
+                        let _ = event_tx.send(IrcEvent::Names {
                             network: network.clone(),
                             channel: chan,
                             names,
-                        });
+                        }).await;
                     }
                 }
                 "324" => {
                     // RPL_CHANNELMODEIS: <client> <channel> <modes> [params...]
                     if msg.params.len() >= 3 {
-                        let _ = event_tx.try_send(IrcEvent::ChannelModes {
+                        let _ = event_tx.send(IrcEvent::ChannelModes {
                             network: network.clone(),
                             channel: msg.params[1].clone(),
                             modes: msg.params[2].clone(),
                             params: msg.params[3..].to_vec(),
-                        });
+                        }).await;
                     }
                 }
                 // 346/348/367: invite, except and ban list entries.
@@ -2588,7 +2590,7 @@ async fn run_client_loops<R, W>(
                         _ => 'b',
                     };
                     if let Some(event) = channel_list_event(&network, &msg.params, list) {
-                        let _ = event_tx.try_send(event);
+                        let _ = event_tx.send(event).await;
                     }
                 }
                 "347" | "349" | "368" => {
@@ -2598,22 +2600,22 @@ async fn run_client_loops<R, W>(
                         _ => 'b',
                     };
                     if msg.params.len() >= 2 {
-                        let _ = event_tx.try_send(IrcEvent::ChannelListEnd {
+                        let _ = event_tx.send(IrcEvent::ChannelListEnd {
                             network: network.clone(),
                             channel: msg.params[1].clone(),
                             list,
-                        });
+                        }).await;
                     }
                 }
                 "MODE" => {
                     if msg.params.len() >= 2 {
-                        let _ = event_tx.try_send(IrcEvent::Mode {
+                        let _ = event_tx.send(IrcEvent::Mode {
                             network: network.clone(),
                             target: msg.params[0].clone(),
                             modes: msg.params[1].clone(),
                             params: msg.params[2..].to_vec(),
                             by: msg.prefix.as_ref().map(|p| p.nick.clone()),
-                        });
+                        }).await;
                     }
                 }
                 _ => {}
@@ -2637,7 +2639,7 @@ async fn run_client_loops<R, W>(
     } else {
         format!("Connection lost: {end_reason}")
     };
-    let _ = event_tx.try_send(IrcEvent::Disconnected { network, reason });
+    let _ = event_tx.send(IrcEvent::Disconnected { network, reason }).await;
 }
 
 #[cfg(test)]
@@ -2827,6 +2829,82 @@ mod tests {
         assert!(matches!(first, Ok(Some(IrcEvent::Error { .. }))));
         let end = tokio::time::timeout(Duration::from_secs(5), rx.recv()).await;
         assert!(matches!(end, Ok(None)), "channel must close once the task has ended");
+    }
+
+    /// A client whose event queue holds only four events, connected to a server that sends `lines`
+    /// channel messages at once and then closes.
+    async fn flooded_client(lines: usize) -> (IrcClient, mpsc::Receiver<IrcEvent>) {
+        use tokio::io::AsyncWriteExt;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let (mut client, _) = local_client(listener.local_addr().unwrap().port());
+        let (tx, rx) = mpsc::channel(4);
+        client.event_tx = Some(tx);
+        client.connect().await.unwrap();
+        let (mut socket, _) = listener.accept().await.unwrap();
+        tokio::spawn(async move {
+            let burst: String = (0..lines).map(|i| format!(":Eve!u@192.0.2.1 PRIVMSG #room :{i}\r\n")).collect();
+            let _ = socket.write_all(burst.as_bytes()).await;
+            // Closing only the sending side: unread registration lines would turn a close into a reset.
+            let _ = socket.shutdown().await;
+            tokio::time::sleep(Duration::from_secs(20)).await;
+        });
+        (client, rx)
+    }
+
+    #[tokio::test]
+    async fn a_slow_consumer_gets_every_line_of_a_burst_and_the_disconnect() {
+        const LINES: usize = 5000;
+        let (_client, mut rx) = flooded_client(LINES).await;
+        let mut next = 0;
+        loop {
+            match tokio::time::timeout(Duration::from_secs(5), rx.recv()).await.expect("events stopped") {
+                Some(IrcEvent::Message { text, .. }) => {
+                    assert_eq!(text, next.to_string(), "a line is missing or out of order");
+                    next += 1;
+                    if next % 500 == 0 {
+                        tokio::time::sleep(Duration::from_millis(20)).await;
+                    }
+                }
+                Some(IrcEvent::Disconnected { reason, .. }) => {
+                    assert_eq!(reason, "Connection closed by remote");
+                    break;
+                }
+                other => panic!("unexpected {other:?}"),
+            }
+        }
+        assert_eq!(next, LINES);
+    }
+
+    #[tokio::test]
+    async fn a_reader_waiting_on_a_full_queue_still_ends() {
+        // By shutdown: the queued events come out, then the channel closes.
+        let (client, mut rx) = flooded_client(100).await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(rx.len() == 4 && !client.task.as_ref().unwrap().is_finished(), "the reader must be waiting");
+        client.shutdown();
+        let rest = tokio::time::timeout(Duration::from_secs(5), async {
+            let mut n = 0;
+            while rx.recv().await.is_some() {
+                n += 1;
+            }
+            n
+        })
+        .await
+        .expect("the task must end");
+        assert!(rest <= 5, "{rest} events after shutdown");
+
+        // By a receiver that is gone: the sends fail at once and the reader runs on to the end.
+        let (client, rx) = flooded_client(100).await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        drop(rx);
+        let task = client.task.clone().unwrap();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while !task.is_finished() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("the task must end");
     }
 
     fn temp_log_dir(tag: &str) -> std::path::PathBuf {
