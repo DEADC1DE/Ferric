@@ -379,8 +379,8 @@ fn log_line(state: &AppSharedState, network: &str, target: &str, line: &str, kin
     }
 }
 
-/// Events waiting between the connection tasks and the event loop. A full queue drops
-/// the newest events and so bounds memory when a server or a script floods.
+/// Events waiting between the connection tasks and the event loop. A full queue pauses
+/// reading from that server and so bounds memory when it floods.
 const EVENT_QUEUE: usize = 2048;
 
 /// Logs an incoming event (own sends are logged in `record_own_message`).
