@@ -61,9 +61,27 @@ Press **Alt+O** and open **Themes** to pick a layout and choose light, dark or s
 
 **Already have servers and FiSH keys?** Back up `connectd.mrc` and `blow.ini` before your first launch. Ferric [imports them automatically](#configuration) and removes the originals after a successful import.
 
-1. **Get Ferric.** Choose the Windows x64 ZIP or Linux x64 tar.gz from [Releases](https://github.com/DEADC1DE/Ferric/releases). Extract it into a writable folder and run `ferric-app.exe` or `./ferric-app`.
+1. **Get Ferric.** Choose the Windows x64 ZIP or Linux x64 tar.gz from [Releases](https://github.com/DEADC1DE/Ferric/releases). Extract it into a writable folder and run `ferric-app.exe` or `./ferric-app`. On Linux, [install a few packages](#linux-requirements) first.
 2. **Pick a nick.** Open **Tools → Server manager**, enter the server address, TLS port and your nickname, then check the [certificate settings](#security) before connecting.
 3. **Join your first channel.** Type `/join #channel`, replacing `#channel` with its name. To address someone, type the first few letters of their nick and press **Tab**.
+
+<a id="linux-requirements"></a>
+<details>
+<summary><b>Linux: required packages, tray and a blank window</b></summary>
+
+The Linux archive needs glibc 2.36, so Debian 12, Ubuntu 24.04 or anything newer.
+
+- **Debian/Ubuntu**: `sudo apt-get install libwebkit2gtk-4.1-0 libayatana-appindicator3-1 gnome-keyring xdg-utils fonts-noto-color-emoji`
+- **Fedora**: `sudo dnf install webkit2gtk4.1 libayatana-appindicator-gtk3 gnome-keyring xdg-utils google-noto-color-emoji-fonts`
+- **Arch**: `sudo pacman -S --needed webkit2gtk-4.1 libayatana-appindicator gnome-keyring xdg-utils noto-fonts-emoji`
+
+Only WebKitGTK is needed to start. The AppIndicator library is for the tray, the keyring for [automatic unlock](#configuration) (any Secret Service works, such as KWallet), `xdg-utils` for opening links and the font for colored emojis.
+
+**Minimize to system tray** needs an X11 session and a desktop that shows tray icons. GNOME needs an AppIndicator extension for that.
+
+**Blank window or "Error 71" with an NVIDIA card?** Under Wayland, Ferric already sets `__NV_DISABLE_EXPLICIT_SYNC=1` for NVIDIA. If that is not enough, start it with `WEBKIT_DISABLE_DMABUF_RENDERER=1 ./ferric-app`.
+
+</details>
 
 ## Features
 
