@@ -886,7 +886,8 @@ function mountAppShell() {
       clearRowCaches();
       render();
       void applyIgnoreRules();
-    }
+    },
+    openExternalUrl
   );
   setOnColorsChanged(() => {
     clearRowCaches();
@@ -7526,12 +7527,11 @@ function renderNotesModal() {
   (textarea.disabled ? document.getElementById("notes-cancel") : textarea).focus();
 }
 
-function openExternalUrl(url) {
+// Tauri denies window.open, so in the app a failure is reported instead of tried again that way.
+function openExternalUrl(url, onError = notifyNoNetwork) {
   if (!url) return;
-  if (isTauri && invoke) {
-    invoke("open_external_url", { url }).catch(() => {
-      window.open(url, "_blank");
-    });
+  if (isTauri) {
+    invoke("open_external_url", { url }).catch((err) => onError(t("common.openFailed", { url, error: translateBackend(err) })));
   } else {
     window.open(url, "_blank");
   }

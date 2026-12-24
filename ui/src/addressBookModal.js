@@ -113,10 +113,12 @@ let sendCommandCallback = null;
 // The address book data as it was when the dialog opened. Cancel, Escape and a click outside put it back.
 let snapshotAddressBook = null;
 let onAddressBookChangedCallback = null;
+let openUrlCallback = null;
 
-export function setAddressBookCallbacks(sendCmd, onChanged) {
+export function setAddressBookCallbacks(sendCmd, onChanged, openUrl) {
   sendCommandCallback = sendCmd;
   onAddressBookChangedCallback = onChanged;
+  openUrlCallback = openUrl;
 }
 
 export function initAddressBook() {
@@ -834,15 +836,29 @@ function bindUsersTabEvents(container) {
     renderAddressBookModal();
   });
 
+  const showOpenError = (text) => {
+    container.querySelector("#ab-open-error")?.remove();
+    // The fields may be gone when the answer arrives: dialog closed or on another tab.
+    if (text) container.querySelector(".abook-form-fields")?.insertAdjacentHTML("beforeend", `<p id="ab-open-error" class="form-error" role="alert">${escapeHtml(text)}</p>`);
+  };
+
   container.querySelector("#btn-ab-email")?.addEventListener("click", () => {
-    const email = container.querySelector("#ab-email")?.value;
-    if (email) window.open(`mailto:${email}`);
+    const email = container.querySelector("#ab-email")?.value.trim();
+    const usable = /^[^\s@"'<>`?%,;:]+@[^\s@"'<>`?%,;:]+$/.test(email);
+    showOpenError(usable ? "" : t("ab.badEmail"));
+    if (usable) openUrlCallback?.(`mailto:${email}`, showOpenError);
   });
 
   container.querySelector("#btn-ab-visit")?.addEventListener("click", () => {
-    let url = container.querySelector("#ab-website")?.value || "";
-    if (url && !url.startsWith("http://") && !url.startsWith("https://")) url = `https://${url}`;
-    if (url) window.open(url, "_blank");
+    const website = container.querySelector("#ab-website")?.value.trim();
+    let url = null;
+    try {
+      url = new URL(/^[a-z][a-z\d+.-]*:\/\//i.test(website) ? website : `https://${website}`);
+    } catch { }
+    // Chromium turns a space in the host into %20 instead of refusing it.
+    const usable = /^https?:$/.test(url?.protocol) && !url.hostname.includes("%");
+    showOpenError(usable ? "" : t("ab.badWebsite"));
+    if (usable) openUrlCallback?.(url.href, showOpenError);
   });
 
   container.querySelector("#btn-ab-chat")?.addEventListener("click", () => {
