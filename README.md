@@ -291,7 +291,6 @@ More options:
 ### Linux
 
 ```bash
-chmod +x build-linux.sh
 ./build-linux.sh --run
 ```
 
@@ -299,12 +298,13 @@ chmod +x build-linux.sh
 <summary><b>Linux packages and build flags</b></summary>
 
 Prerequisites: **Rust and Cargo**, **Node.js and npm**, and the Tauri development libraries:
-- **Debian/Ubuntu**: `sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev pkg-config build-essential libxdo-dev`
-- **Fedora**: `sudo dnf install -y webkit2gtk4.1-devel libappindicator-gtk3-devel librsvg2-devel openssl-devel`
-- **Arch**: `sudo pacman -S --needed webkit2gtk-4.1 libayatana-appindicator librsvg openssl`
+- **Debian/Ubuntu**: `sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev pkg-config build-essential curl`
+- **Fedora**: `sudo dnf install -y webkit2gtk4.1-devel libayatana-appindicator-gtk3-devel librsvg2-devel openssl-devel pkgconf-pkg-config gcc gcc-c++ make curl`
+- **Arch**: `sudo pacman -S --needed webkit2gtk-4.1 libayatana-appindicator librsvg openssl pkgconf base-devel curl`
+
+The interface needs Node.js 18, 20, 22 or newer. If your distribution has an older one, take it from [nodejs.org](https://nodejs.org).
 
 ```bash
-chmod +x build-linux.sh
 ./build-linux.sh                     # build the UI, then the release binary
 ./target/release/ferric-app          # start Ferric
 ```
@@ -316,7 +316,10 @@ More options:
 ./build-linux.sh --clean             # clean previous build artifacts
 ./build-linux.sh --reinstall         # force clean install of npm dependencies
 ./build-linux.sh --run               # start Ferric directly after a successful build
+./build-linux.sh --install           # install Ferric for your account, with a menu entry
 ```
+
+`--install` puts the program into `~/.local/share/ferric` (or `$XDG_DATA_HOME/ferric`), with a link in `~/.local/bin`. Your data stays in that folder too: `Scripts/ferric.db`, logs and languages. Data of an earlier install in `~/.local/bin` is moved over; nothing is overwritten.
 
 </details>
 

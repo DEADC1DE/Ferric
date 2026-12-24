@@ -10,7 +10,7 @@
 #   ./build-linux.sh --clean      # Clean previous build artifacts
 #   ./build-linux.sh --reinstall  # Force reinstall node_modules (npm ci)
 #   ./build-linux.sh --run        # Launch Ferric after a successful build
-#   ./build-linux.sh --install    # Install binary and desktop launcher (KDE/GNOME)
+#   ./build-linux.sh --install    # Install to ~/.local/share/ferric with a desktop launcher (KDE/GNOME)
 #   ./build-linux.sh --no-deps    # Skip automatic dependency installation
 #   ./build-linux.sh --help       # Show this help
 #
@@ -113,11 +113,11 @@ if [ "$INSTALL_DEPS" = true ]; then
       $SUDO apt-get update
       $SUDO apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev pkg-config build-essential curl
     elif command -v dnf >/dev/null 2>&1; then
-      $SUDO dnf install -y webkit2gtk4.1-devel libappindicator-gtk3-devel librsvg2-devel openssl-devel pkgconf-pkg-config gcc gcc-c++ make curl
+      $SUDO dnf install -y webkit2gtk4.1-devel libayatana-appindicator-gtk3-devel librsvg2-devel openssl-devel pkgconf-pkg-config gcc gcc-c++ make curl
     elif command -v pacman >/dev/null 2>&1; then
       $SUDO pacman -S --needed --noconfirm webkit2gtk-4.1 libayatana-appindicator librsvg openssl pkgconf base-devel curl
     elif command -v zypper >/dev/null 2>&1; then
-      $SUDO zypper install -y webkit2gtk-4.1-devel libayatana-appindicator3-devel librsvg-devel libopenssl-devel pkg-config patterns-devel-base-devel_basis curl
+      $SUDO zypper install -y 'pkgconfig(webkit2gtk-4.1)' libayatana-appindicator3-devel librsvg-devel libopenssl-devel pkg-config patterns-devel-base-devel_basis curl
     else
       warn "Package manager not recognized. Please install system dependencies manually."
     fi
@@ -150,6 +150,13 @@ fi
 require_cmd node
 require_cmd npm
 require_cmd cargo
+
+# The Node.js of older distributions is too old for Vite, which then fails with a syntax error.
+NODE_MAJOR="$(node -p 'process.versions.node.split(".")[0]')"
+if [ "$NODE_MAJOR" -ne 18 ] && [ "$NODE_MAJOR" -ne 20 ] && [ "$NODE_MAJOR" -lt 22 ]; then
+  echo "Error: Node.js $(node --version) cannot build the interface. It needs version 18, 20, 22 or newer: https://nodejs.org" >&2
+  exit 1
+fi
 
 echo "node:  $(node --version)"
 echo "npm:   $(npm --version)"
@@ -208,16 +215,64 @@ echo -e "\033[1;32mDone: ${BIN_PATH} (~${SIZE_MB} MB)\033[0m"
 
 if [ "$INSTALL_DESKTOP" = true ]; then
   step "Installing Ferric desktop integration (KDE/GNOME)..."
+  DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
+  # Ferric keeps its data next to the program, so it gets a folder of its own.
+  APP_DEST="${DATA_HOME}/ferric"
   BIN_DEST="${HOME}/.local/bin"
-  DESKTOP_DEST="${HOME}/.local/share/applications"
-  ICON_DEST="${HOME}/.local/share/icons/hicolor"
+  DESKTOP_DEST="${DATA_HOME}/applications"
+  ICON_DEST="${DATA_HOME}/icons/hicolor"
 
-  mkdir -p "$BIN_DEST" "$DESKTOP_DEST" "$ICON_DEST/128x128/apps" "$ICON_DEST/32x32/apps" "$ICON_DEST/scalable/apps"
+  # Earlier versions put the program itself, and so its data, into ~/.local/bin.
+  OLD_INSTALL=false
+  if [ -f "$BIN_DEST/ferric-app" ] && [ ! -L "$BIN_DEST/ferric-app" ]; then
+    OLD_INSTALL=true
+    if pgrep -u "$(id -u)" -x ferric-app >/dev/null 2>&1; then
+      warn "Ferric is running. Its data has to move from ${BIN_DEST} to ${APP_DEST}."
+      echo "Error: close Ferric, then run './build-linux.sh --install' again. Nothing was changed." >&2
+      exit 1
+    fi
+  fi
 
-  cp "$BIN_PATH" "$BIN_DEST/ferric-app"
+  mkdir -p "$BIN_DEST" "$APP_DEST/Scripts" "$APP_DEST/examples" "$DESKTOP_DEST" "$ICON_DEST/512x512/apps" "$ICON_DEST/128x128/apps" "$ICON_DEST/32x32/apps"
+
+  if [ "$OLD_INSTALL" = true ]; then
+    # An unfinished write of ferric.db sits in its journal: the two move together, the journal first.
+    if [ -e "$BIN_DEST/Scripts/ferric.db-journal" ] && [ ! -e "$APP_DEST/Scripts/ferric.db" ]; then
+      mv -n "$BIN_DEST/Scripts/ferric.db-journal" "$APP_DEST/Scripts/ferric.db-journal"
+      echo "Moved ${BIN_DEST}/Scripts/ferric.db-journal to ${APP_DEST}/Scripts/ferric.db-journal"
+    fi
+    for old in "$BIN_DEST"/Scripts/{ferric.db,ferric-tls-pins.txt,loaded-scripts.txt,ferric-servers.txt} \
+      "$BIN_DEST"/Scripts/*.{mrc,py,mrc.bak,py.bak} "$BIN_DEST"/{logs,languages,notes.txt,blow.ini}; do
+      [ -e "$old" ] || continue
+      new="${APP_DEST}${old#"$BIN_DEST"}"
+      if [ -e "$new" ]; then
+        warn "${new} exists already, ${old} stays where it is."
+      else
+        mv -n "$old" "$new"
+        echo "Moved ${old} to ${new}"
+      fi
+    done
+  fi
+
+  # The files of the release archive, by name: Scripts/ of a used checkout also holds ferric.db.
+  for file in Scripts/{channelcentral.py,ferric-perf.ps1,services.mrc} examples/{blow.ini,connectd.mrc}.example; do
+    if [ ! -e "$APP_DEST/$file" ]; then
+      cp "$ROOT_DIR/$file" "$APP_DEST/$file"
+    elif ! cmp -s "$ROOT_DIR/$file" "$APP_DEST/$file"; then
+      warn "Kept ${APP_DEST}/${file}, which differs from ${ROOT_DIR}/${file}."
+    fi
+  done
+
+  # A new file and a rename, so that a running Ferric keeps its own copy.
+  cp "$BIN_PATH" "$APP_DEST/ferric-app.new"
+  mv -f "$APP_DEST/ferric-app.new" "$APP_DEST/ferric-app"
+  ln -sfn "$APP_DEST/ferric-app" "$BIN_DEST/ferric-app"
+
   cp "${ROOT_DIR}/crates/ferric-app/icons/128x128.png" "$ICON_DEST/128x128/apps/ferric.png"
   cp "${ROOT_DIR}/crates/ferric-app/icons/32x32.png" "$ICON_DEST/32x32/apps/ferric.png"
-  cp "${ROOT_DIR}/crates/ferric-app/icons/icon.png" "$ICON_DEST/scalable/apps/ferric.png"
+  cp "${ROOT_DIR}/crates/ferric-app/icons/icon.png" "$ICON_DEST/512x512/apps/ferric.png"
+  # Earlier versions put that PNG into the folder for SVG icons.
+  rm -f "$ICON_DEST/scalable/apps/ferric.png"
 
   sed "s|Exec=ferric-app|Exec=${BIN_DEST}/ferric-app|" "${ROOT_DIR}/ferric.desktop" > "$DESKTOP_DEST/ferric.desktop"
   chmod +x "$DESKTOP_DEST/ferric.desktop"
@@ -226,7 +281,7 @@ if [ "$INSTALL_DESKTOP" = true ]; then
     update-desktop-database "$DESKTOP_DEST" 2>/dev/null || true
   fi
 
-  echo -e "\033[1;32mInstalled to ${BIN_DEST}/ferric-app and registered for KDE/GNOME.\033[0m"
+  echo -e "\033[1;32mInstalled to ${APP_DEST}, linked as ${BIN_DEST}/ferric-app and registered for KDE/GNOME.\033[0m"
 fi
 
 if [ "$RUN_AFTER" = true ]; then
