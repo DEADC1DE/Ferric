@@ -14,6 +14,8 @@ export default defineConfig(({ mode }) => ({
   envPrefix: ["VITE_"],
   build: {
     target: "esnext",
+    // WebKitGTK before 2.54 knows only -webkit-user-select; this target makes esbuild add it.
+    cssTarget: "safari17.4",
     minify: mode === "development" ? false : "esbuild",
     sourcemap: mode === "development",
   },
