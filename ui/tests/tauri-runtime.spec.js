@@ -2006,3 +2006,38 @@ test("/away frames multi-word reasons with a colon and confirms in the active wi
     .toContain("AWAY");
   await expect(page.locator("#messages-log")).toContainText("*** You are no longer away");
 });
+
+test("an outage shows one bar, offers a reconnect and goes away when the network is back", async ({ page }) => {
+  await openTauriUi(page);
+  const bar = page.locator("#outage-bar");
+  await expect(page.locator(".net-state.is-on")).toHaveCount(1);
+  await expect(bar).toBeHidden();
+  const send = (event, payload) => page.evaluate(([name, data]) => {
+    const { listeners, state } = window.__testTauri;
+    if (name === "network-outage") state.networks.local.connected = false;
+    if (data.type === "Connected") state.networks.local.connected = true;
+    state.revision += 1;
+    listeners.get(name)({ event: name, payload: data });
+  }, [event, payload]);
+
+  await send("network-outage", { network: "local", gave_up: false });
+  await expect(bar).toBeVisible();
+  await expect(bar).toContainText("keeps trying");
+  await expect(page.locator(".net-state.is-lost")).toHaveCount(1);
+
+  // Closed by hand, it comes back once the tries have ended.
+  await page.locator("#outage-close").click();
+  await expect(bar).toBeHidden();
+  await send("network-outage", { network: "local", gave_up: true });
+  await expect(bar).toContainText("has stopped trying");
+  await page.locator("#outage-connect").click();
+  await expect.poll(() => page.evaluate(() => window.__testTauri.calls.filter((c) => c.cmd === "connect_remembered").map((c) => c.args.network)))
+    .toEqual(["local"]);
+
+  // Many networks behind one bouncer: a count, not a list.
+  for (const network of ["b", "c", "d"]) await send("network-outage", { network, gave_up: false });
+  await expect(bar).toContainText("4 networks are offline");
+  for (const network of ["b", "c", "d", "local"]) await send("irc-event", { type: "Connected", payload: { network, server: "x", nick: "Tester" } });
+  await expect(bar).toBeHidden();
+  await expect(page.locator(".net-state.is-lost")).toHaveCount(0);
+});

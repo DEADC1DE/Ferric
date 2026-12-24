@@ -7593,3 +7593,45 @@ dialog :is(h2, h3, .ircv3-head-row, .av-head) {
   .os-field.is-row { grid-template-columns: 1fr; }
 }
 
+/* Bar above the chat while networks are offline (outage.js). Fixed colours: it has to stand out in
+   every theme and over every background picture. */
+.outage-bar[hidden] {
+  display: none;
+}
+.outage-bar {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 10px;
+  background: #a3221b;
+  color: #fff;
+  font-weight: 600;
+}
+.outage-text {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+#outage-connect {
+  flex: none;
+  white-space: nowrap;
+}
+.outage-close {
+  border: 0;
+  background: none;
+  color: inherit;
+  font-size: 16px;
+  cursor: pointer;
+}
+:root #app .network-header .net-state.is-lost {
+  background: #e5483f;
+  box-shadow: none;
+}
+/* The Modern chat pane has a rounded frame: the bar lies inside it. */
+:root[data-style="modern-fluent"] #app .outage-bar {
+  margin: 14px 10px 0;
+  border-radius: 8px;
+}
+:root[data-glass][data-style] #app .outage-bar {
+  margin: 24px 0 0;
+}

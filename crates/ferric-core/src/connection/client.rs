@@ -625,6 +625,12 @@ pub struct IrcClient {
 /// Limit for DNS, TCP and TLS together.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
 
+/// A connection that stays silent this long is asked for a sign of life (PING).
+const PING_AFTER: Duration = Duration::from_secs(120);
+/// No line at all within this time after our PING: the connection is dead, even if the socket
+/// has not noticed. Without this a host that vanishes leaves the network "connected" for hours.
+const PING_TIMEOUT: Duration = Duration::from_secs(60);
+
 /// A failed connect: the step it stopped at and why.
 struct ConnectFail {
     step: &'static str,
@@ -1379,6 +1385,30 @@ where
     Ok(Some(ansi_to_irc(&decode_lossy(buf))))
 }
 
+/// `read_line_capped`, but a silent peer gets a PING after `idle` and `TimedOut` is returned when
+/// nothing comes within `wait` after it. The read is pinned, not restarted, so a line that has
+/// partly arrived is not lost.
+async fn read_line_or_ping<R>(
+    reader: &mut R,
+    buf: &mut Vec<u8>,
+    ping: &mpsc::Sender<String>,
+    idle: Duration,
+    wait: Duration,
+) -> std::io::Result<Option<String>>
+where
+    R: AsyncBufRead + Unpin,
+{
+    let mut read = std::pin::pin!(read_line_capped(reader, buf));
+    if let Ok(line) = tokio::time::timeout(idle, read.as_mut()).await {
+        return line;
+    }
+    let _ = ping.try_send("PING :ferric\r\n".to_string());
+    match tokio::time::timeout(wait, read).await {
+        Ok(line) => line,
+        Err(_) => Err(std::io::ErrorKind::TimedOut.into()),
+    }
+}
+
 impl Drop for IrcClient {
     fn drop(&mut self) {
         self.shutdown();
@@ -1478,9 +1508,13 @@ async fn run_client_loops<R, W>(
     let mut end_reason = "closed by remote".to_string();
     let mut first_line = true;
     loop {
-        let line = match read_line_capped(&mut reader, &mut line_buf).await {
+        let line = match read_line_or_ping(&mut reader, &mut line_buf, &urgent_tx, PING_AFTER, PING_TIMEOUT).await {
             Ok(Some(line)) => line,
             Ok(None) => break,
+            Err(e) if e.kind() == std::io::ErrorKind::TimedOut => {
+                end_reason = "no answer from the server".to_string();
+                break;
+            }
             Err(e) => {
                 end_reason = format!("read error {:?}", e.kind());
                 break;
@@ -2609,7 +2643,7 @@ async fn run_client_loops<R, W>(
 #[cfg(test)]
 mod tests {
     use super::{
-        build_privmsg_lines, fish_encoded_len, find_fish_key, join_refused_event, read_line_capped,
+        build_privmsg_lines, fish_encoded_len, find_fish_key, join_refused_event, read_line_capped, read_line_or_ping,
         ConnectConfig, IrcClient, FISH_CHUNK, MAX_READ_LINE,
     };
     use crate::text::is_channel_name_with;
@@ -3123,6 +3157,33 @@ mod tests {
         assert_eq!(read_line_capped(&mut reader, &mut buf).await.unwrap().unwrap(), "caf\u{e9}");
         assert_eq!(read_line_capped(&mut reader, &mut buf).await.unwrap().unwrap(), "last");
         assert!(read_line_capped(&mut reader, &mut buf).await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn a_silent_connection_is_pinged_and_then_given_up() {
+        use tokio::io::AsyncWriteExt;
+        let (idle, wait) = (Duration::from_millis(100), Duration::from_millis(400));
+        let (mut server, client) = tokio::io::duplex(256);
+        let mut reader = tokio::io::BufReader::new(client);
+        let (ping_tx, mut ping_rx) = mpsc::channel(8);
+        let mut buf = Vec::new();
+
+        // Half a line, silence, then the rest after our PING: the line arrives whole.
+        server.write_all(b"PONG :fer").await.unwrap();
+        let answer = tokio::spawn(async move {
+            let ping = ping_rx.recv().await;
+            server.write_all(b"ric\r\n").await.unwrap();
+            (ping, server, ping_rx)
+        });
+        let line = read_line_or_ping(&mut reader, &mut buf, &ping_tx, idle, wait).await.unwrap();
+        assert_eq!(line.as_deref(), Some("PONG :ferric"));
+        let (ping, _server, mut ping_rx) = answer.await.unwrap();
+        assert_eq!(ping.as_deref(), Some("PING :ferric\r\n"));
+
+        // The socket stays open but nothing comes any more.
+        let error = read_line_or_ping(&mut reader, &mut buf, &ping_tx, idle, wait).await.unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);
+        assert!(ping_rx.try_recv().is_ok());
     }
 
     #[tokio::test]

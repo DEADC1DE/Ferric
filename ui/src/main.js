@@ -4,6 +4,7 @@ import { askText } from "./textPrompt.js";
 import { countIrcCodes, renderSpansToHtml, parseIrcToHtml, sliceRawIrcText, sliceSpansToRawIrc, escapeHtml, IRC_COLORS } from "./utils/ircColors.js";
 import { listedBuffers, networkTitle, setBoundedCache, updateSidebarInPlace, updateSwitchbarInPlace } from "./utils/logReconcile.js";
 import { buildOffsets, rowAt, windowRange } from "./utils/logWindow.js";
+import { initOutage, isNetworkLost, networkBack, networkLost, renderOutage } from "./outage.js";
 import { applyRemoteGuiPreference, createVisibilitySyncGate, effectiveRssMode, resolveRemoteGuiFlag, resolveUiStylePreference } from "./utils/remoteGui.js";
 import { fetchScriptMenuNodes, renderScriptMenuNodes, bindScriptMenuItems, runScriptMenuNode } from "./scriptMenus.js";
 import { fishMenuItems, outgoingMark } from "./fishMenu.js";
@@ -774,6 +775,12 @@ function mountAppShell() {
           <button type="button" class="log-find-btn log-find-close" data-find="close" title="Close" data-i18n-title="find.close" aria-label="Close" data-i18n-aria-label="find.close">×</button>
         </form>
 
+        <div id="outage-bar" class="outage-bar" role="alert" hidden>
+          <span id="outage-text" class="outage-text"></span>
+          <button type="button" id="outage-connect" class="btn" data-i18n="outage.connect">Reconnect now</button>
+          <button type="button" id="outage-close" class="outage-close" title="Close" data-i18n-title="find.close" aria-label="Close" data-i18n-aria-label="find.close">×</button>
+        </div>
+
         <div id="history-load-bar" class="history-load-bar" hidden>
           <button type="button" id="btn-load-older-history" class="btn history-load-btn" data-i18n="ws.loadOlderHistory">Load older messages</button>
         </div>
@@ -839,6 +846,13 @@ function mountAppShell() {
     <div id="context-menu" class="context-menu" style="display:none;"></div>
   `;
 
+  initOutage({
+    label: (id) => (state.networks[id] ? networkTitle(state.networks[id]) : id),
+    alert: () => {
+      if (!state.doNotDisturb) void flashTaskbar();
+    },
+    reconnect: reconnectLost,
+  });
   updateModern = mountModern({
     state, networks: sortedNetworks, activate: activateBuffer, find: openLogFind,
     profile: showAvatar, connect: openConnectDialog, refresh: renderSoon,
@@ -2047,6 +2061,20 @@ async function flashTaskbar() {
   } catch (e) {
     console.warn("requestUserAttention failed:", e);
   }
+}
+
+// The button of the outage bar: tries every lost network at once, with its last settings.
+async function reconnectLost(ids) {
+  if (!(await unlockServers(invoke))) return;
+  await Promise.all(ids.map(async (id) => {
+    try {
+      if (await invoke("connect_remembered", { network: id })) networkLost(id, false);
+    } catch (e) {
+      // "already connecting": a try is under way, which is what the user wants.
+      console.warn("reconnect failed:", e);
+    }
+  }));
+  await syncFromBackend();
 }
 
 function signalQueryAttention() {
@@ -3277,7 +3305,7 @@ function updateSidebar() {
         <div class="network-header ${isCurNet ? "is-current" : ""} ${isCurNet && net.active_buffer === "status" ? "is-status-active" : ""}" data-net="${escapeHtml(net.id)}">
           <button type="button" class="tree-box" data-toggle-net="${escapeHtml(net.id)}" aria-expanded="${isCollapsed ? "false" : "true"}" aria-label="${isCollapsed ? "Expand" : "Collapse"} ${escapeHtml(net.id)}"></button>
           <span class="network-name">${escapeHtml(networkTitle(net))}</span>
-          <span class="net-state ${net.connected ? "is-on" : "is-off"}" title="${escapeHtml(net.connected ? t("net.stateOn") : t("net.stateOff"))}"></span>
+          <span class="net-state ${net.connected ? "is-on" : "is-off"}${isNetworkLost(net.id) ? " is-lost" : ""}" title="${escapeHtml(net.connected ? t("net.stateOn") : t("net.stateOff"))}"></span>
           ${activeUiStyle === "modern-fluent" ? `<button type="button" class="m-join" data-net="${escapeHtml(net.id)}" title="${escapeHtml(t("tb.join"))}" aria-label="${escapeHtml(t("tb.join"))}"></button>` : ""}
         </div>
         <div class="tree-children"${isCollapsed ? " hidden" : ""}>${rows}</div>
@@ -4619,6 +4647,7 @@ async function dropNetwork(netId) {
     }
     try {
       await invoke("close_network", { network: netId });
+      networkBack(netId);
     } catch (e) {
       console.error("close_network error:", e);
       return false;
@@ -8780,6 +8809,7 @@ mountAppShell();
 // region, the message rows, and the dialog that is open.
 onLanguageChange(() => {
   applyI18n(document);
+  renderOutage();
   for (const key of Object.keys(rendered)) rendered[key] = null;
   clearRowCaches();
   render();
@@ -8882,6 +8912,7 @@ async function initTauri() {
             void flashTaskbar();
           }
           if (ircEvent?.type === "Connected" && payload?.network) {
+            networkBack(payload.network);
             void runOnConnect(payload.network).catch((err) => console.warn("perform failed:", err));
           }
           if (ircEvent?.type === "Connected" && appOptions.fishSetIpOnConnect && Date.now() - localIpLookupAt > 30000) {
@@ -8898,6 +8929,7 @@ async function initTauri() {
           }
           visibilitySyncGate.onIrcEvent(document.hidden);
         });
+        await listen("network-outage", ({ payload }) => networkLost(payload.network, payload.gave_up));
       } catch (err) {
         console.warn("IRC event listener setup failed:", err);
       }

@@ -431,6 +431,9 @@ fn log_incoming(state: &AppSharedState, own_nick: &str, event: &IrcEvent) {
             let line = format!("*** {old_nick} is now known as {new_nick}");
             log_line(state, network, "status", &line, LogKind::Status);
         }
+        IrcEvent::Disconnected { network, reason } => {
+            log_line(state, network, "status", &format!("*** Disconnected: {reason}"), LogKind::Status);
+        }
         IrcEvent::Error { network, message } => {
             let line = format!("*** Error: {message}");
             log_line(state, network, "status", &line, LogKind::Status);
@@ -711,6 +714,7 @@ async fn reconnect_now(state: Arc<AppSharedState>, app: tauri::AppHandle, networ
         ReconnectStep::GiveUp => {
             let text = format!("Giving up after {max_attempts} reconnect attempts. Connect again by hand.");
             reconnect_status(state.as_ref(), &app, &network, text).await;
+            emit_outage(&app, &network, true);
             return;
         }
         ReconnectStep::Try { attempt, config, proxy, proxy_password } => (attempt, config, proxy, proxy_password),
@@ -790,15 +794,17 @@ async fn connect_remembered(
     if with_store(&state, |s| s.is_locked())? {
         return Err(ferric_core::server_store::StoreError::Locked.to_string());
     }
+    // Reserved first: a new generation would end the retries of a try that is under way.
+    let Some(conn_token) = reserve_connection(state.inner().as_ref(), &network).await else {
+        return Err(format!("Network '{}' is already connected or connecting", network));
+    };
     let settings = match state.reconnect.lock() {
         Ok(mut specs) => remembered_settings(&mut specs, &network),
         Err(_) => None,
     };
     let Some((config, proxy, proxy_password, generation)) = settings else {
+        release_connection(state.inner().as_ref(), &network, conn_token).await;
         return Ok(false);
-    };
-    let Some(conn_token) = reserve_connection(state.inner().as_ref(), &network).await else {
-        return Err(format!("Network '{}' is already connected or connecting", network));
     };
     open_connection(Arc::clone(&state), app_handle, network, conn_token, config, proxy, proxy_password, generation).await?;
     Ok(true)
@@ -811,8 +817,20 @@ async fn reconnect_status(state: &AppSharedState, app: &tauri::AppHandle, networ
     emit_to_ui(app, &event);
 }
 
+/// Tells the UI that a network is offline without the user having asked for it. `gave_up`: no
+/// further try follows by itself.
+fn emit_outage(app: &tauri::AppHandle, network: &str, gave_up: bool) {
+    let _ = app.emit("network-outage", serde_json::json!({ "network": network, "gave_up": gave_up }));
+}
+
+/// Whether a connection that has ended was lost: neither closed nor replaced, and no QUIT was sent.
+async fn connection_lost(client: &Arc<IrcClient>) -> bool {
+    is_current_connection(client).await && !client.quit_sent()
+}
+
 /// Runs one connection's events through the app state and the UI until the connection ends. A lost
-/// connection schedules a reconnect, unless the user sent a QUIT on it.
+/// connection schedules a reconnect, and so does a connect that failed: that one ends the events
+/// without a Disconnected.
 fn spawn_event_loop(
     state: Arc<AppSharedState>,
     app: tauri::AppHandle,
@@ -833,13 +851,17 @@ fn spawn_event_loop(
             process_event(state.as_ref(), Some(&app), &network, &event).await;
             emit_to_ui(&app, &event);
             if disconnected {
-                if !client.quit_sent() && reconnect_prefs(&state).enabled {
-                    schedule_reconnect(Arc::clone(&state), app.clone(), network.clone(), generation);
-                }
                 break;
             }
         }
         remove_connection_if_current(state.as_ref(), &network, &client).await;
+        if connection_lost(&client).await {
+            let retry = reconnect_prefs(&state).enabled;
+            emit_outage(&app, &network, !retry);
+            if retry {
+                schedule_reconnect(state, app, network, generation);
+            }
+        }
     });
 }
 
@@ -4994,6 +5016,21 @@ mod tests {
         assert!(remembered_settings(&mut specs, "net").is_some());
         assert!(matches!(next_reconnect_step(&mut specs, "net", 0, 99), ReconnectStep::Stop));
         assert!(matches!(next_reconnect_step(&mut specs, "net", 1, 99), ReconnectStep::Try { attempt: 1, .. }));
+    }
+
+    #[tokio::test]
+    async fn only_a_connection_that_ended_by_itself_counts_as_lost() {
+        let client = || {
+            let (tx, _rx) = mpsc::channel(8);
+            Arc::new(IrcClient::new(reconnect_spec().config, tx))
+        };
+        assert!(connection_lost(&client()).await);
+        let closed = client();
+        closed.retire();
+        assert!(!connection_lost(&closed).await);
+        let stopped = client();
+        stopped.shutdown();
+        assert!(!connection_lost(&stopped).await);
     }
 
     #[test]
