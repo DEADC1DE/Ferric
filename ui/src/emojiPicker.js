@@ -150,7 +150,11 @@ export function openEmojiPicker({ anchor, onSelect, placeholder = "Search emojiâ
     closeEmojiPicker();
   };
   const onDocKey = (e) => {
-    if (e.key === "Escape") closeEmojiPicker();
+    if (e.key !== "Escape") return;
+    // Only the picker closes, not the dialog it was opened from.
+    e.preventDefault();
+    e.stopPropagation();
+    closeEmojiPicker();
   };
   document.addEventListener("mousedown", onDocDown, true);
   document.addEventListener("keydown", onDocKey, true);

@@ -1,5 +1,6 @@
 import { escapeHtml, parseIrcToHtml } from "./utils/ircColors.js";
 import { t, formatDateTime, getLanguage } from "./i18n/index.js";
+import { openEmojiPicker } from "./emojiPicker.js";
 
 // Channel Central for one channel, opened by double-clicking the topic bar or an empty part of
 // the chat. Tabs: Topic, Channel modes, and three list tabs (Bans, Excepts, Invites). Statistics
@@ -167,6 +168,7 @@ function renderTopic() {
           <button type="button" class="cc-fmt-btn" data-fmt="\x1f" title="Ctrl+U"><u>U</u></button>
           <button type="button" class="cc-fmt-btn" id="cc-fmt-color" title="Ctrl+K">K</button>
           <button type="button" class="cc-fmt-btn" data-fmt="\x0f" title="Ctrl+O">✕</button>
+          <button type="button" class="cc-fmt-btn" id="cc-fmt-emoji" title="${escapeHtml(t("ws.emojiBtn"))}" aria-label="${escapeHtml(t("ws.emojiBtn"))}">😀</button>
         </div>
       </div>
       <div class="cc-set-row cc-set-topic">
@@ -358,6 +360,18 @@ function onClick(e) {
     if (!input) return;
     if (view.openColorPicker) view.openColorPicker(input);
     else insertTopicCode(input, "\x03");
+    return;
+  }
+  if (el.id === "cc-fmt-emoji") {
+    openEmojiPicker({
+      anchor: el,
+      placeholder: t("ws.emojiSearch"),
+      onSelect: (emoji) => {
+        // Looked up now: a server update may have redrawn the dialog while the picker was open.
+        const input = document.getElementById("cc-topic-input");
+        if (input) insertTopicCode(input, emoji);
+      },
+    });
     return;
   }
   if (el.dataset.fmt !== undefined) {

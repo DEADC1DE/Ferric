@@ -2041,3 +2041,27 @@ test("an outage shows one bar, offers a reconnect and goes away when the network
   await expect(bar).toBeHidden();
   await expect(page.locator(".net-state.is-lost")).toHaveCount(0);
 });
+
+test("the topic editor inserts an emoji at the cursor and sends it", async ({ page }) => {
+  await openTauriUi(page);
+  await page.locator("#topic-title").dblclick();
+  const input = page.locator("#cc-topic-input");
+  await input.fill("News today");
+  await input.evaluate((el) => el.setSelectionRange(5, 5));
+  await page.locator("#cc-fmt-emoji").click();
+  await expect(page.locator(".emoji-popover")).toBeVisible();
+
+  // Escape closes the picker only.
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".emoji-popover")).toHaveCount(0);
+  await expect(input).toBeVisible();
+
+  await page.locator("#cc-fmt-emoji").click();
+  await page.locator(".emoji-search").fill("rocket");
+  await page.locator(".emoji-item").first().click();
+  await expect(input).toHaveValue("News 🚀today");
+  await expect(page.locator("#cc-topic-preview")).toHaveText("News 🚀today");
+  await page.locator("#cc-topic-set").click();
+  await expect.poll(() => page.evaluate(() => window.__testTauri.calls.filter((c) => c.cmd === "send_raw").map((c) => c.args.raw)))
+    .toContain("TOPIC #room :News 🚀today");
+});
