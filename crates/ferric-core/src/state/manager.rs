@@ -1077,6 +1077,7 @@ impl AppState {
             net.metadata.hash(&mut h);
             net.bouncer_networks.hash(&mut h);
             net.server_icon.hash(&mut h);
+            net.monitor_online.hash(&mut h);
             for (name, buffer) in &net.buffers {
                 name.hash(&mut h);
                 buffer.is_channel.hash(&mut h);
@@ -1090,6 +1091,8 @@ impl AppState {
                 buffer.highlight_count.hash(&mut h);
                 buffer.last_read_ts.hash(&mut h);
                 buffer.history_exhausted.hash(&mut h);
+                // With the expiry times: a renewed one keeps the UI from hiding the nick too early.
+                buffer.typing.hash(&mut h);
                 buffer.edit_revision.hash(&mut h);
                 buffer.messages.len().hash(&mut h);
                 buffer.messages.back().map(|m| m.id).hash(&mut h);
@@ -1284,10 +1287,12 @@ impl AppState {
                 let net = self.ensure_network(network);
                 net.connected = false;
                 net.caps.clear();
+                net.monitor_online.clear();
                 // The user lists are stale now; NAMES after the next connect rebuilds them.
                 // Without this, nicks that left while offline would stay for good.
                 for buf in net.buffers.values_mut() {
                     buf.users.clear();
+                    buf.typing.clear();
                     buf.invalidate_lists_hash();
                     // The next join or switch asks the server for what was missed meanwhile.
                     buf.history_loaded = false;
@@ -3966,6 +3971,44 @@ mod ircv3_tests {
         assert_eq!(m.reactions["a"].len(), 64);
         for i in 0..100 { m.add_reaction("1", &format!("{i:0128}")); }
         assert!(m.reactions["1"].len() < 33);
+    }
+
+    #[test]
+    fn typing_and_monitor_changes_reach_the_ui_and_end_with_the_connection() {
+        let mut st = AppState::default();
+        st.ensure_network("net").nick = "Me".into();
+        st.handle_event(&IrcEvent::Join { network: "net".into(), channel: "#room".into(), nick: "Alice".into(), host: None, address: None });
+        let typing = |status: &str| IrcEvent::Typing {
+            network: "net".into(), target: "#room".into(), nick: "Alice".into(), status: status.into(), timestamp: 0,
+        };
+        let online = || IrcEvent::MonitorOnline { network: "net".into(), targets: vec!["Bob".into()] };
+        // Who types in #room and who is online in the next snapshot; None when there is none.
+        fn sync(st: &mut AppState) -> Option<(usize, usize)> {
+            let seen = Some(st.revision);
+            let net = st.ui_snapshot_if_changed(false, seen)?.networks.remove("net").unwrap();
+            Some((net.buffers["#room"].typing.len(), net.monitor_online.len()))
+        }
+        assert_eq!(sync(&mut st), Some((0, 0)));
+
+        st.handle_event(&typing("active"));
+        assert_eq!(sync(&mut st), Some((1, 0)));
+        st.handle_event(&online());
+        assert_eq!(sync(&mut st), Some((1, 1)));
+        // Already known to be online: nothing new to show.
+        st.handle_event(&online());
+        assert_eq!(sync(&mut st), None);
+        st.handle_event(&typing("done"));
+        assert_eq!(sync(&mut st), Some((0, 1)));
+        st.handle_event(&typing("done"));
+        assert_eq!(sync(&mut st), None);
+        st.handle_event(&IrcEvent::MonitorOffline { network: "net".into(), targets: vec!["bob".into()] });
+        assert_eq!(sync(&mut st), Some((0, 0)));
+
+        st.handle_event(&typing("active"));
+        st.handle_event(&online());
+        st.handle_event(&IrcEvent::Disconnected { network: "net".into(), reason: "gone".into() });
+        assert!(st.networks["net"].buffers["#room"].typing.is_empty());
+        assert!(st.networks["net"].monitor_online.is_empty());
     }
 
     #[test]
