@@ -68,6 +68,16 @@ impl ChatLog {
     /// unsafe, or when the file already reached `max_bytes`; `Ok(true)` when
     /// written. CR, LF and NUL are stripped from `line`.
     pub fn append(&self, network: &str, target: &str, line: &str) -> io::Result<bool> {
+        self.append_lines(network, target, [line])
+    }
+
+    /// Like `append`, for several lines of one window: the file is opened and written once.
+    pub fn append_lines<'a>(
+        &self,
+        network: &str,
+        target: &str,
+        lines: impl IntoIterator<Item = &'a str>,
+    ) -> io::Result<bool> {
         if !self.enabled {
             return Ok(false);
         }
@@ -86,12 +96,15 @@ impl ChatLog {
             fs::rename(&path, &rotated)?;
             file = OpenOptions::new().create(true).append(true).open(&path)?;
         }
-        let clean: String = line
-            .chars()
-            .filter(|c| !matches!(c, '\r' | '\n' | '\0'))
-            .collect();
-        // One write call keeps the line contiguous in append mode.
-        let out = format!("{} {}\n", timestamp_utc(SystemTime::now()), clean);
+        let stamp = timestamp_utc(SystemTime::now());
+        let mut out = String::new();
+        for line in lines {
+            out.push_str(&stamp);
+            out.push(' ');
+            out.extend(line.chars().filter(|c| !matches!(c, '\r' | '\n' | '\0')));
+            out.push('\n');
+        }
+        // One write call keeps the lines contiguous in append mode.
         file.write_all(out.as_bytes())?;
         Ok(true)
     }

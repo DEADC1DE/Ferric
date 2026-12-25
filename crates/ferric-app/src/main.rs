@@ -218,6 +218,9 @@ struct LogSettings {
 /// grows without limit.
 const LOG_QUEUE_LINES: usize = 4096;
 
+/// Most waiting lines the writer thread takes at once.
+const LOG_BATCH_LINES: usize = 1000;
+
 struct LogJob {
     network: String,
     target: String,
@@ -238,8 +241,15 @@ impl LogWriter {
         let _ = std::thread::Builder::new()
             .name("ferric-log".into())
             .spawn(move || {
-                for job in rx {
-                    let _ = log.append(&job.network, &job.target, &job.line);
+                // What is waiting goes out together, one write per file: opening the file for each
+                // line is too slow for a burst. The sort keeps the order within a file.
+                for first in &rx {
+                    let mut batch = vec![first];
+                    batch.extend(rx.try_iter().take(LOG_BATCH_LINES - 1));
+                    batch.sort_by(|a, b| (&a.network, &a.target).cmp(&(&b.network, &b.target)));
+                    for same in batch.chunk_by(|a, b| a.network == b.network && a.target == b.target) {
+                        let _ = log.append_lines(&same[0].network, &same[0].target, same.iter().map(|job| job.line.as_str()));
+                    }
                 }
             });
         Self {
@@ -5939,6 +5949,34 @@ quit", &nicks, "").await.is_err());
                 assert!(!own_line_loggable(target, text), "{target}: {text}");
             }
         }
+    }
+
+    /// Lines of several windows that wait together reach their own file, each once and in order.
+    #[test]
+    fn waiting_log_lines_are_written_in_order_to_their_files() {
+        let dir = std::env::temp_dir().join(format!("ferric-log-burst-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let writer = LogWriter::start(ChatLog::new(dir.clone()));
+        for i in 0..LOG_QUEUE_LINES {
+            writer.submit("net", ["#a", "#b", "#c"][i % 3], &i.to_string());
+        }
+        assert_eq!(writer.dropped.load(Ordering::Relaxed), 0);
+        drop(writer);
+        let numbers = |name: &str| -> Vec<usize> {
+            let text = fs::read_to_string(dir.join("net").join(name)).unwrap_or_default();
+            text.lines().map(|line| line.rsplit(' ').next().unwrap().parse().unwrap()).collect()
+        };
+        let expected = |rest: usize| (0..LOG_QUEUE_LINES).filter(|i| i % 3 == rest).collect::<Vec<_>>();
+        for (rest, name) in ["#a.log", "#b.log", "#c.log"].into_iter().enumerate() {
+            for _ in 0..100 {
+                if numbers(name).len() == expected(rest).len() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            assert_eq!(numbers(name), expected(rest), "{name}");
+        }
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
