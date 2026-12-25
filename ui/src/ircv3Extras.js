@@ -126,7 +126,7 @@ export function previewCacheSig(msg) {
 }
 
 export function openProfileMetadataDialog({ net, invoke, refresh, openAvatar }) {
-  if (!net || document.querySelector(".ircv3-modal")) return;
+  if (!net || document.querySelector(".ircv3-modal[open]")) return;
   const meta = net.metadata?.[String(net.nick || "").toLowerCase()] || {};
   const caps = Array.isArray(net.caps) ? net.caps : [];
   const hasMeta = net.connected && (caps.includes("draft/metadata") || (caps.includes("draft/metadata-2") && caps.includes("batch")));
@@ -180,7 +180,7 @@ export function openProfileMetadataDialog({ net, invoke, refresh, openAvatar }) 
 }
 
 export function openGlobalSearchDialog({ query = "", activeNetwork, invoke, onJump }) {
-  if (document.querySelector(".ircv3-modal")) return;
+  if (document.querySelector(".ircv3-modal[open]")) return;
   const dialog = document.createElement("dialog");
   dialog.className = "ircv3-modal ircv3-search-modal";
   dialog.innerHTML = `<div class="ircv3-form">
@@ -248,7 +248,7 @@ export function openGlobalSearchDialog({ query = "", activeNetwork, invoke, onJu
 }
 
 export function openBouncerNetworksDialog({ net, invoke, getNet }) {
-  if (!net || document.querySelector(".ircv3-modal")) return;
+  if (!net || document.querySelector(".ircv3-modal[open]")) return;
   const dialog = document.createElement("dialog");
   dialog.className = "ircv3-modal ircv3-search-modal";
   dialog.innerHTML = `<div class="ircv3-form">
