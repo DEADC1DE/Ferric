@@ -4,6 +4,39 @@ All notable changes to Ferric are documented in this file.
 
 ## [Unreleased]
 
+## [0.6.5] - 2026-12-25
+
+### Added
+
+- A network that goes offline without your doing shows a bar with **Reconnect now**, and its entry in the channel list is marked.
+- The topic editor has the emoji picker.
+
+### Changed
+
+- Linux: the release archive is built on Debian 12, so it also starts on systems with an older glibc (2.36 or newer).
+- Linux: `build-linux.sh --install` puts Ferric into its own folder, `~/.local/share/ferric`, and moves the data of an earlier install there without overwriting anything. The menu entry no longer claims `irc://` links, which Ferric does not open.
+
+### Fixed
+
+- Dead connections are noticed and retried. A server that could not be reached at the first try is retried as well; a certificate that is refused ends the tries.
+- A burst of lines from a server no longer drops messages, neither in the window nor in the log: Ferric reads more slowly instead, and the log is written in blocks.
+- A reconnect without readable FiSH keys no longer sends encrypted channels in plain text. It waits for the keys and says why.
+- Setting, removing or forgetting the master password removes the old plain-text passwords and keys from the unused parts of `ferric.db`. An existing database is cleaned once at the next start. Older copies of the file are not touched.
+- Your own lines are kept in the log when they only contain a word such as "pass" or "oper". Lines to services, bouncer modules and the status window are never logged.
+- Ignored users raise no unread or highlight count, and a private message from them no longer takes the focus.
+- Typing notices and the online status of watched nicks show at once and end with the connection.
+- The search ignores case for umlauts and other letters outside ASCII.
+- A command that could not be sent shows the reason instead of doing nothing.
+- Your own news feed list survives a restart, whatever it holds.
+- Address book: the e-mail and website buttons work, and an unusable address is explained.
+- Linux: Ferric no longer ends when the tray library is missing, and it hides the window only while the desktop shows the tray icon. Under Wayland the option says that it cannot work.
+- Linux: database, logs, notes and pinned certificates can be read by their owner only.
+- Linux: `DISPLAY` with a host name is accepted, dragging no longer selects interface text, and with NVIDIA on Wayland the setting against "Error 71" is made by itself.
+
+### Removed
+
+- Unused styles, functions and files, and the unused command for a single FiSH key.
+
 ## [0.6.4] - 2026-12-23
 
 ### Added
