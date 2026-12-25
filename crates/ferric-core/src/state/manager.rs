@@ -2101,10 +2101,15 @@ impl AppState {
                             .take(25)
                             .find(|m| m.msgid.is_none() && m.sender.eq_ignore_ascii_case(&own) && m.text == *text)
                         {
-                            buffer.changed_ids.insert(msg.id);
-                            buffer.edit_revision = buffer.edit_revision.wrapping_add(1);
-                            msg.msgid = Some(msgid.clone());
-                            msg.timestamp = *timestamp;
+                            let new_msgid = (!msgid.is_empty()).then(|| msgid.clone());
+                            if msg.msgid != new_msgid || msg.timestamp != *timestamp {
+                                buffer.changed_ids.insert(msg.id);
+                                buffer.edit_revision = buffer.edit_revision.wrapping_add(1);
+                                if let Some(id) = new_msgid {
+                                    msg.msgid = Some(id);
+                                }
+                                msg.timestamp = *timestamp;
+                            }
                         }
                     }
                 }
@@ -4111,6 +4116,38 @@ mod query_focus_tests {
         assert_eq!(st.networks["n1"].buffers["#c"].users["me"].away.as_deref(), Some("Lunch"));
         st.handle_event(&IrcEvent::UserAway { network: "n1".into(), nick: "Me".into(), away: None });
         assert_eq!(st.networks["n1"].buffers["#c"].users["me"].away, None);
+    }
+
+    #[test]
+    fn echo_timestamp_updates_without_requiring_msgid() {
+        let mut st = AppState::default();
+        st.ensure_network("n1").nick = "Me".into();
+        st.handle_event(&IrcEvent::Message {
+            network: "n1".into(),
+            target: "#c".into(),
+            sender: "Me".into(),
+            text: "!ping".into(),
+            spans: Vec::new(),
+            is_notice: false,
+            is_action: false,
+            is_encrypted: false,
+            timestamp: 2000,
+            sender_host: None,
+            sender_address: None,
+            msgid: None,
+            reply_to: None,
+            is_bot: false,
+        });
+        st.handle_event(&IrcEvent::EchoMsgId {
+            network: "n1".into(),
+            target: "#c".into(),
+            text: "!ping".into(),
+            msgid: String::new(),
+            timestamp: 1400,
+        });
+        let msg = st.networks["n1"].buffers["#c"].messages.back().unwrap();
+        assert_eq!(msg.timestamp, 1400);
+        assert_eq!(msg.msgid, None);
     }
 }
 

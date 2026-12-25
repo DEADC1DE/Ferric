@@ -2484,9 +2484,7 @@ function applyMessageMode(prevBuf, buf) {
     buf.messages = list;
   } else {
     const locals = (prevBuf?.messages || []).filter((m) => m.local);
-    buf.messages = locals.length
-      ? [...fresh, ...locals].sort((a, b) => (a.timestamp || 0) - (b.timestamp || 0))
-      : fresh;
+    buf.messages = locals.length ? [...fresh, ...locals] : fresh;
   }
 }
 
@@ -2526,9 +2524,9 @@ async function loadBufferHistory(networkId, key) {
     buf._historyPending = true;
 
     const before = buf.messages || [];
-    buf.messages = [...history, ...later]
-      .sort((a, b) => (a.timestamp || 0) - (b.timestamp || 0))
-      .slice(-limit);
+    // Keep authoritative backend arrival order: local clocks (own echoes, system notices, MODE)
+    // can sit ahead of IRCv3 server-time, so sorting by timestamp breaks order on switch.
+    buf.messages = [...history, ...later].slice(-limit);
     markSwitchFor(`${networkId}/${key}`, "merged");
     noteFullHistory(networkId, key);
     // Nothing new: the list on screen is already right, so it is not drawn again.

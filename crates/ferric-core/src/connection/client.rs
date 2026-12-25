@@ -2203,12 +2203,12 @@ async fn run_client_loops<R, W>(
                         ).await;
                         let own_echo = is_own_echo(cap_enabled.contains("echo-message"), &decoded.sender, &own);
                         if own_echo {
-                            if let Some(msgid) = decoded.msgid {
+                            if decoded.msgid.is_some() || msg.tags.contains_key("time") {
                                 let _ = event_tx.send(IrcEvent::EchoMsgId {
                                     network: network.clone(),
                                     target: decoded.target,
                                     text: decoded.text,
-                                    msgid,
+                                    msgid: decoded.msgid.unwrap_or_default(),
                                     timestamp: decoded.timestamp,
                                 }).await;
                             }

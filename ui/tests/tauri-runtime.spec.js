@@ -2102,6 +2102,26 @@ test("/away frames multi-word reasons with a colon and confirms in the active wi
   await expect(page.locator("#messages-log")).toContainText("*** You are no longer away");
 });
 
+test("switching away and back preserves arrival order despite local-vs-server clock skew", async ({ page }) => {
+  await openTauriUi(page, { history: 5, second: true });
+  await page.evaluate(() => {
+    const { store, state, listeners } = window.__testTauri;
+    const base = Date.now() - 10_000;
+    const cmd = { id: 9001, sender: "Tester", text: "!ping", spans: [], is_notice: false, is_action: false, is_encrypted: false, is_highlight: false, timestamp: base + 602 };
+    const reply = { id: 9002, sender: "Bot", text: "pong", spans: [], is_notice: false, is_action: false, is_encrypted: false, is_highlight: false, timestamp: base };
+    store.history.push(cmd, reply);
+    state.networks.local.buffers["#room"].messages.push(cmd, reply);
+    state.revision++;
+    listeners.get("irc-event")({ event: "irc-event", id: 30, payload: { type: "Topic", payload: { network: "local", channel: "#room", topic: "Loopback room" } } });
+  });
+  await page.locator('#nav-section [data-buf="#other"]').first().click();
+  await expect(page.locator("#topic-title")).toHaveText("#other");
+  await page.locator('#nav-section [data-buf="#room"]').first().click();
+  await expect(page.locator("#topic-title")).toHaveText("#room");
+  await expect.poll(() => page.locator("#messages-log .msg-row").evaluateAll((rows) => rows.slice(-2).map((r) => Number(r.dataset.msgId))))
+    .toEqual([9001, 9002]);
+});
+
 test("an outage shows one bar, offers a reconnect and goes away when the network is back", async ({ page }) => {
   await openTauriUi(page);
   const bar = page.locator("#outage-bar");
