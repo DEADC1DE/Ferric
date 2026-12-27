@@ -3419,7 +3419,7 @@ input[type="checkbox"] {
 }
 .script-dlg-notice.is-info { border-left: 3px solid #0088cc; }
 .script-dlg-notice.is-warn { border-left: 3px solid #e6a700; }
-.script-dlg-notice.is-error { border-left: 3px solid #cc2200; color: #cc2200; }
+.script-dlg-notice.is-error { border-left: 3px solid var(--danger-fg); color: var(--danger-fg); }
 
 .script-dlg-box {
   border: 1px solid var(--line);
@@ -3665,10 +3665,10 @@ input[type="checkbox"] {
   font-family: var(--font-mono);
   color: var(--text);
 }
-.script-dlg-stat-card.stat-op .script-dlg-stat-val { color: #ff5555; }
-.script-dlg-stat-card.stat-hop .script-dlg-stat-val { color: #ffaa33; }
-.script-dlg-stat-card.stat-voice .script-dlg-stat-val { color: #ffdd44; }
-.script-dlg-stat-card.stat-reg .script-dlg-stat-val { color: #88c0d0; }
+.script-dlg-stat-card.stat-op .script-dlg-stat-val { color: var(--nick-op); }
+.script-dlg-stat-card.stat-hop .script-dlg-stat-val { color: var(--nick-half); }
+.script-dlg-stat-card.stat-voice .script-dlg-stat-val { color: var(--nick-voice); }
+.script-dlg-stat-card.stat-reg .script-dlg-stat-val { color: var(--tree-unread); }
 .script-dlg-stat-label {
   font-size: 10px;
   font-weight: 600;
@@ -3726,9 +3726,9 @@ input[type="checkbox"] {
   font-size: 12px;
   flex-shrink: 0;
 }
-.script-dlg-user-badge.prefix-op { color: #ff5555; }
-.script-dlg-user-badge.prefix-hop { color: #ffaa33; }
-.script-dlg-user-badge.prefix-voice { color: #ffdd44; }
+.script-dlg-user-badge.prefix-op { color: var(--nick-op); }
+.script-dlg-user-badge.prefix-hop { color: var(--nick-half); }
+.script-dlg-user-badge.prefix-voice { color: var(--nick-voice); }
 .script-dlg-user-badge.prefix-reg { color: var(--dim); }
 .script-dlg-user-nick {
   font-weight: 600;
@@ -3914,7 +3914,7 @@ input[type="checkbox"] {
 .abook-table-wrap {
   flex: 1 1 auto;
   border: 1px solid var(--line-dark);
-  background: #000000;
+  background: var(--field);
   overflow-y: auto;
   max-height: 250px;
 }
@@ -3939,7 +3939,7 @@ input[type="checkbox"] {
 
 .abook-table td {
   padding: 3px 6px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+  border-bottom: 1px solid var(--line);
   color: var(--text);
   white-space: nowrap;
   overflow: hidden;
@@ -3951,7 +3951,7 @@ input[type="checkbox"] {
 }
 
 .abook-table-row:hover {
-  background: rgba(255, 255, 255, 0.08);
+  background: var(--hover);
 }
 
 .abook-table-row.is-selected {
@@ -3962,7 +3962,7 @@ input[type="checkbox"] {
 .abook-listbox {
   flex: 1 1 auto;
   border: 1px solid var(--line-dark);
-  background: #000000;
+  background: var(--field);
   overflow-y: auto;
   min-height: 220px;
   max-height: 250px;
@@ -3978,12 +3978,13 @@ input[type="checkbox"] {
 }
 
 .abook-list-item:hover {
-  background: rgba(255, 255, 255, 0.1);
+  background: var(--hover);
 }
 
 .abook-list-item.is-selected {
-  outline: 1px dotted #ffffff;
-  background: rgba(255, 255, 255, 0.2);
+  outline: 1px dotted var(--sel-fg);
+  background: var(--sel-bg);
+  color: var(--sel-fg);
 }
 
 .abook-actions-col {
@@ -4006,7 +4007,7 @@ input[type="checkbox"] {
   width: 80px;
   height: 80px;
   border: 1px solid var(--line-dark);
-  background: #111111;
+  background: var(--field);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -5265,6 +5266,12 @@ input[type="checkbox"] {
   vertical-align: middle;
 }
 
+:root:not([data-theme="dark"]) .msg-bot-badge {
+  background: rgba(29, 78, 216, 0.12);
+  color: #1d4ed8;
+  border-color: rgba(29, 78, 216, 0.35);
+}
+
 .msg-reply-quote {
   font-size: 0.9em;
   color: var(--dim);
@@ -5319,7 +5326,7 @@ input[type="checkbox"] {
   padding: 2px 4px;
 }
 .monitor-dot {
-  color: #22c55e;
+  color: var(--ev-join);
   font-size: 9px;
 }
 
@@ -5443,6 +5450,12 @@ input[type="checkbox"] {
   vertical-align: middle;
 }
 
+:root:not([data-theme="dark"]) .msg-oper-badge {
+  background: color-mix(in srgb, var(--warning) 12%, transparent);
+  color: var(--warning);
+  border-color: color-mix(in srgb, var(--warning) 38%, transparent);
+}
+
 .msg-row.msg-redacted .msg-content {
   font-style: italic;
   color: var(--dim);
@@ -5467,7 +5480,7 @@ input[type="checkbox"] {
   justify-content: center;
   padding: 4px 8px;
   border-bottom: 1px solid var(--line);
-  background: var(--bg-soft, var(--bg));
+  background: var(--bg-soft, var(--bg, var(--chrome)));
 }
 .history-load-btn {
   font-size: 11px;

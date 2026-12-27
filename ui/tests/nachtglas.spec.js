@@ -137,3 +137,114 @@ test("Nachtglas marks a window as read and heads the search hits", async ({ page
   await expect(page.locator(".m-hits h2")).toHaveText(["Nicks"]);
   await expect(page.locator(".m-hits mark")).toHaveText("Pix");
 });
+
+test("all 7 themes keep semantic status colors and readable contrast", async ({ page }) => {
+  const themes = [
+    ["nachtglas", "dark"],
+    ["modern-fluent", "dark"],
+    ["modern-fluent", "light"],
+    ["fluent", "dark"],
+    ["fluent", "light"],
+    ["classic", "dark"],
+    ["classic", "light"],
+  ];
+  for (const [style, mode] of themes) {
+    await choose(page, style, mode);
+    const result = await page.evaluate((mode) => {
+      const parseRgba = (s) => {
+        const m = /^rgba?\(([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:[,\s/]+([\d.]+))?\)/.exec(s);
+        return m ? [Number(m[1]), Number(m[2]), Number(m[3]), m[4] === undefined ? 1 : Number(m[4])] : [0, 0, 0, 1];
+      };
+      const blend = (fg, bg) => {
+        const a = fg[3];
+        return [0, 1, 2].map((i) => fg[i] * a + bg[i] * (1 - a)).concat(1);
+      };
+      const lum = ([r, g, b]) => {
+        const c = [r, g, b].map((v) => {
+          v /= 255;
+          return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+        });
+        return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+      };
+      const ratio = (a, b) => {
+        const la = lum(a);
+        const lb = lum(b);
+        return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+      };
+      const hexToRgba = (h) => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16), 1];
+      const probe = (parent, cls, tag = "div", attrs = {}) => {
+        const el = document.createElement(tag);
+        el.className = cls;
+        for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+        parent.appendChild(el);
+        const cs = getComputedStyle(el);
+        const out = { color: cs.color, bg: cs.backgroundColor };
+        el.remove();
+        return out;
+      };
+      const app = document.getElementById("app");
+      const netWrap = document.createElement("div");
+      netWrap.className = "network-header";
+      app.appendChild(netWrap);
+      const on = probe(netWrap, "net-state is-on", "span");
+      const off = probe(netWrap, "net-state is-off", "span");
+      netWrap.remove();
+
+      const modal = document.createElement("div");
+      modal.className = "ircv3-modal";
+      document.body.appendChild(modal);
+      const btn = probe(modal, "btn btn-primary", "button");
+      modal.remove();
+
+      const av = document.createElement("div");
+      av.className = "avatar-dialog";
+      document.body.appendChild(av);
+      const avErr = probe(av, "", "div", { role: "alert" });
+      av.remove();
+
+      const paperBg = parseRgba(getComputedStyle(document.querySelector(".messages-log")).backgroundColor);
+      const abook = probe(app, "abook-table-wrap");
+      const errNotice = probe(app, "script-dlg-notice is-error");
+      const glassErr = probe(app, "glass-own-error");
+      const bot = probe(app, "msg-bot-badge", "span");
+      const oper = probe(app, "msg-oper-badge", "span");
+      const mon = probe(app, "monitor-dot", "span");
+      const rootPaper = getComputedStyle(document.documentElement).getPropertyValue("--paper").trim();
+      const bgRef = paperBg[3] === 0 ? hexToRgba(rootPaper) : paperBg;
+
+      const onRgb = parseRgba(on.bg);
+      const offRgb = parseRgba(off.bg);
+      const errRgb = parseRgba(errNotice.color);
+      const avErrRgb = parseRgba(avErr.color);
+      const glassErrRgb = parseRgba(glassErr.color);
+      const abookLum = lum(blend(parseRgba(abook.bg), bgRef));
+      const isModernLike = document.documentElement.dataset.style === "modern-fluent";
+      return {
+        onGreen: onRgb[1] > onRgb[0] && onRgb[1] > onRgb[2],
+        offRed: offRgb[0] > offRgb[1] && offRgb[0] > offRgb[2],
+        btnContrast: isModernLike ? ratio(parseRgba(btn.color), parseRgba(btn.bg)) : 5,
+        abookOk: mode === "light" ? abookLum > 0.5 : abookLum < 0.2,
+        errRed: errRgb[0] > errRgb[1] && errRgb[0] > errRgb[2],
+        errContrast: ratio(errRgb, bgRef),
+        avErrRed: avErrRgb[0] > avErrRgb[1] && avErrRgb[0] > avErrRgb[2],
+        glassErrRed: glassErrRgb[0] > glassErrRgb[1] && glassErrRgb[0] > glassErrRgb[2],
+        botContrast: ratio(parseRgba(bot.color), bgRef),
+        operContrast: ratio(parseRgba(oper.color), bgRef),
+        monGreen: parseRgba(mon.color)[1] > parseRgba(mon.color)[0],
+        raw: { on, off, btn, abook, errNotice, avErr, glassErr, bot, oper, mon, bgRef },
+      };
+    }, mode);
+    const label = `${style}-${mode}`;
+    expect(result.onGreen, `${label} net-state.is-on: ${result.raw.on.bg}`).toBe(true);
+    expect(result.offRed, `${label} net-state.is-off: ${result.raw.off.bg}`).toBe(true);
+    expect(result.btnContrast, `${label} body .btn-primary`).toBeGreaterThanOrEqual(4.5);
+    expect(result.abookOk, `${label} abook-table-wrap: ${result.raw.abook.bg}`).toBe(true);
+    expect(result.errRed, `${label} script-dlg-notice.is-error`).toBe(true);
+    expect(result.errContrast, `${label} script-dlg-notice.is-error contrast`).toBeGreaterThanOrEqual(4.5);
+    expect(result.avErrRed, `${label} avatar-dialog alert`).toBe(true);
+    expect(result.glassErrRed, `${label} glass-own-error`).toBe(true);
+    expect(result.botContrast, `${label} msg-bot-badge contrast`).toBeGreaterThanOrEqual(4.5);
+    expect(result.operContrast, `${label} msg-oper-badge contrast`).toBeGreaterThanOrEqual(4.5);
+    expect(result.monGreen, `${label} monitor-dot`).toBe(true);
+  }
+});

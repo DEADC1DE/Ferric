@@ -21,7 +21,7 @@
   --muted: #d2d4d7;
   --dim: #d2d4d7;
   --m-ink: #2a1511;
-  --m-online: #f7bda9;
+  --m-online: #6ccb5f;
   --m-selected: rgb(247 189 169 / 0.2);
   --m-raised: rgb(255 255 255 / 0.13);
   --m-nick: 120px;
@@ -455,7 +455,7 @@
   padding: 6px 12px;
 }
 .glass-own-error {
-  color: var(--accent);
+  color: var(--danger-fg);
 }
 .glass-slider > span {
   min-width: 7em;

@@ -25,7 +25,7 @@
 .avatar-dialog .av-url input { flex:1; min-width:0; color:var(--text); background:var(--field); border:1px solid var(--line); border-radius:6px; padding:7px }
 .avatar-dialog small { line-height: 1.4; color: var(--muted) }
 .avatar-dialog [role=alert]:empty, .avatar-dialog [hidden] { display:none }
-.avatar-dialog [role=alert] { color:var(--accent) }
+.avatar-dialog [role=alert] { color: var(--danger-fg) }
 .avatar-dialog [data-auto] { margin-right:auto }
 .avatar-dialog .av-footer { flex-wrap:wrap }
 @media(max-width: 430px) { .avatar-dialog .av-grid { grid-template-columns: repeat(6,minmax(0,1fr)) } }

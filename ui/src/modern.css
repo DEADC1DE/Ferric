@@ -44,6 +44,7 @@
   --fluent-shadow-sm: 0 10px 30px rgb(0 0 0 / 0.35);
   --m-ink: #1a0f0a;
   --m-online: #6ccb5f;
+  --ev-join: #6ccb5f;
   --m-selected: color-mix(in srgb, var(--accent) 15%, transparent);
   --m-raised: rgb(var(--veil) / 0.075);
   --m-tint-a: rgb(120 62 18 / 0.34);
@@ -79,6 +80,7 @@
   --fluent-shadow-sm: 0 10px 30px rgb(60 30 10 / 0.16);
   --m-ink: #ffffff;
   --m-online: #107c10;
+  --ev-join: #107c10;
   --m-raised: #ffffff;
   --m-tint-a: rgb(255 196 150 / 0.5);
   --m-tint-b: rgb(170 190 235 / 0.5);
@@ -630,6 +632,10 @@
     background: var(--m-online);
     box-shadow: none;
   }
+  .net-state.is-off {
+    background: var(--ev-quit);
+    box-shadow: none;
+  }
   .tree-box {
     order: 1;
     margin-left: -4px;
@@ -1080,10 +1086,6 @@
     background: var(--hover);
   }
 
-  .btn-primary {
-    color: var(--m-ink);
-  }
-
   /* People */
   .m-art-box {
     flex: none;
@@ -1375,6 +1377,11 @@
   stroke-linecap: round;
   stroke-linejoin: round;
 }
+/* Primary buttons also sit in dialogs mounted on body (outside #app). */
+:root[data-style="modern-fluent"] .btn-primary {
+  color: var(--m-ink);
+}
+
 @media (max-width: 1020px) {
   :root[data-style="modern-fluent"][data-theme] {
     --m-nick: 104px;
