@@ -625,6 +625,45 @@ test("Up/Down input history is scoped per channel and query", async ({ page }) =
   await expect(input).toHaveValue("");
 });
 
+test("Arrow keys navigate multiline drafts and never wipe pasted text", async ({ page }) => {
+  const input = page.locator("#chat-input");
+  await input.fill("previous line");
+  await input.press("Enter");
+
+  const draft = "line one\nline two\nline three";
+  await input.fill(draft);
+  await input.press("ArrowUp");
+  await input.press("ArrowUp");
+  await input.press("ArrowUp");
+  await input.press("ArrowDown");
+  await input.press("ArrowDown");
+  await input.press("ArrowDown");
+  await expect(input).toHaveValue(draft);
+
+  // Single-line fresh drafts also survive ArrowDown.
+  await input.fill("single draft");
+  await input.press("ArrowDown");
+  await expect(input).toHaveValue("single draft");
+
+  // Shift+ArrowUp leaves a single-line draft untouched.
+  await input.fill("single draft");
+  await input.press("Shift+ArrowUp");
+  await expect(input).toHaveValue("single draft");
+
+  // Selection + ArrowUp leaves the text untouched.
+  await input.evaluate((el) => el.setSelectionRange(0, 6));
+  await input.press("ArrowUp");
+  await expect(input).toHaveValue("single draft");
+
+  // Recalling history resizes a wrapped tall textarea back down to one line.
+  await input.fill("word ".repeat(60).trim());
+  const tallHeight = await input.evaluate((el) => el.getBoundingClientRect().height);
+  await input.press("ArrowUp");
+  await expect(input).toHaveValue("previous line");
+  const shortHeight = await input.evaluate((el) => el.getBoundingClientRect().height);
+  expect(shortHeight).toBeLessThan(tallHeight);
+});
+
 test("Options search filters pages across settings, highlights matches, and Escape clears it", async ({ page }) => {
   await page.keyboard.press("Alt+o");
   const search = page.locator("#options-search");

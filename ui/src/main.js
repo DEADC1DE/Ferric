@@ -1931,9 +1931,19 @@ function attachStaticHandlers() {
           }
         }
       } else if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+        if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+        const start = input.selectionStart ?? input.value.length;
+        const end = input.selectionEnd ?? start;
+        if (start !== end) return;
+        const entry = getHistoryEntry(activeHistoryKey());
+        const atHistoryItem = entry.index < entry.items.length && input.value === (entry.items[entry.index] || "");
+        // Let arrows move inside a pasted draft or selection instead of replacing it with history.
+        if (e.key === "ArrowDown" && entry.index >= entry.items.length) return;
+        if (input.value.includes("\n") && !atHistoryItem) return;
+        if (e.key === "ArrowUp" && input.value.slice(0, start).includes("\n")) return;
+        if (e.key === "ArrowDown" && input.value.slice(end).includes("\n")) return;
         // The arrow's own caret move would run after the new text is set; the caret goes to the end.
         e.preventDefault();
-        const entry = getHistoryEntry(activeHistoryKey());
         if (e.key === "ArrowUp") {
           if (entry.index > 0) {
             entry.index--;
@@ -1946,6 +1956,7 @@ function attachStaticHandlers() {
           entry.index = entry.items.length;
           input.value = "";
         }
+        resizeChatInput(input);
         input.setSelectionRange(input.value.length, input.value.length);
       }
     });
