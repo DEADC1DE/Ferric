@@ -4,6 +4,14 @@ All notable changes to Ferric are documented in this file.
 
 ## [Unreleased]
 
+## [0.6.6] - 2026-12-27
+
+### Fixed
+
+- Semantic status colors and contrast across all 7 themes: Nachtglas online indicators are green instead of peach, Modern and Nachtglas disconnected network LEDs are red, primary buttons in dialogs outside `#app` keep dark readable text, address book lists follow light themes, and error texts, badges, rank indicators and monitor dots meet readable contrast in light and dark themes.
+- Preserved authoritative message arrival order on window switch and synced echo `server-time` timestamps even without a `msgid`.
+- Fixed an async close race that could block reopening IRCv3 dialogs immediately after closing them.
+
 ## [0.6.5] - 2026-12-25
 
 ### Added
