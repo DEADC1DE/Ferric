@@ -113,6 +113,11 @@ test("hovering a menu in the logo panel opens it, and the panel stays clear of t
   expect(onMenu).toBe(true);
   await page.locator('summary[data-i18n="menu.view"]').hover();
   await expect(page.locator('details.menu-dropdown:has(summary[data-i18n="menu.view"])')).toHaveAttribute("open", "");
+  const gap = await page.locator('summary[data-i18n="menu.view"]').evaluate((el) => {
+    const pop = el.parentElement.querySelector(".menu-popover").getBoundingClientRect();
+    return pop.left - el.getBoundingClientRect().right;
+  });
+  expect(gap).toBeLessThanOrEqual(0);
   await page.locator('summary[data-i18n="menu.tools"]').hover();
   await expect(page.locator('details.menu-dropdown:has(summary[data-i18n="menu.tools"])')).toHaveAttribute("open", "");
   await expect(page.locator('details.menu-dropdown:has(summary[data-i18n="menu.view"])')).not.toHaveAttribute("open", "");
