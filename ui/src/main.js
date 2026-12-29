@@ -7030,6 +7030,22 @@ const IRC_SWITCHES_RESET_IN_V3 = [
 // still holds them loads without them, and the next save does not write them back.
 const IRC_SWITCHES_REMOVED = ["queryMinimize", "querySingleWindow", "queryNotifyNicks", "queryCopyMessages"];
 
+function hasLegacyRssHost(raw) {
+  if (typeof raw !== "string") return false;
+  for (const line of raw.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    try {
+      const host = new URL(trimmed).hostname.toLowerCase();
+      if (host === "tagesschau.de" || host.endsWith(".tagesschau.de")
+        || host === "nytimes.com" || host.endsWith(".nytimes.com")) {
+        return true;
+      }
+    } catch {}
+  }
+  return false;
+}
+
 function readAppOptions() {
   const saved = readJsonSetting(OPTIONS_STORAGE_KEY);
   const opts = { ...DEFAULT_APP_OPTIONS, ...saved };
@@ -7041,7 +7057,7 @@ function readAppOptions() {
   if ((saved?.optionsVersion ?? 1) < 3) {
     for (const key of IRC_SWITCHES_RESET_IN_V3) opts[key] = DEFAULT_APP_OPTIONS[key];
     // The old default feeds move to the new ones. A list saved since then is the user's own, also an empty one.
-    if (!opts.rssUrls || opts.rssUrls.includes("tagesschau.de") || opts.rssUrls.includes("nytimes.com")) {
+    if (!opts.rssUrls || hasLegacyRssHost(opts.rssUrls)) {
       opts.rssUrls = DEFAULT_APP_OPTIONS.rssUrls;
     }
   }
@@ -7666,11 +7682,15 @@ const rssManager = {
           }
         }
 
+        const plainFeedTitle = (raw) => {
+          const parsed = new DOMParser().parseFromString(String(raw || ""), "text/html");
+          parsed.querySelectorAll("script, style").forEach((el) => el.remove());
+          return (parsed.body?.textContent || "").replace(/\s+/g, " ").trim();
+        };
         const rssItems = Array.from(doc.querySelectorAll("item"));
         if (rssItems.length > 0) {
           for (const item of rssItems.slice(0, 15)) {
-            const rawTitle = item.querySelector("title")?.textContent || "";
-            const cleanTitle = rawTitle.replace(/<[^>]*>/g, "").replace(/\s+/g, " ").trim();
+            const cleanTitle = plainFeedTitle(item.querySelector("title")?.textContent);
             const link = item.querySelector("link")?.textContent?.trim() || "";
             if (cleanTitle) {
               fetchedItems.push({ title: cleanTitle, link, source: shortSource(feedTitle) });
@@ -7679,8 +7699,7 @@ const rssManager = {
         } else {
           const atomEntries = Array.from(doc.querySelectorAll("entry"));
           for (const entry of atomEntries.slice(0, 15)) {
-            const rawTitle = entry.querySelector("title")?.textContent || "";
-            const cleanTitle = rawTitle.replace(/<[^>]*>/g, "").replace(/\s+/g, " ").trim();
+            const cleanTitle = plainFeedTitle(entry.querySelector("title")?.textContent);
             const linkEl = entry.querySelector("link[href]") || entry.querySelector("link");
             const link = linkEl?.getAttribute("href") || linkEl?.textContent?.trim() || "";
             if (cleanTitle) {

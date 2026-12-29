@@ -646,14 +646,11 @@ function renderOptionsPage(ctx) {
   }
 }
 
+const HTML_ENTITIES = { "&amp;": "&", "&lt;": "<", "&gt;": ">", "&quot;": '"', "&#39;": "'" };
+const decodeHtmlEntities = (s) => s.replace(/&(amp|lt|gt|quot|#39);/g, (m) => HTML_ENTITIES[m]);
+
 function htmlToSearchText(html) {
-  return String(html || "")
-    .replace(/<[^>]*>/g, " ")
-    .replace(/&amp;/g, "&")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
+  return decodeHtmlEntities(String(html || "").replace(/<[^>]*>/g, " "))
     .replace(/\s+/g, " ")
     .trim()
     .toLowerCase();
@@ -676,7 +673,7 @@ export function searchOptionsPages(ctx, query) {
         const text = htmlToSearchText(section);
         if (!terms.every((term) => text.includes(term))) continue;
         const m = section.match(/class="os-card-title">([^<]+)</);
-        if (m) cards.push(m[1].replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"'));
+        if (m) cards.push(decodeHtmlEntities(m[1]));
       }
       hits.push({ id, group: groupTitle, title, cards });
     }
