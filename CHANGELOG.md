@@ -4,6 +4,17 @@ All notable changes to Ferric are documented in this file.
 
 ## [Unreleased]
 
+## [0.6.7] - 2026-12-29
+
+### Changed
+
+- Enabled "Cancel away on activity" by default (migrated once from earlier saved configs; turning it off afterwards persists).
+
+### Fixed
+
+- Clicking or sending in Ferric now clears server-reported away status even after a restart or when set from another client, with a 10-second per-network cooldown.
+- Arrow keys no longer overwrite or wipe multiline drafts, selections, or fresh single-line drafts, and history recall resizes the input box cleanly.
+
 ## [0.6.6] - 2026-12-27
 
 ### Fixed
