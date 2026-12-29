@@ -2087,6 +2087,34 @@ test("auto-away sets AWAY after idle minutes and sending a message clears it", a
     .toContain("AWAY");
 });
 
+test("cancelAwayOnActivity defaults to on (migrated from v3) and clears server-reported away on click with cooldown", async ({ page }) => {
+  await setSavedOptions(page, { optionsVersion: 3, cancelAwayOnActivity: false });
+  await openTauriUi(page);
+  await page.evaluate(() => {
+    const { state, listeners } = window.__testTauri;
+    const net = state.networks.local;
+    const own = (net.current_nick || net.nick).toLowerCase();
+    for (const buf of Object.values(net.buffers)) {
+      if (buf.users?.[own]) buf.users[own].away = "Coffee";
+    }
+    state.revision++;
+    listeners.get("irc-event")({
+      event: "irc-event",
+      id: 1,
+      payload: { type: "Join", payload: { network: "local", channel: "#room", nick: net.nick, host: null, address: null } },
+    });
+  });
+  await expect(page.locator(".nick-item.is-away")).toHaveCount(1);
+  await page.locator("#chat-input").dispatchEvent("pointerdown");
+  await expect.poll(() => page.evaluate(() => window.__testTauri.calls.filter((c) => c.cmd === "send_raw" && c.args.raw === "AWAY").length))
+    .toBe(1);
+  // Rapid subsequent click within cooldown must not spam AWAY again.
+  await page.locator("#chat-input").dispatchEvent("pointerdown");
+  await page.waitForTimeout(100);
+  expect(await page.evaluate(() => window.__testTauri.calls.filter((c) => c.cmd === "send_raw" && c.args.raw === "AWAY").length))
+    .toBe(1);
+});
+
 test("/away frames multi-word reasons with a colon and confirms in the active window", async ({ page }) => {
   await openTauriUi(page);
   const input = page.locator("#chat-input");

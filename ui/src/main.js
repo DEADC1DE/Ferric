@@ -6914,7 +6914,7 @@ const DEFAULT_APP_OPTIONS = {
   flashChat: false,
   skipMotdOnConnect: false,
   hidePingPong: true,
-  cancelAwayOnActivity: false,
+  cancelAwayOnActivity: true,
   autoAwayEnabled: false,
   autoAwayMinutes: "15",
   autoAwayMessage: "Away",
@@ -7045,8 +7045,10 @@ function readAppOptions() {
       opts.rssUrls = DEFAULT_APP_OPTIONS.rssUrls;
     }
   }
+  // Before version 4 "Cancel away on activity" defaulted to off, so migrate older saved configs once.
+  if ((saved?.optionsVersion ?? 1) < 4) opts.cancelAwayOnActivity = DEFAULT_APP_OPTIONS.cancelAwayOnActivity;
   for (const key of IRC_SWITCHES_REMOVED) delete opts[key];
-  opts.optionsVersion = 3;
+  opts.optionsVersion = 4;
   if (!NICK_FORMATS.includes(opts.nickFormat)) opts.nickFormat = DEFAULT_NICK_FORMAT;
   opts.nickFormatCustom = textSetting(opts.nickFormatCustom, NICK_FORMAT_CUSTOM_MAX, DEFAULT_NICK_FORMAT_CUSTOM);
   // The old default without milliseconds moves to the new one.
@@ -7118,31 +7120,56 @@ syncSettingsFromAppOptions();
 applyRemoteGuiPreference(document.documentElement, resolveRemoteGuiFlag(appOptions));
 
 let lastUserActivityAt = Date.now();
+let lastServerAwayCheckAt = 0;
 let autoAwayTimer = null;
 const autoAwayNetworks = new Set();
 const manualAwayNetworks = new Set();
+const AWAY_CLEAR_COOLDOWN_MS = 10_000;
+const awayClearSentAt = new Map();
 
 function trackManualAway(networkId, reason) {
   if (!networkId) return;
   if (String(reason ?? "").trim()) {
     manualAwayNetworks.add(networkId);
     autoAwayNetworks.delete(networkId);
+    awayClearSentAt.delete(networkId);
   } else {
     manualAwayNetworks.delete(networkId);
     autoAwayNetworks.delete(networkId);
+    awayClearSentAt.delete(networkId);
   }
 }
 
-function clearAwayNetworks(sets) {
+function isOwnNickAway(net) {
+  const own = (net?.current_nick || net?.nick || "").toLowerCase();
+  if (!own || !net?.buffers) return false;
+  for (const buf of Object.values(net.buffers)) {
+    if (buf?.users?.[own]?.away) return true;
+  }
+  return false;
+}
+
+function clearAwayNetworks(sets, includeServerAway = false) {
   const ids = new Set();
   for (const set of sets) {
     for (const id of set) ids.add(id);
     set.clear();
   }
-  if (!isTauri) return;
+  const now = Date.now();
+  if (includeServerAway) {
+    for (const net of Object.values(state.networks)) {
+      if (!net?.connected || !isOwnNickAway(net)) continue;
+      if (now - (awayClearSentAt.get(net.id) || 0) < AWAY_CLEAR_COOLDOWN_MS) continue;
+      ids.add(net.id);
+    }
+  }
+  if (!isTauri || !ids.size) return;
   for (const id of ids) {
     if (state.networks[id]?.connected) {
-      void invoke("send_raw", { network: id, raw: "AWAY" }).catch(() => {});
+      awayClearSentAt.set(id, now);
+      void invoke("send_raw", { network: id, raw: "AWAY" }).catch(() => {
+        awayClearSentAt.delete(id);
+      });
     }
   }
 }
@@ -7150,12 +7177,14 @@ function clearAwayNetworks(sets) {
 function noteUserActivity(isSend = false) {
   const now = Date.now();
   if (isSend || now - lastUserActivityAt >= 1000) lastUserActivityAt = now;
-  if (isSend) {
-    if (autoAwayNetworks.size || (appOptions.cancelAwayOnActivity && manualAwayNetworks.size)) {
-      clearAwayNetworks(appOptions.cancelAwayOnActivity ? [autoAwayNetworks, manualAwayNetworks] : [autoAwayNetworks]);
+  const checkServer = isSend || now - lastServerAwayCheckAt >= 1000;
+  if (appOptions.cancelAwayOnActivity) {
+    if (checkServer) lastServerAwayCheckAt = now;
+    if (autoAwayNetworks.size || manualAwayNetworks.size || checkServer) {
+      clearAwayNetworks([autoAwayNetworks, manualAwayNetworks], checkServer);
     }
-  } else if (appOptions.cancelAwayOnActivity && (autoAwayNetworks.size || manualAwayNetworks.size)) {
-    clearAwayNetworks([autoAwayNetworks, manualAwayNetworks]);
+  } else if (isSend && autoAwayNetworks.size) {
+    clearAwayNetworks([autoAwayNetworks]);
   }
 }
 
@@ -8929,6 +8958,7 @@ async function initTauri() {
           if (ircEvent?.type === "Disconnected" && payload?.network) {
             autoAwayNetworks.delete(payload.network);
             manualAwayNetworks.delete(payload.network);
+            awayClearSentAt.delete(payload.network);
           }
           const net = payload && state.networks[payload.network];
           if (ircEvent?.type === "Message" && typeof payload?.sender === "string" && payload.sender_host) {
