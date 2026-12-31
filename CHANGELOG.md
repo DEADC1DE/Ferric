@@ -7,6 +7,7 @@ All notable changes to Ferric are documented in this file.
 ### Fixed
 
 - Nachtglas scrolls smoothly again on Linux without a GPU (virtual machines, xrdp): the glass pictures are drawn once at window size instead of being scaled and blended on every scroll step.
+- The Nachtglas blur slider works on Linux, where the web view cannot blur pictures by itself.
 
 ## [0.6.7] - 2026-12-29
 

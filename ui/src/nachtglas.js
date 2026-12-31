@@ -1,4 +1,5 @@
 import "./nachtglas.css";
+import { blurPixels } from "./utils/blurPixels.js";
 
 // Nachtglas is a skin on the Modern layout: always dark, panes of ready-blurred pictures, no live blur.
 export const GLASS_STYLE = "nachtglas";
@@ -148,12 +149,19 @@ function applyPane(id, blur) {
     canvas.height = 850;
     const context = canvas.getContext("2d");
     // The drawn pictures are dark and get lifted behind the glass; a photo stays as it is.
-    const light = `brightness(${shipped ? 1 + 0.006 * Math.min(blur, GLASS_BLUR_DEFAULT) : 1})`;
-    // An unblurred copy underneath keeps the blurred one from fading out at the edges.
-    context.filter = light;
-    context.drawImage(image, 0, 0, canvas.width, canvas.height);
-    context.filter = `blur(${blur * 0.48}px) ${light}`;
-    context.drawImage(image, 0, 0, canvas.width, canvas.height);
+    const light = shipped ? 1 + 0.006 * Math.min(blur, GLASS_BLUR_DEFAULT) : 1;
+    if ("filter" in context) {
+      // An unblurred copy underneath keeps the blurred one from fading out at the edges.
+      context.filter = `brightness(${light})`;
+      context.drawImage(image, 0, 0, canvas.width, canvas.height);
+      context.filter = `blur(${blur * 0.48}px) brightness(${light})`;
+      context.drawImage(image, 0, 0, canvas.width, canvas.height);
+    } else {
+      context.drawImage(image, 0, 0, canvas.width, canvas.height);
+      const pixels = context.getImageData(0, 0, canvas.width, canvas.height);
+      blurPixels(pixels, blur * 0.48, light);
+      context.putImageData(pixels, 0, 0);
+    }
     canvas.toBlob((blob) => {
       if (!blob || wanted !== key) return;
       const old = made.url;
