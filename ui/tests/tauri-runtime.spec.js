@@ -733,8 +733,94 @@ test("/PERF reports the timing of the last channel switch", async ({ page }) => 
   await expect(page.locator("#messages-log")).toContainText("10. [Backend history] calls: 2");
   await expect(page.locator("#messages-log")).toContainText("slowest: 7.5ms (read 4.1ms, lock 0.6ms, build 2.2ms)");
   await expect(page.locator("#messages-log")).toContainText("11. [Long frames]");
-  await expect(page.locator("#messages-log")).toContainText(/cpu probe x(\d|\?)/);
   await expect(page.locator("#messages-log")).toContainText("12. [Log resize]");
+});
+
+test("/PERF lists long frames only after the start phase", async ({ page }) => {
+  await openTauriUi(page);
+  const busyFrame = (ms) => page.evaluate((ms) => new Promise((done) => {
+    new PerformanceObserver((list, observer) => {
+      if (!list.getEntries().some((entry) => entry.duration >= ms)) return;
+      observer.disconnect();
+      setTimeout(done);
+    }).observe({ type: "long-animation-frame" });
+    requestAnimationFrame(() => {
+      const end = performance.now() + ms;
+      while (performance.now() < end);
+      document.body.append(" ");
+    });
+  }), ms);
+  const line11 = async () => {
+    await page.locator("#chat-input").fill("/PERF");
+    await page.locator("#chat-input").press("Enter");
+    const line = page.locator("#messages-log > [data-msg-id]", { hasText: "11. [Long frames]" }).last();
+    await expect(line).toBeVisible();
+    return line.textContent();
+  };
+  // Longer than any frame below: in one list it would hide them for good.
+  await busyFrame(400);
+  expect(await line11()).toMatch(/\[Long frames\] none yet; longest during start: [4-9]\d\dms/);
+  await page.waitForFunction(() => performance.now() > 7000);
+  await busyFrame(150);
+  const text = await line11();
+  expect(text).toMatch(/\[Long frames\] [12]\d\dms after /);
+  expect(text).toMatch(/cpu probe x\d/);
+});
+
+for (const history of ["loaded", "cached"]) {
+  test(`/PERF counts the task of the click for the switch, history ${history}`, async ({ page }) => {
+    await openTauriUi(page, { second: true });
+    await page.evaluate((slow) => {
+      const internals = window.__TAURI_INTERNALS__;
+      const invoke = internals.invoke;
+      internals.invoke = async (cmd, args) => {
+        if (slow && cmd === "get_buffer_history") await new Promise((r) => setTimeout(r, 300));
+        return invoke.call(internals, cmd, args);
+      };
+      // Runs after the switch, in the same task.
+      document.addEventListener("mousedown", () => {
+        const end = performance.now() + 120;
+        while (performance.now() < end);
+      });
+    }, history === "loaded");
+    await page.locator('.channel-item[data-buf="#other"]').click();
+    await expect(page.locator("#topic-title")).toHaveText("#other");
+    await page.waitForTimeout(500);
+    const input = page.locator("#chat-input");
+    await input.fill("/PERF");
+    await input.press("Enter");
+    const log = page.locator("#messages-log");
+    await expect(log).toContainText(/long tasks in last switch: 1 \(max 1\d\d\.\dms\)/);
+    await expect(log).toContainText(/7\. \[Slowest switch\].*; long tasks: 1\d\dms at \+0ms after switch/);
+    await expect(log).not.toContainText("earlier task");
+  });
+}
+
+test("a notice line adds one row and keeps the others", async ({ page }) => {
+  await openTauriUi(page, { history: 300 });
+  const rows = page.locator("#messages-log > [data-msg-id]");
+  await expect(rows.last()).toContainText("history line 299");
+  const mark = () => rows.evaluateAll((els) => els.forEach((el) => { el.kept = true; }));
+  const fresh = () => rows.evaluateAll((els) => els.filter((el) => !el.kept).map((el) => el.textContent));
+  const input = page.locator("#chat-input");
+  await mark();
+  await input.fill("/caps");
+  await input.press("Enter");
+  await expect(rows.last()).toContainText("CAP: (none)");
+  expect(await fresh()).toHaveLength(1);
+  // A notice for another window leaves the open log alone.
+  await mark();
+  await input.fill("/describe");
+  await input.press("Enter");
+  await expect(input).toHaveValue("");
+  await page.waitForTimeout(100);
+  expect(await fresh()).toHaveLength(0);
+  // A message that could not be sent.
+  await page.evaluate(() => { window.__testTauri.store.failChat = true; delete window.__testTauri.state.networks.local.buffers["#room"]; });
+  await input.fill("lost");
+  await input.press("Enter");
+  await expect(rows.last()).toContainText("not sent");
+  expect(await fresh()).toHaveLength(1);
 });
 
 for (const style of ["modern-fluent", "classic", "fluent"]) {

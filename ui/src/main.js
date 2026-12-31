@@ -2180,15 +2180,16 @@ const frontendPerf = {
   lastSwitchMs: 0,
   lastSwitchSyncMs: 0,
   maxSwitchMs: 0,
-  lastSwitchLongTasks: 0,
-  lastSwitchLongTaskMaxMs: 0,
   pendingSwitch: null,
+  lastSwitch: null,
   // Tasks that blocked the UI for more than 50 ms.
   longTaskCount: 0,
   maxLongTaskMs: 0,
   worstLongTasks: [],
   // Slowest frames over 50 ms with the scripts that ran in them (Long Animation Frames; empty when the WebView lacks it).
+  // Frames of the start phase are longer than any later one and would fill the list: only the longest is kept, apart.
   worstFrames: [],
+  startFrameMs: 0,
   // The log box changed size (ResizeObserver) and the window was rebuilt: how often, and the slowest one.
   logResizes: 0,
   slowestLogResize: null,
@@ -2226,22 +2227,23 @@ function markSwitchFor(bufKey, name) {
   if (s && s.key === String(bufKey).toLowerCase()) markSwitch(s, name);
 }
 
-// The observer delivers entries late, so the switch pending at delivery is not always the one the task ran in.
-// A task counts for a switch only when it started after the click; a task still running at the click is kept as preClickMs.
+// A task counts for a switch when it ran during it. The task of the click starts before the switch does (startedAt
+// is taken inside it): its part from there on counts. The observer delivers entries late, so a switch that needed
+// no history is finished before that task is reported.
 function handleLongTasks(entries) {
   for (const entry of entries) {
     frontendPerf.longTaskCount++;
     frontendPerf.maxLongTaskMs = Math.max(frontendPerf.maxLongTaskMs, entry.duration);
     const cause = causeAt(entry.startTime);
-    const s = frontendPerf.pendingSwitch;
-    const inSwitch = Boolean(s) && entry.startTime >= s.startedAt;
-    if (s && entry.startTime < s.startedAt) {
-      s.preClickMs += Math.max(0, entry.startTime + entry.duration - s.startedAt);
-    }
+    const s = frontendPerf.pendingSwitch ?? frontendPerf.lastSwitch;
+    const end = entry.startTime + entry.duration;
+    const inSwitch = Boolean(s) && end > s.startedAt && entry.startTime < s.endedAt;
     if (inSwitch) {
+      const at = Math.max(0, entry.startTime - s.startedAt);
+      const dur = end - s.startedAt - at;
       s.longTaskCount++;
-      s.longTaskMaxMs = Math.max(s.longTaskMaxMs, entry.duration);
-      s.longTaskList.push({ dur: entry.duration, cause, at: entry.startTime - s.startedAt });
+      s.longTaskMaxMs = Math.max(s.longTaskMaxMs, dur);
+      s.longTaskList.push({ dur, cause: entry.startTime < s.startedAt ? "switch" : cause, at });
     }
     noteWorstLongTask({ dur: entry.duration, cause, during: inSwitch ? s.label : "" });
   }
@@ -2309,6 +2311,10 @@ if (typeof window !== "undefined" && typeof document !== "undefined") {
 // Long Animation Frames name the function or event that started each script.
 function noteLongFrame(entry) {
   if (entry.duration < 50) return;
+  if (!cpuProbeWarm) {
+    frontendPerf.startFrameMs = Math.max(frontendPerf.startFrameMs, entry.duration);
+    return;
+  }
   const scripts = [...(entry.scripts || [])]
     .sort((a, b) => b.duration - a.duration)
     .slice(0, 3)
@@ -2353,16 +2359,17 @@ function tryFinishSwitch() {
   // Long tasks still queued in the observer belong to this switch.
   if (longTaskObserver) handleLongTasks(longTaskObserver.takeRecords());
   frontendPerf.pendingSwitch = null;
-  const total = performance.now() - s.startedAt;
+  frontendPerf.lastSwitch = s;
+  s.endedAt = performance.now();
+  const total = s.endedAt - s.startedAt;
   frontendPerf.switchCount++;
   frontendPerf.lastSwitchMs = total;
   frontendPerf.lastSwitchSyncMs = s.syncMs;
-  frontendPerf.lastSwitchLongTasks = s.longTaskCount;
-  frontendPerf.lastSwitchLongTaskMaxMs = s.longTaskMaxMs;
   frontendPerf.maxSwitchMs = Math.max(frontendPerf.maxSwitchMs, total);
   markSwitch(s, "top");
   if (!frontendPerf.slowestSwitch || total > frontendPerf.slowestSwitch.totalMs) {
-    frontendPerf.slowestSwitch = { label: s.label, totalMs: total, marks: s.marks, longTasks: s.longTaskList.slice(0, 3), preClickMs: s.preClickMs };
+    s.totalMs = total;
+    frontendPerf.slowestSwitch = s;
   }
 }
 
@@ -3435,7 +3442,7 @@ function activateBuffer(networkId, bufferName) {
   let pending = null;
   if (!sameBuffer) {
     reportShownBuffer();
-    pending = { startedAt: switchT0, syncMs: 0, historyDone: false, longTaskCount: 0, preClickMs: 0, longTaskMaxMs: 0, label: `${networkId}/${buffer.name}`, key: `${networkId}/${key}`.toLowerCase(), marks: [], longTaskList: [] };
+    pending = { startedAt: switchT0, endedAt: Infinity, totalMs: 0, syncMs: 0, historyDone: false, longTaskCount: 0, longTaskMaxMs: 0, label: `${networkId}/${buffer.name}`, key: `${networkId}/${key}`.toLowerCase(), marks: [], longTaskList: [] };
     frontendPerf.pendingSwitch = pending;
     if (hasFullHistory(`${networkId}/${key}`)) {
       // Every line is here already: drawn in one pass below, no history to wait for.
@@ -4958,10 +4965,10 @@ async function handleUserInput(text, networkId = state.active_network) {
         const fp = frontendPerf;
         const swMs = (v) => (fp.switchCount ? `${v.toFixed(1)}ms` : "n/a");
         const swWarn = fp.lastSwitchMs > 100 ? " [WARN: switch >100ms]" : "";
-        pushStatusNotice(net.id, `6. [Channel Switch] last: ${swMs(fp.lastSwitchMs)} (click to first draw: ${swMs(fp.lastSwitchSyncMs)}), max: ${swMs(fp.maxSwitchMs)}, switches: ${fp.switchCount}, long tasks in last switch: ${fp.lastSwitchLongTasks} (max ${fp.lastSwitchLongTaskMaxMs.toFixed(1)}ms); long tasks total: ${fp.longTaskCount} (max ${fp.maxLongTaskMs.toFixed(1)}ms)${swWarn}`, net.active_buffer);
+        pushStatusNotice(net.id, `6. [Channel Switch] last: ${swMs(fp.lastSwitchMs)} (click to first draw: ${swMs(fp.lastSwitchSyncMs)}), max: ${swMs(fp.maxSwitchMs)}, switches: ${fp.switchCount}, long tasks in last switch: ${fp.lastSwitch?.longTaskCount ?? 0} (max ${(fp.lastSwitch?.longTaskMaxMs ?? 0).toFixed(1)}ms); long tasks total: ${fp.longTaskCount} (max ${fp.maxLongTaskMs.toFixed(1)}ms)${swWarn}`, net.active_buffer);
         const worst = fp.slowestSwitch;
         const slowest = worst
-          ? `7. [Slowest switch] ${worst.label}: ${worst.totalMs.toFixed(1)}ms (${worst.marks.map(([n, ms]) => `${n} ${ms.toFixed(1)}ms`).join(", ")})${worst.preClickMs ?`; earlier task still running at click: ${worst.preClickMs.toFixed(0)}ms` : ""}${worst.longTasks.length ? `; long tasks: ${worst.longTasks.map((x) => `${x.dur.toFixed(0)}ms at +${x.at.toFixed(0)}ms after ${x.cause}`).join(", ")}` : ""}`
+          ? `7. [Slowest switch] ${worst.label}: ${worst.totalMs.toFixed(1)}ms (${worst.marks.map(([n, ms]) => `${n} ${ms.toFixed(1)}ms`).join(", ")})${worst.longTaskList.length ? `; long tasks: ${worst.longTaskList.slice(0, 3).map((x) => `${x.dur.toFixed(0)}ms at +${x.at.toFixed(0)}ms after ${x.cause}`).join(", ")}` : ""}`
           : "7. [Slowest switch] none yet";
         pushStatusNotice(net.id, slowest, net.active_buffer);
         const tasks = fp.worstLongTasks.map((t) => `${t.dur.toFixed(0)}ms after ${t.cause}${t.during ? ` (during switch ${t.during})` : ""}`);
@@ -4977,7 +4984,7 @@ async function handleUserInput(text, networkId = state.active_network) {
           pushStatusNotice(net.id, `10. [Backend history] calls: ${backendPerf.history_calls}, last: ${backendPerf.history_last_ms.toFixed(1)}ms, slowest: ${backendPerf.history_max_ms.toFixed(1)}ms (read ${backendPerf.history_max_read_ms.toFixed(1)}ms, lock ${backendPerf.history_max_lock_ms.toFixed(1)}ms, build ${backendPerf.history_max_build_ms.toFixed(1)}ms); get_state slowest lock wait: ${backendPerf.get_state_max_lock_wait_ms.toFixed(1)}ms`, net.active_buffer);
         }
         const frames = fp.worstFrames.map((fr) => fr.text);
-        pushStatusNotice(net.id, `11. [Long frames] ${frames.length ? frames.join(" | ") : "none yet"}`, net.active_buffer);
+        pushStatusNotice(net.id, `11. [Long frames] ${frames.length ? frames.join(" | ") : "none yet"}${fp.startFrameMs ? `; longest during start: ${fp.startFrameMs.toFixed(0)}ms` : ""}`, net.active_buffer);
         const lr = fp.slowestLogResize;
         // Width and height change of the log box (px) behind the slowest resize rebuild; the phases are those of syncLogWindow.
         pushStatusNotice(net.id, `12. [Log resize] ${fp.logResizes} rebuilds, slowest ${lr ? `${lr.ms.toFixed(1)}ms (width ${lr.dw >= 0 ? "+" : ""}${lr.dw}px, height ${lr.dh >= 0 ? "+" : ""}${lr.dh}px; prep ${lr.prep.toFixed(1)}, rows ${lr.rows.toFixed(1)}, measure ${lr.measure.toFixed(1)}, tail ${lr.tail.toFixed(1)}, ${lr.fresh} new rows${lr.during ? `; during switch ${lr.during}` : ""})` : "none yet"}`, net.active_buffer);
@@ -5460,24 +5467,11 @@ async function handleUserInput(text, networkId = state.active_network) {
         noteUserActivity(true);
         await syncFromBackend();
       } catch {
-        buf.messages.push({
-          id: nextLocalId(), local: true,
-          sender: "*",
-          text: t("cmd.msgNotSent"),
-          spans: [],
-          is_notice: true,
-          is_action: false,
-          is_encrypted: false,
-          is_highlight: false,
-          timestamp: Date.now(),
-        });
-        invalidateLog();
-        render();
+        pushStatusNotice(net.id, t("cmd.msgNotSent"), buf.name.toLowerCase());
       }
     } else if (buf && activeUiStyle === "modern-fluent") {
       // The offline demo has no backend to echo messages.
       buf.messages.push({ id: nextLocalId(), local: true, sender: net.nick, text, spans: [], timestamp: Date.now() });
-      invalidateLog();
       render();
     }
   }
@@ -5719,23 +5713,7 @@ async function runMouseDblclick(target, ctx) {
   const verb = (tokens[0] || "").replace(/^\//, "").toLowerCase();
   if (!verb) return;
   if (!MOUSE_DBLCLICK_VERBS.has(verb)) {
-    const net = state.networks[ctx.network];
-    const status = net?.buffers?.status;
-    if (status) {
-      status.messages.push({
-        id: nextLocalId(), local: true,
-        sender: "*",
-        text: t("msg.cmdUnsupported", { verb: verb.replace(/[\x00-\x1f\x7f]/g, " ").slice(0, 40) }),
-        spans: [],
-        is_notice: true,
-        is_action: false,
-        is_encrypted: false,
-        is_highlight: false,
-        timestamp: Date.now(),
-      });
-      invalidateLog();
-      render();
-    }
+    pushStatusNotice(ctx.network, t("msg.cmdUnsupported", { verb: verb.replace(/[\x00-\x1f\x7f]/g, " ").slice(0, 40) }));
     return;
   }
   const args = tokens.slice(1).map((token) =>
@@ -5774,21 +5752,7 @@ function banMaskFor(context, nick) {
   const host = buf?.users?.[(nick || "").toLowerCase()]?.host;
   const mask = host ? `*!*@${host}` : "";
   if (validBanMask(mask)) return mask;
-  if (buf) {
-    buf.messages.push({
-      id: nextLocalId(), local: true,
-      sender: "*",
-      text: t("msg.hostUnknown"),
-      spans: [],
-      is_notice: true,
-      is_action: false,
-      is_encrypted: false,
-      is_highlight: false,
-      timestamp: Date.now(),
-    });
-    invalidateLog();
-    render();
-  }
+  if (buf) pushStatusNotice(context.network, t("msg.hostUnknown"), context.channel.toLowerCase());
   return "";
 }
 
@@ -5854,7 +5818,7 @@ function pushStatusNotice(networkId, text, bufferName = "status") {
     is_highlight: false,
     timestamp: Date.now(),
   });
-  invalidateLog();
+  // Not invalidated: the log sees the new line itself and adds one row instead of drawing every row again.
   render();
 }
 
