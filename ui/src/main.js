@@ -3,6 +3,7 @@ import { t, tp, has, applyI18n, setLanguage, getLanguage, getLanguageChoice, get
 import { askText } from "./textPrompt.js";
 import { countIrcCodes, renderSpansToHtml, parseIrcToHtml, sliceRawIrcText, sliceSpansToRawIrc, escapeHtml, IRC_COLORS } from "./utils/ircColors.js";
 import { listedBuffers, networkTitle, setBoundedCache, updateSidebarInPlace, updateSwitchbarInPlace } from "./utils/logReconcile.js";
+import { cpuProbeMs } from "./utils/cpuProbe.js";
 import { buildOffsets, rowAt, windowRange } from "./utils/logWindow.js";
 import { initOutage, isNetworkLost, networkBack, networkLost, renderOutage } from "./outage.js";
 import { applyRemoteGuiPreference, createVisibilitySyncGate, effectiveRssMode, resolveRemoteGuiFlag, resolveUiStylePreference } from "./utils/remoteGui.js";
@@ -2278,16 +2279,8 @@ function windowStateAt(time) {
   }
   return state;
 }
-let cpuProbeSink = 0;
 let cpuProbeBase = 0;
 let cpuProbeWarm = false;
-function cpuProbeMs() {
-  const t0 = performance.now();
-  let x = 0;
-  for (let i = 0; i < 1000000; i++) x += Math.sqrt(i);
-  cpuProbeSink = x;
-  return performance.now() - t0;
-}
 function cpuProbeRatio() {
   // The first runs are slow while the engine compiles the loop: the base is taken a few seconds after start,
   // and a probe before that has no ratio. The timer is coarse: a run it reads as 0 says nothing.
@@ -2315,6 +2308,8 @@ function noteLongFrame(entry) {
     frontendPerf.startFrameMs = Math.max(frontendPerf.startFrameMs, entry.duration);
     return;
   }
+  const list = frontendPerf.worstFrames;
+  if (list.length === 3 && entry.duration <= list[2].dur) return; // not shown, so no probe either
   const scripts = [...(entry.scripts || [])]
     .sort((a, b) => b.duration - a.duration)
     .slice(0, 3)
@@ -2326,7 +2321,6 @@ function noteLongFrame(entry) {
   const end = entry.startTime + entry.duration;
   const renderMs = entry.renderStart ? end - entry.renderStart : 0;
   const layoutMs = entry.styleAndLayoutStart ? end - entry.styleAndLayoutStart : 0;
-  const list = frontendPerf.worstFrames;
   list.push({
     dur: entry.duration,
     cause: causeAt(entry.startTime),
