@@ -1525,6 +1525,10 @@ body.is-resizing * {
 }
 
 .nick-item {
+  /* Rows out of view are not laid out, so a large channel opens faster. The second line is the height
+     assumed for them where a style sets none. */
+  content-visibility: auto;
+  contain-intrinsic-height: auto 1lh;
   display: flex;
   height: max(16px, 1.35em);
   align-items: center;

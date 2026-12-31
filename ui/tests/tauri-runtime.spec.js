@@ -846,6 +846,46 @@ for (const style of ["modern-fluent", "classic", "fluent"]) {
   });
 }
 
+for (const style of ["modern-fluent", "nachtglas", "classic", "fluent"]) {
+  for (const compact of ["on", "off"]) {
+    test(`${style} compact ${compact} lays out only the nicks in view, at the same height`, async ({ page }) => {
+      await page.addInitScript(([s, c]) => {
+        localStorage.setItem("ferric-ui-style", s);
+        localStorage.setItem("ferric-compact", c);
+      }, [style, compact]);
+      await openTauriUi(page);
+      // A large font makes the row higher than the smallest height a style allows.
+      await page.addStyleTag({ content: ":root, #app { --font-nicklist: 24px serif !important; }" });
+      await page.evaluate(() => {
+        const { state, listeners } = window.__testTauri;
+        const users = {};
+        for (let i = 0; i < 300; i++) {
+          const nick = `Nick${String(i).padStart(3, "0")}`;
+          users[nick.toLowerCase()] = { nick, prefix: i < 5 ? "@" : null, host: "h.example" };
+        }
+        state.networks.local.buffers["#room"].users = users;
+        state.revision++;
+        listeners.get("irc-event")({ event: "irc-event", id: 9, payload: { type: "Raw", payload: { network: "local" } } });
+      });
+      const list = page.locator("#nicklist-users");
+      await expect(list.locator(".nick-item")).toHaveCount(300);
+      const shown = (nick) => list.locator(`.nick-item[data-nick="${nick}"] .nick-name`)
+        .evaluate((el) => el.checkVisibility({ contentVisibilityAuto: true }));
+      const height = () => list.evaluate((el) => el.scrollHeight);
+      await expect.poll(() => shown("Nick000")).toBe(true);
+      expect(await shown("Nick299")).toBe(false);
+      const before = await height();
+      await list.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+      await expect.poll(() => shown("Nick299")).toBe(true);
+      expect(await height()).toBe(before);
+      await list.locator('.nick-item[data-nick="Nick299"]').click();
+      await expect(list.locator('.nick-item[data-nick="Nick299"]')).toHaveClass(/is-selected/);
+      await page.addStyleTag({ content: ".nick-item { content-visibility: visible !important; }" });
+      expect(await height()).toBe(before);
+    });
+  }
+}
+
 test("log find reaches a line far above the rows in the DOM and brings it into view", async ({ page }) => {
   await openTauriUi(page, { history: 1500 });
   await page.keyboard.press("Control+KeyF");
