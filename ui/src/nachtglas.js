@@ -128,7 +128,10 @@ let made = { key: "", url: "" };
 // Any other strength is drawn once from the sharp picture, at the size of the shipped one, so nothing
 // is blurred while the app runs and the panes cost the same at every strength.
 function applyPane(id, blur) {
-  const set = (url) => document.documentElement.style.setProperty("--glass-blur", `url("${url}")`);
+  const set = (url) => {
+    document.documentElement.style.setProperty("--glass-blur", `url("${url}")`);
+    flattenSoon();
+  };
   const shipped = id !== GLASS_OWN;
   const sharp = sharpUrl(id);
   const key = `${sharp}:${blur}`;
@@ -137,7 +140,9 @@ function applyPane(id, blur) {
   if (made.key === key) return set(made.url);
   if (!document.documentElement.style.getPropertyValue("--glass-blur")) set(shipped ? fileUrl(id, "glas") : sharp);
   const image = new Image();
-  image.onload = () => {
+  image.src = sharp;
+  // Not onload: WebKit draws nothing while another reader (flattenGlass) is still decoding the same picture.
+  image.decode().then(() => {
     const canvas = document.createElement("canvas");
     canvas.width = 1360;
     canvas.height = 850;
@@ -156,9 +161,82 @@ function applyPane(id, blur) {
       set(made.url);
       if (old) URL.revokeObjectURL(old);
     }, "image/jpeg", 0.9);
-  };
-  image.src = sharp;
+  }).catch(() => { });
 }
+
+// The chat pane's --tint and the --shade alpha in nachtglas.css.
+const PANE_TINT = 0.62;
+const SHADE = 0.45;
+let flat = { key: "", pictures: [] };
+let flatWanted = "";
+let flatTimer = 0;
+
+function dropFlat() {
+  const root = document.documentElement;
+  flatWanted = "";
+  delete root.dataset.glassFlat;
+  root.style.removeProperty("--glass-flat-sharp");
+  root.style.removeProperty("--glass-flat-blur");
+  flat.pictures.forEach(({ src }) => URL.revokeObjectURL(src));
+  flat = { key: "", pictures: [] };
+}
+
+async function flatPicture(source, width, height, tint) {
+  const image = new Image();
+  image.src = source;
+  await image.decode();
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const context = canvas.getContext("2d");
+  const scale = Math.max(width / image.naturalWidth, height / image.naturalHeight);
+  const [w, h] = [image.naturalWidth * scale, image.naturalHeight * scale];
+  context.imageSmoothingQuality = "high";
+  context.drawImage(image, (width - w) / 2, (height - h) / 2, w, h);
+  context.fillStyle = tint;
+  context.fillRect(0, 0, width, height);
+  const blob = await new Promise((done) => canvas.toBlob(done, "image/jpeg", 0.95));
+  if (!blob) throw new Error("no picture");
+  // Decoded before it is shown, and kept: WebKit paints no background at all until its picture is decoded.
+  const drawn = new Image();
+  drawn.src = URL.createObjectURL(blob);
+  await drawn.decode();
+  return drawn;
+}
+
+/** Without a GPU every scroll step paints the pictures behind the text again on the CPU. There both are
+    drawn once at window size with their tint already in; until that is done the layered glass shows. */
+export async function flattenGlass() {
+  const root = document.documentElement;
+  if (root.dataset.softwareRender !== "on" || !root.dataset.glass) return dropFlat();
+  const source = (name) => /^url\("(.+)"\)$/.exec(root.style.getPropertyValue(name))?.[1];
+  const [sharp, blur] = [source("--glass-sharp"), source("--glass-blur")];
+  const ratio = window.devicePixelRatio || 1;
+  const [width, height] = [Math.round(innerWidth * ratio), Math.round(innerHeight * ratio)];
+  if (!sharp || !blur || !width || !height) return;
+  const dim = Number(root.style.getPropertyValue("--glass-dim")) || 1;
+  const key = [sharp, blur, dim, width, height].join("|");
+  flatWanted = key;
+  if (flat.key === key) return;
+  const drawn = await Promise.allSettled([
+    flatPicture(sharp, width, height, `rgb(6 7 11 / ${SHADE * dim})`),
+    flatPicture(blur, width, height, `rgb(10 12 18 / ${PANE_TINT * dim})`),
+  ]);
+  const pictures = drawn.filter((one) => one.status === "fulfilled").map((one) => one.value);
+  if (pictures.length < 2 || flatWanted !== key) return pictures.forEach(({ src }) => URL.revokeObjectURL(src));
+  const old = flat.pictures;
+  flat = { key, pictures };
+  root.style.setProperty("--glass-flat-sharp", `url("${pictures[0].src}")`);
+  root.style.setProperty("--glass-flat-blur", `url("${pictures[1].src}")`);
+  root.dataset.glassFlat = "on";
+  old.forEach(({ src }) => URL.revokeObjectURL(src));
+}
+
+function flattenSoon() {
+  clearTimeout(flatTimer);
+  if (document.documentElement.dataset.softwareRender === "on") flatTimer = setTimeout(flattenGlass, 150);
+}
+window.addEventListener("resize", flattenSoon);
 
 /** Only the chosen pictures are loaded, and only while the skin is on. */
 export function applyGlass(on) {
@@ -169,6 +247,7 @@ export function applyGlass(on) {
     root.style.removeProperty("--glass-sharp");
     root.style.removeProperty("--glass-blur");
     root.style.removeProperty("--glass-dim");
+    dropFlat();
     return;
   }
   const id = readGlassBackground();
@@ -176,4 +255,5 @@ export function applyGlass(on) {
   root.style.setProperty("--glass-dim", String(dimFactor(readGlassDim())));
   root.style.setProperty("--glass-sharp", `url("${sharpUrl(id)}")`);
   applyPane(id, readGlassBlur());
+  flattenSoon();
 }

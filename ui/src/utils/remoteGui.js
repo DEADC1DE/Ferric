@@ -12,8 +12,16 @@ export function applyRemoteGuiPreference(root, enabled) {
   return active;
 }
 
-export function effectiveRssMode(requestedMode, optimizeRemoteGui) {
-  if (optimizeRemoteGui) return "fixed";
+export function applySoftwareRenderPreference(root, enabled) {
+  if (!root || !root.dataset) return false;
+  const active = Boolean(enabled);
+  if (active) root.dataset.softwareRender = "on";
+  else delete root.dataset.softwareRender;
+  return active;
+}
+
+export function effectiveRssMode(requestedMode, optimizeRemoteGui, softwareRender = false) {
+  if (optimizeRemoteGui || softwareRender) return "fixed";
   return requestedMode === "scroll" ? "scroll" : "fixed";
 }
 

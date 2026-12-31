@@ -428,6 +428,37 @@
   }
 }
 
+/* Software rendering / RDP: keep the pre-blurred glass, tint, and edge, but drop the extra
+   fixed sharp refraction layer so each pane paints one full-screen background instead of two. */
+:root[data-glass]:is([data-software-render="on"], [data-remote-gui="on"]) #app {
+  /* Nested, not :is(): a pseudo-element inside :is() is invalid and would drop the chat pane. */
+  .chat-container::before,
+  #m-search,
+  .m-hits,
+  #m-panel,
+  .menu-popover,
+  .context-menu,
+  .reference-flyout {
+    background:
+      linear-gradient(rgb(10 12 18 / calc(var(--tint, 0.66) * var(--glass-dim, 1))) 0 0) padding-box,
+      var(--glass-blur) center / cover no-repeat fixed padding-box,
+      var(--glass-edge) border-box;
+  }
+}
+
+/* Software rendering, once flattenGlass() has drawn both pictures at window size with their tint in:
+   a scroll step copies one opaque picture per surface instead of scaling and blending six layers. */
+:root[data-glass][data-glass-flat] #app {
+  background: var(--chrome) var(--glass-flat-sharp) center / cover no-repeat fixed;
+
+  .chat-container::before {
+    border-color: rgb(255 255 255 / 0.34) rgb(255 255 255 / 0.18) rgb(255 255 255 / 0.2) rgb(255 255 255 / 0.3);
+    background:
+      linear-gradient(rgb(255 255 255 / 0.06), transparent) top / 100% 60px no-repeat padding-box,
+      var(--glass-flat-blur) center / cover no-repeat fixed border-box;
+  }
+}
+
 /* These dialogs hang on the page itself, outside #app. */
 :root[data-glass][data-style] :is(.ircv3-modal, .avatar-dialog, .m-picker) {
   border: 1px solid transparent;

@@ -446,7 +446,7 @@
   }
   .m-nav .m-query {
     --attn-normal: var(--text);
-    animation: attention-pulse 1.2s ease-in-out infinite;
+    animation: attention-pulse 1.2s steps(1, end) infinite;
   }
   .m-nav span {
     overflow: hidden;

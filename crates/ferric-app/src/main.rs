@@ -4507,7 +4507,7 @@ fn local_x11_display(display: &str) -> Option<u16> {
 
 #[cfg(test)]
 mod display_tests {
-    use super::local_x11_display;
+    use super::{local_x11_display, vendor_has_hw_3d};
 
     #[test]
     fn only_displays_of_this_machine_are_checked() {
@@ -4519,6 +4519,96 @@ mod display_tests {
         for other in ["mybox:10.0", "192.0.2.1:0", "[::1]:0", "/tmp/launch/x:0", ":", ":70000", "0"] {
             assert_eq!(local_x11_display(other), None, "{other}");
         }
+    }
+
+    #[test]
+    fn software_and_non_virgl_virtual_gpus_are_detected() {
+        assert!(!vendor_has_hw_3d("0x1234", None));
+        assert!(!vendor_has_hw_3d("0x1b36", None));
+        assert!(!vendor_has_hw_3d("0x1af4", Some("01000000")));
+        assert!(!vendor_has_hw_3d("0x1af4", None));
+        assert!(vendor_has_hw_3d("0x1af4", Some("11000000")));
+        assert!(vendor_has_hw_3d("0x8086", None));
+        assert!(vendor_has_hw_3d("0x1002", None));
+        assert!(vendor_has_hw_3d("0x10de", None));
+    }
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn vendor_has_hw_3d(vendor: &str, virtio_features: Option<&str>) -> bool {
+    // 0x1234 = QEMU/Bochs stdvga, 0x1b36 = Red Hat QXL (no hardware 3D).
+    if matches!(vendor, "0x1234" | "0x1b36") {
+        return false;
+    }
+    // 0x1af4 = Virtio GPU: hardware 3D is active only when VIRTIO_GPU_F_VIRGL (bit 0) is set.
+    if vendor == "0x1af4" {
+        return virtio_features.is_some_and(|f| f.trim().starts_with('1'));
+    }
+    true
+}
+
+#[cfg(target_os = "linux")]
+static SOFTWARE_DISPLAY: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+
+#[cfg(target_os = "linux")]
+fn is_software_or_remote_gpu() -> bool {
+    if std::env::var_os("XRDP_SESSION").is_some_and(|v| !v.is_empty()) {
+        return true;
+    }
+    if std::env::var_os("LIBGL_ALWAYS_SOFTWARE")
+        .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+    {
+        return true;
+    }
+    let Ok(entries) = std::fs::read_dir("/sys/class/drm") else {
+        return false;
+    };
+    let mut found_gpu = false;
+    let mut any_hw_3d = false;
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if !name.starts_with("card") || name.contains('-') {
+            continue;
+        }
+        let dev = entry.path().join("device");
+        let Ok(vendor) = std::fs::read_to_string(dev.join("vendor")) else {
+            continue;
+        };
+        let vendor = vendor.trim();
+        let virtio_features = if vendor == "0x1af4" {
+            std::fs::read_dir(&dev).ok().and_then(|dir| {
+                dir.flatten().find_map(|sub| {
+                    if sub.file_name().to_string_lossy().starts_with("virtio") {
+                        std::fs::read_to_string(sub.path().join("features")).ok()
+                    } else {
+                        None
+                    }
+                })
+            })
+        } else {
+            None
+        };
+        found_gpu = true;
+        if vendor_has_hw_3d(vendor, virtio_features.as_deref()) {
+            any_hw_3d = true;
+        }
+    }
+    found_gpu && !any_hw_3d
+}
+
+/// Whether WebKitGTK is running with software rendering or over an xrdp session.
+/// Always false on Windows/macOS so desktop behavior there stays unchanged.
+#[tauri::command]
+fn is_software_display() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        return *SOFTWARE_DISPLAY.get().unwrap_or(&false)
+            || std::env::var_os("WEBKIT_DISABLE_COMPOSITING_MODE").is_some_and(|v| v == "1");
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        false
     }
 }
 
@@ -4586,6 +4676,16 @@ fn main() {
         && std::env::var_os("__NV_DISABLE_EXPLICIT_SYNC").is_none()
     {
         std::env::set_var("__NV_DISABLE_EXPLICIT_SYNC", "1");
+    }
+    // On xrdp or VMs without hardware 3D (Mesa llvmpipe), WebKitGTK's accelerated compositor
+    // spins multiple CPU cores. Disable it before spawning threads.
+    #[cfg(target_os = "linux")]
+    {
+        let sw = is_software_or_remote_gpu();
+        let _ = SOFTWARE_DISPLAY.set(sw);
+        if sw && std::env::var_os("WEBKIT_DISABLE_COMPOSITING_MODE").is_none() {
+            std::env::set_var("WEBKIT_DISABLE_COMPOSITING_MODE", "1");
+        }
     }
     run();
 }
@@ -4800,6 +4900,7 @@ async fn run() {
             set_ignore_rules,
             set_fish_prefs,
             set_minimize_to_tray,
+            is_software_display,
             set_python_settings,
             get_fish_keys,
             get_buffer_fish_key,

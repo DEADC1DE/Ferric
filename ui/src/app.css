@@ -922,7 +922,7 @@ summary:focus-visible,
 .channel-item.is-attention {
   --attn-normal: var(--tree-unread);
   color: var(--attn-normal);
-  animation: attention-pulse 1.2s ease-in-out infinite;
+  animation: attention-pulse 1.2s steps(1, end) infinite;
 }
 
 .channel-item.act-highlight.is-attention {
@@ -1616,7 +1616,7 @@ body.is-resizing * {
 .switchbar-tab.is-attention {
   --attn-normal: var(--muted);
   color: var(--attn-normal);
-  animation: attention-pulse 1.2s ease-in-out infinite;
+  animation: attention-pulse 1.2s steps(1, end) infinite;
 }
 
 .switchbar-state {
@@ -3026,7 +3026,7 @@ input[type="checkbox"] {
   .channel-item.is-attention,
   .switchbar-tab.is-attention,
   .m-query {
-    animation: attention-pulse 1.2s ease-in-out infinite !important;
+    animation: attention-pulse 1.2s steps(1, end) infinite !important;
   }
 
   /* The scrolling ticker is an explicit choice in the options, so it keeps running. */
@@ -4966,6 +4966,29 @@ input[type="checkbox"] {
 
 :root[data-remote-gui="on"] .btn:active:not(:disabled) {
   transform: none !important;
+}
+
+/* Linux software rendering (llvmpipe / xrdp): stop continuous repaints and large layer promotions
+   while keeping theme surfaces, glass styling, and shadows intact. */
+:root[data-software-render="on"] .channel-item.is-attention,
+:root[data-software-render="on"] .switchbar-tab.is-attention,
+:root[data-software-render="on"] #app .m-nav .m-query,
+:root[data-software-render="on"] .rss-ticker-track.is-scrolling {
+  animation: none !important;
+}
+
+:root[data-software-render="on"] .channel-item.is-attention,
+:root[data-software-render="on"] .switchbar-tab.is-attention,
+:root[data-software-render="on"] #app .m-nav .m-query {
+  color: var(--accent);
+  background-color: transparent;
+}
+
+:root[data-software-render="on"] .rss-ticker-track.is-scrolling,
+:root[data-software-render="on"] .messages-log,
+:root[data-software-render="on"] .nav-section,
+:root[data-software-render="on"] .nicklist-users {
+  will-change: auto !important;
 }
 
 

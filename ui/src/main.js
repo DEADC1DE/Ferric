@@ -6,7 +6,7 @@ import { listedBuffers, networkTitle, setBoundedCache, updateSidebarInPlace, upd
 import { cpuProbeMs } from "./utils/cpuProbe.js";
 import { buildOffsets, rowAt, windowRange } from "./utils/logWindow.js";
 import { initOutage, isNetworkLost, networkBack, networkLost, renderOutage } from "./outage.js";
-import { applyRemoteGuiPreference, createVisibilitySyncGate, effectiveRssMode, resolveRemoteGuiFlag, resolveUiStylePreference } from "./utils/remoteGui.js";
+import { applyRemoteGuiPreference, applySoftwareRenderPreference, createVisibilitySyncGate, effectiveRssMode, resolveRemoteGuiFlag, resolveUiStylePreference } from "./utils/remoteGui.js";
 import { fetchScriptMenuNodes, renderScriptMenuNodes, bindScriptMenuItems, runScriptMenuNode } from "./scriptMenus.js";
 import { fishMenuItems, outgoingMark } from "./fishMenu.js";
 import { icons } from "./icons.js";
@@ -51,7 +51,7 @@ import { cleanAwayMessage, isIdleForAutoAway } from "./autoAway.js";
 import { NICK_FORMATS, NICK_FORMAT_CUSTOM_MAX, DEFAULT_NICK_FORMAT, DEFAULT_NICK_FORMAT_CUSTOM, formatNick } from "./nickFormat.js";
 import { initDialogDrag } from "./dialogDrag.js";
 import { mountModern, rankLabel, rankGroup, chooseFavoriteIcon } from "./modern.js";
-import { GLASS_OWN, GLASS_STYLE, applyGlass, glassPreviews, readGlassBackground, readGlassBlur, readGlassDim, readOwnPicture, restoreOwnPicture, saveGlassBackground, saveGlassBlur, saveGlassDim, saveOwnPicture } from "./nachtglas.js";
+import { GLASS_OWN, GLASS_STYLE, applyGlass, flattenGlass, glassPreviews, readGlassBackground, readGlassBlur, readGlassDim, readOwnPicture, restoreOwnPicture, saveGlassBackground, saveGlassBlur, saveGlassDim, saveOwnPicture } from "./nachtglas.js";
 import { isChannelName, isFavorite, nameHue, toggleFavorite } from "./favorites.js";
 import { avatarHtml, avatarVersion, avatarEvent, editAvatar, syncAvatars } from "./avatars.js";
 import {
@@ -7091,6 +7091,7 @@ function syncSettingsFromAppOptions() {
   loggingSettings.status = !!appOptions.logStatus;
 }
 syncSettingsFromAppOptions();
+let softwareRender = false;
 applyRemoteGuiPreference(document.documentElement, resolveRemoteGuiFlag(appOptions));
 
 let lastUserActivityAt = Date.now();
@@ -7693,7 +7694,7 @@ const rssManager = {
     }
 
     this.cursor = 0;
-    if (effectiveRssMode(appOptions.rssMode, resolveRemoteGuiFlag(appOptions)) === "scroll") this.showScroll();
+    if (effectiveRssMode(appOptions.rssMode, resolveRemoteGuiFlag(appOptions), softwareRender) === "scroll") this.showScroll();
     else this.showPage();
   },
 
@@ -8874,6 +8875,11 @@ async function initTauri() {
       const tauriEvent = await import("@tauri-apps/api/event");
       invoke = tauriCore.invoke;
       listen = tauriEvent.listen;
+      try {
+        softwareRender = Boolean(await invoke("is_software_display"));
+        applySoftwareRenderPreference(document.documentElement, softwareRender);
+        void flattenGlass();
+      } catch { }
       initScriptDialog({
         onBeforeOpen: () => {
           closeSideDialogs();

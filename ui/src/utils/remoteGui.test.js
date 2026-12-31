@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   applyRemoteGuiPreference,
+  applySoftwareRenderPreference,
   createVisibilitySyncGate,
   effectiveRssMode,
   resolveRemoteGuiFlag,
@@ -26,11 +27,24 @@ test("applyRemoteGuiPreference toggles data-remote-gui attribute cleanly", () =>
   assert.equal(applyRemoteGuiPreference(null, true), false);
 });
 
-test("effectiveRssMode forces fixed set when remote GUI optimization is enabled", () => {
+test("applySoftwareRenderPreference toggles data-software-render attribute cleanly", () => {
+  const root = { dataset: {} };
+  assert.equal(applySoftwareRenderPreference(root, true), true);
+  assert.equal(root.dataset.softwareRender, "on");
+
+  assert.equal(applySoftwareRenderPreference(root, false), false);
+  assert.equal("softwareRender" in root.dataset, false);
+
+  assert.equal(applySoftwareRenderPreference(null, true), false);
+});
+
+test("effectiveRssMode forces fixed set when remote GUI optimization or software rendering is enabled", () => {
   assert.equal(effectiveRssMode("scroll", false), "scroll");
   assert.equal(effectiveRssMode("fixed", false), "fixed");
   assert.equal(effectiveRssMode("scroll", true), "fixed");
   assert.equal(effectiveRssMode("fixed", true), "fixed");
+  assert.equal(effectiveRssMode("scroll", false, true), "fixed");
+  assert.equal(effectiveRssMode("fixed", false, true), "fixed");
 });
 
 test("resolveUiStylePreference defaults to modern-fluent and preserves saved fluent or classic styles", () => {
