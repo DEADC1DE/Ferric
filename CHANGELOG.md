@@ -4,10 +4,21 @@ All notable changes to Ferric are documented in this file.
 
 ## [Unreleased]
 
+## [0.6.8] - 2026-12-31
+
+### Changed
+
+- Linux without a GPU (virtual machines, xrdp): Ferric detects this at the start and turns off the accelerated compositing that kept several CPU cores busy. The news ticker and the attention pulse stand still there.
+- The attention pulse in the channel list switches between its two colors instead of fading, which needs far fewer redraws.
+- Opening a large channel lays out only the nicks in view.
+
 ### Fixed
 
 - Nachtglas scrolls smoothly again on Linux without a GPU (virtual machines, xrdp): the glass pictures are drawn once at window size instead of being scaled and blended on every scroll step.
 - The Nachtglas blur slider works on Linux, where the web view cannot blur pictures by itself.
+- A notice line adds its own row instead of redrawing the whole log.
+- The flyouts of the logo menu stay open while the pointer moves into them.
+- `/PERF` shows its CPU probe in release builds and counts the click towards the channel switch.
 
 ## [0.6.7] - 2026-12-29
 
