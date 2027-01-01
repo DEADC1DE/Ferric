@@ -6,6 +6,7 @@ All notable changes to Ferric are documented in this file.
 
 ### Fixed
 
+- `/PERF` says that long tasks and long frames are not measurable where the web view does not report them (Linux), instead of "none".
 - The news ticker runs again on Linux without a GPU when the options are set to scrolling.
 - New chat lines draw more than twice as fast with Nachtglas on Linux without a GPU, so the ticker no longer halts at every line. The chat pane has no soft shadow there.
 

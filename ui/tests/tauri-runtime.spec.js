@@ -767,6 +767,20 @@ test("/PERF lists long frames only after the start phase", async ({ page }) => {
   expect(text).toMatch(/cpu probe x\d/);
 });
 
+test("/PERF says when the web view cannot measure long tasks and frames", async ({ page }) => {
+  // WebKit lists neither type.
+  await page.addInitScript(() => {
+    Object.defineProperty(PerformanceObserver, "supportedEntryTypes", { get: () => ["mark", "measure", "paint"] });
+  });
+  await openTauriUi(page);
+  await page.locator("#chat-input").fill("/PERF");
+  await page.locator("#chat-input").press("Enter");
+  const log = page.locator("#messages-log");
+  await expect(log).toContainText("switches: 0, long tasks: not measurable in this web view");
+  await expect(log).toContainText("8. [Longest tasks] not measurable in this web view");
+  await expect(log).toContainText("11. [Long frames] not measurable in this web view");
+});
+
 for (const history of ["loaded", "cached"]) {
   test(`/PERF counts the task of the click for the switch, history ${history}`, async ({ page }) => {
     await openTauriUi(page, { second: true });

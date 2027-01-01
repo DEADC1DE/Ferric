@@ -2201,6 +2201,10 @@ const frontendPerf = {
 
 let longTaskObserver = null;
 
+// WebKit knows neither long tasks nor long animation frames and does not refuse to observe them, so ask first.
+const canMeasure = (type) => globalThis.PerformanceObserver?.supportedEntryTypes?.includes(type) ?? false;
+const NOT_MEASURABLE = "not measurable in this web view";
+
 // Activity markers: what the UI started last. A long task is attributed to the newest marker before it began.
 const activityLog = [];
 function noteActivity(name) {
@@ -2251,7 +2255,7 @@ function handleLongTasks(entries) {
 }
 
 function observeLongTasks() {
-  if (typeof PerformanceObserver === "undefined") return;
+  if (!canMeasure("longtask")) return;
   try {
     longTaskObserver = new PerformanceObserver((list) => handleLongTasks(list.getEntries()));
     longTaskObserver.observe({ type: "longtask" });
@@ -2331,7 +2335,7 @@ function noteLongFrame(entry) {
 }
 
 function observeLongFrames() {
-  if (typeof PerformanceObserver === "undefined") return;
+  if (!canMeasure("long-animation-frame")) return;
   try {
     new PerformanceObserver((list) => list.getEntries().forEach(noteLongFrame)).observe({ type: "long-animation-frame", buffered: true });
   } catch {
@@ -4959,14 +4963,17 @@ async function handleUserInput(text, networkId = state.active_network) {
         const fp = frontendPerf;
         const swMs = (v) => (fp.switchCount ? `${v.toFixed(1)}ms` : "n/a");
         const swWarn = fp.lastSwitchMs > 100 ? " [WARN: switch >100ms]" : "";
-        pushStatusNotice(net.id, `6. [Channel Switch] last: ${swMs(fp.lastSwitchMs)} (click to first draw: ${swMs(fp.lastSwitchSyncMs)}), max: ${swMs(fp.maxSwitchMs)}, switches: ${fp.switchCount}, long tasks in last switch: ${fp.lastSwitch?.longTaskCount ?? 0} (max ${(fp.lastSwitch?.longTaskMaxMs ?? 0).toFixed(1)}ms); long tasks total: ${fp.longTaskCount} (max ${fp.maxLongTaskMs.toFixed(1)}ms)${swWarn}`, net.active_buffer);
+        const longTasks = canMeasure("longtask")
+          ? `long tasks in last switch: ${fp.lastSwitch?.longTaskCount ?? 0} (max ${(fp.lastSwitch?.longTaskMaxMs ?? 0).toFixed(1)}ms); long tasks total: ${fp.longTaskCount} (max ${fp.maxLongTaskMs.toFixed(1)}ms)`
+          : `long tasks: ${NOT_MEASURABLE}`;
+        pushStatusNotice(net.id, `6. [Channel Switch] last: ${swMs(fp.lastSwitchMs)} (click to first draw: ${swMs(fp.lastSwitchSyncMs)}), max: ${swMs(fp.maxSwitchMs)}, switches: ${fp.switchCount}, ${longTasks}${swWarn}`, net.active_buffer);
         const worst = fp.slowestSwitch;
         const slowest = worst
           ? `7. [Slowest switch] ${worst.label}: ${worst.totalMs.toFixed(1)}ms (${worst.marks.map(([n, ms]) => `${n} ${ms.toFixed(1)}ms`).join(", ")})${worst.longTaskList.length ? `; long tasks: ${worst.longTaskList.slice(0, 3).map((x) => `${x.dur.toFixed(0)}ms at +${x.at.toFixed(0)}ms after ${x.cause}`).join(", ")}` : ""}`
           : "7. [Slowest switch] none yet";
         pushStatusNotice(net.id, slowest, net.active_buffer);
         const tasks = fp.worstLongTasks.map((t) => `${t.dur.toFixed(0)}ms after ${t.cause}${t.during ? ` (during switch ${t.during})` : ""}`);
-        pushStatusNotice(net.id, `8. [Longest tasks] ${tasks.length ? tasks.join("; ") : "none"}`, net.active_buffer);
+        pushStatusNotice(net.id, `8. [Longest tasks] ${tasks.length ? tasks.join("; ") : canMeasure("longtask") ? "none" : NOT_MEASURABLE}`, net.active_buffer);
         const slowRender = fp.slowestRender;
         const slowRenderText = slowRender
           ? `${slowRender.ms.toFixed(1)}ms after ${slowRender.caller} (sidebar ${slowRender.sidebarMs.toFixed(1)}ms, msgs ${slowRender.msgsMs.toFixed(1)}ms (prep ${slowRender.prepMs.toFixed(1)}ms, rows ${slowRender.rowsMs.toFixed(1)}ms, measure ${slowRender.measureMs.toFixed(1)}ms, tail ${slowRender.tailMs.toFixed(1)}ms, ${slowRender.freshRows} new rows, ${slowRender.exoticRows} with non-Latin glyphs), nicklist ${slowRender.nicklistMs.toFixed(1)}ms, other ${(slowRender.ms - slowRender.sidebarMs - slowRender.msgsMs - slowRender.nicklistMs).toFixed(1)}ms; rows ${slowRender.rows} of ${slowRender.messages} messages; selection ${slowRender.selection ? "yes" : "no"})`
@@ -4978,7 +4985,7 @@ async function handleUserInput(text, networkId = state.active_network) {
           pushStatusNotice(net.id, `10. [Backend history] calls: ${backendPerf.history_calls}, last: ${backendPerf.history_last_ms.toFixed(1)}ms, slowest: ${backendPerf.history_max_ms.toFixed(1)}ms (read ${backendPerf.history_max_read_ms.toFixed(1)}ms, lock ${backendPerf.history_max_lock_ms.toFixed(1)}ms, build ${backendPerf.history_max_build_ms.toFixed(1)}ms); get_state slowest lock wait: ${backendPerf.get_state_max_lock_wait_ms.toFixed(1)}ms`, net.active_buffer);
         }
         const frames = fp.worstFrames.map((fr) => fr.text);
-        pushStatusNotice(net.id, `11. [Long frames] ${frames.length ? frames.join(" | ") : "none yet"}${fp.startFrameMs ? `; longest during start: ${fp.startFrameMs.toFixed(0)}ms` : ""}`, net.active_buffer);
+        pushStatusNotice(net.id, `11. [Long frames] ${frames.length ? frames.join(" | ") : canMeasure("long-animation-frame") ? "none yet" : NOT_MEASURABLE}${fp.startFrameMs ? `; longest during start: ${fp.startFrameMs.toFixed(0)}ms` : ""}`, net.active_buffer);
         const lr = fp.slowestLogResize;
         // Width and height change of the log box (px) behind the slowest resize rebuild; the phases are those of syncLogWindow.
         pushStatusNotice(net.id, `12. [Log resize] ${fp.logResizes} rebuilds, slowest ${lr ? `${lr.ms.toFixed(1)}ms (width ${lr.dw >= 0 ? "+" : ""}${lr.dw}px, height ${lr.dh >= 0 ? "+" : ""}${lr.dh}px; prep ${lr.prep.toFixed(1)}, rows ${lr.rows.toFixed(1)}, measure ${lr.measure.toFixed(1)}, tail ${lr.tail.toFixed(1)}, ${lr.fresh} new rows${lr.during ? `; during switch ${lr.during}` : ""})` : "none yet"}`, net.active_buffer);
