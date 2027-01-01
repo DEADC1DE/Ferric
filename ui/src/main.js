@@ -258,6 +258,12 @@ const FONT_FAMILIES = [
   ["Microsoft Sans Serif", "sans-serif"], ["Tahoma", "sans-serif"], ["Segoe UI", "sans-serif"], ["Arial", "sans-serif"],
   ["Verdana", "sans-serif"], ["Calibri", "sans-serif"], ["Consolas", "monospace"],
   ["Lucida Console", "monospace"], ["Courier New", "monospace"], ["Cascadia Mono", "monospace"],
+  // Linux. Arial and Courier New already show Liberation Sans and Liberation Mono there.
+  ["Noto Sans", "sans-serif"], ["DejaVu Sans", "sans-serif"], ["Ubuntu", "sans-serif"], ["Ubuntu Sans", "sans-serif"],
+  ["Cantarell", "sans-serif"], ["Adwaita Sans", "sans-serif"], ["Inter", "sans-serif"], ["Open Sans", "sans-serif"],
+  ["Roboto", "sans-serif"], ["Noto Sans Mono", "monospace"], ["DejaVu Sans Mono", "monospace"],
+  ["Ubuntu Mono", "monospace"], ["Ubuntu Sans Mono", "monospace"], ["Adwaita Mono", "monospace"],
+  ["JetBrains Mono", "monospace"], ["Fira Code", "monospace"], ["Hack", "monospace"], ["Source Code Pro", "monospace"],
 ];
 const FONT_SIZE_MIN = 6;
 const FONT_SIZE_MAX = 20;
@@ -270,8 +276,18 @@ const FONT_AREAS = [
   { id: "tree", labelKey: "fontArea.tree", prop: "--font-tree" },
   { id: "switchbar", labelKey: "fontArea.switchbar", prop: "--font-switchbar" },
 ];
-// Shown in the dialog while nothing is set; the stylesheet default is Segoe UI 12px.
+// Shown in the dialog while nothing is set; the family is the first installed one of the stylesheet.
 const FONT_BUILTIN = { family: "Segoe UI", size: 12, style: "Standard" };
+
+// The listed fonts this system can show. A missing one is as wide as whatever generic font follows it.
+function installedFonts() {
+  const context = document.createElement("canvas").getContext("2d");
+  const width = (name, generic) => {
+    context.font = `40px "${name}", ${generic}`;
+    return context.measureText("Wil|m 0123456789").width;
+  };
+  return FONT_FAMILIES.map(([name]) => name).filter((name) => width(name, "sans-serif") === width(name, "monospace"));
+}
 
 // Returns a clean { family, size, style } or null when any part is not on the fixed lists.
 function sanitizeFont(value) {
@@ -336,6 +352,12 @@ function openFontDialog() {
   const host = document.createElement("div");
   host.id = "font-modal-container";
   const option = (value, label = value) => `<option value="${escapeHtml(value)}">${escapeHtml(label)}</option>`;
+  const installed = installedFonts();
+  const stylesheetFonts = getComputedStyle(document.documentElement).getPropertyValue("--sans").split(",").map((name) => name.trim().replace(/"/g, ""));
+  const builtin = { ...FONT_BUILTIN, family: stylesheetFonts.find((name) => installed.includes(name)) ?? FONT_BUILTIN.family };
+  // A font in use stays in the list, so the dialog names it even where it is not installed.
+  const missing = [builtin, ...Object.values(fontSettings)].map((font) => font.family).filter((name) => !installed.includes(name));
+  const families = [...new Set([...missing, ...installed])];
   const sizes = Array.from({ length: FONT_SIZE_MAX - FONT_SIZE_MIN + 1 }, (_, i) => String(FONT_SIZE_MIN + i));
   host.innerHTML = `
     <div class="modal-overlay" id="font-modal-backdrop">
@@ -343,7 +365,7 @@ function openFontDialog() {
         <h2 class="modal-title" id="font-title">${t("font.title")}</h2>
         <div class="font-dialog-body">
           <label class="font-wide"><span>${t("font.area")}</span><select id="font-area" class="form-input">${FONT_AREAS.map((a) => option(a.id, t(a.labelKey))).join("")}</select></label>
-          <label><span>${t("font.font")}</span><select id="font-family" class="form-input">${FONT_FAMILIES.map(([name]) => option(name)).join("")}</select></label>
+          <label><span>${t("font.font")}</span><select id="font-family" class="form-input">${families.map((name) => option(name, installed.includes(name) ? name : t("font.missing", { name }))).join("")}</select></label>
           <label><span>${t("font.size")}</span><select id="font-size" class="form-input">${sizes.map((s) => option(s)).join("")}</select></label>
           <label class="font-wide"><span>${t("font.style")}</span><select id="font-style" class="form-input">${Object.keys(FONT_STYLES).map((s) => option(s, t(`fontStyle.${s}`))).join("")}</select></label>
           <div class="font-preview" id="font-preview">AaBbYyZz 0123456789</div>
@@ -370,7 +392,7 @@ function openFontDialog() {
   const sync = () => {
     const area = fontDialog.area;
     const own = draft[area];
-    const font = own || draft.default || FONT_BUILTIN;
+    const font = own || draft.default || builtin;
     $("font-family").value = font.family;
     $("font-size").value = String(font.size);
     $("font-style").value = font.style;

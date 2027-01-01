@@ -443,6 +443,7 @@
     "font.title": "Schrift auswählen",
     "font.area": "Bereich:",
     "font.font": "Schrift:",
+    "font.missing": "{name} (nicht installiert)",
     "font.size": "Größe:",
     "font.style": "Stil:",
     "font.setDefault": "Als Standard festlegen",

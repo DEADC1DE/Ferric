@@ -4,6 +4,14 @@ All notable changes to Ferric are documented in this file.
 
 ## [Unreleased]
 
+### Changed
+
+- The font dialog lists the fonts that are installed, including common Linux fonts. A chosen font that is missing is marked.
+
+### Fixed
+
+- The default font also applies to the channel list, nick list and input line in Modern and Nachtglas.
+
 ## [0.6.9] - 2027-01-01
 
 ### Added

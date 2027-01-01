@@ -47,6 +47,17 @@ test("font dialog cancels edits and can reopen", async ({ page }) => {
   await expect(dialog).toBeVisible();
 });
 
+test("font dialog lists only installed fonts and the default reaches every area", async ({ page }) => {
+  await page.evaluate(() => localStorage.setItem("ferric-fonts", JSON.stringify({ default: { family: "Hack", size: 10, style: "Standard" } })));
+  await page.reload();
+  const areas = ["#messages-log", ".channel-item", ".network-name", "#chat-input"];
+  for (const area of areas) await expect(page.locator(area).first()).toHaveCSS("font-size", "13.33px");
+  await page.locator('[data-menu-action="open-font"]').evaluate((el) => el.click());
+  // Hack is not part of the test browser: it stays in the list only because it is in use.
+  await expect(page.locator("#font-family option:checked")).toHaveText("Hack (not installed)");
+  await expect(page.locator("#font-family option", { hasText: "not installed" })).toHaveCount(1);
+});
+
 test("Shift+Enter inserts a newline without sending", async ({ page }) => {
   const input = page.locator("#chat-input");
   await input.fill("first");

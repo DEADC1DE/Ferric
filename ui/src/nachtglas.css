@@ -389,7 +389,7 @@
     padding: 0 10px;
     border: 0;
     border-radius: 8px;
-    font: var(--font-tree, 14px var(--sans));
+    font: var(--font-tree, var(--font-default, 14px var(--sans)));
   }
   .channel-item.active,
   .network-header.is-status-active {
@@ -407,7 +407,7 @@
     font: 500 13px var(--sans);
   }
   .nick-item {
-    font: var(--font-nicklist, 500 14px var(--sans));
+    font: var(--font-nicklist, var(--font-default, 500 14px var(--sans)));
   }
   .nick-item.is-away {
     opacity: 0.75;

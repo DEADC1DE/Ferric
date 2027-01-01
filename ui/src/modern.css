@@ -613,7 +613,8 @@
     flex: 0 1 auto;
     margin: 0;
     color: var(--col-treebar, var(--text));
-    font: 600 13.5px var(--sans);
+    font: var(--font-tree, var(--font-default, 13.5px var(--sans)));
+    font-weight: 600;
   }
   :root[data-auto-sidebar] & .network-header .network-name {
     color: var(--text);
@@ -678,7 +679,7 @@
     border: 1px solid transparent;
     border-radius: 6px;
     color: var(--col-treebar, var(--muted));
-    font: var(--font-tree, 13.5px var(--sans));
+    font: var(--font-tree, var(--font-default, 13.5px var(--sans)));
     cursor: pointer;
     transition: none;
   }
@@ -1064,7 +1065,7 @@
     border: 0;
     background: none;
     box-shadow: none;
-    font: var(--font-input, 14px/1.4 var(--sans));
+    font: var(--font-input, var(--font-default, 14px/1.4 var(--sans)));
   }
   .input-row .chat-input::placeholder {
     color: var(--muted);
@@ -1134,7 +1135,7 @@
     min-height: 27px;
     padding: 0 6px;
     border-radius: 5px;
-    font: var(--font-nicklist, 13.5px var(--sans));
+    font: var(--font-nicklist, var(--font-default, 13.5px var(--sans)));
   }
   .nick-item .f-avatar {
     width: 22px;
