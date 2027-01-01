@@ -1990,6 +1990,18 @@ test("running DH1080 key exchange from the query context menu returns focus to t
   await expect(page.locator("#chat-input")).toBeFocused();
 });
 
+test("/keyx follows the CBC switch of the nick", async ({ page }) => {
+  await setSavedOptions(page, { fishDh1080Cbc: { "local/alice": false } });
+  await openTauriUi(page);
+  const input = page.locator("#chat-input");
+  for (const nick of ["Alice", "Bob"]) {
+    await input.fill(`/keyx ${nick}`);
+    await input.press("Enter");
+  }
+  await expect.poll(() => page.evaluate(() => window.__testTauri.calls.filter((c) => c.cmd === "start_dh1080").map((c) => [c.args.nick, c.args.cbc])))
+    .toEqual([["Alice", false], ["Bob", true]]);
+});
+
 test("with 'switch to new query window' on, multiple new queries while unfocused stay unread and blink", async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem("ferric-ui-style", "modern-fluent"));
   await setSavedOptions(page, { queryFocusOnOpen: true });

@@ -5274,7 +5274,7 @@ async function handleUserInput(text, networkId = state.active_network) {
         }
         if (nick && isTauri && validIrcToken(nick)) {
           try {
-            await invoke("start_dh1080", { network: net.id, nick, cbc: true });
+            await invoke("start_dh1080", { network: net.id, nick, cbc: isDh1080CbcEnabled(net.id, nick) });
           } catch (e) {
             pushStatusNotice(net.id, t("cmd.keyxFailedWhy", { nick, error: translateBackend(e) }), nick.toLowerCase());
           }

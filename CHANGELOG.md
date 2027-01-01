@@ -12,6 +12,9 @@ All notable changes to Ferric are documented in this file.
 ### Fixed
 
 - The default font also applies to the channel list, nick list and input line in Modern and Nachtglas.
+- A DH1080 key exchange that you start also works when the other side answers in ECB mode. Ferric kept the old key before, and the messages were unreadable. It says when an ECB key replaces a CBC key.
+- When the other side answers a key exchange twice (two FiSH scripts), Ferric uses the last answer and says so.
+- `/keyx` follows the "CBC key exchange" switch of the nick, like the menu does.
 
 ## [0.6.9] - 2027-01-01
 

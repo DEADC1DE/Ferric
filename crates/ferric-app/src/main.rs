@@ -2104,9 +2104,27 @@ async fn store_fish_key(
 
 const DH_PENDING_MAX: usize = 16;
 const DH_PENDING_TTL: Duration = Duration::from_secs(300);
+/// How long a second answer to the same exchange still counts.
+const DH_SECOND_ANSWER_TTL: Duration = Duration::from_secs(5);
+
+/// An exchange we started.
+struct DhExchange {
+    pair: Dh1080Keypair,
+    /// When it was started, or answered for the first time.
+    since: Instant,
+    /// A client with two FiSH scripts answers twice, and the last answer is the key it keeps.
+    answered: bool,
+}
+
+impl DhExchange {
+    fn is_fresh(&self, now: Instant) -> bool {
+        let ttl = if self.answered { DH_SECOND_ANSWER_TTL } else { DH_PENDING_TTL };
+        now.saturating_duration_since(self.since) < ttl
+    }
+}
 
 /// Pending exchanges keyed by (network, nick lowercase). Memory only, never written to disk.
-type DhPending = HashMap<(String, String), (Dh1080Keypair, Instant)>;
+type DhPending = HashMap<(String, String), DhExchange>;
 
 const DH_INIT_PER_NICK: usize = 3;
 const DH_INIT_PER_NETWORK: usize = 20;
@@ -2160,10 +2178,10 @@ fn valid_dh_nick(nick: &str) -> bool {
 /// Adds a pending entry. Drops entries older than the TTL first, then the oldest ones
 /// until there is room. `now` is a parameter so tests can use fixed times.
 fn dh_pending_insert(map: &mut DhPending, key: (String, String), pair: Dh1080Keypair, now: Instant) {
-    map.retain(|_, (_, created)| now.saturating_duration_since(*created) < DH_PENDING_TTL);
+    map.retain(|_, exchange| exchange.is_fresh(now));
     map.remove(&key);
     while map.len() >= DH_PENDING_MAX {
-        let oldest = map.iter().min_by_key(|(_, (_, created))| *created).map(|(k, _)| k.clone());
+        let oldest = map.iter().min_by_key(|(_, exchange)| exchange.since).map(|(k, _)| k.clone());
         match oldest {
             Some(k) => {
                 map.remove(&k);
@@ -2171,13 +2189,12 @@ fn dh_pending_insert(map: &mut DhPending, key: (String, String), pair: Dh1080Key
             None => break,
         }
     }
-    map.insert(key, (pair, now));
+    map.insert(key, DhExchange { pair, since: now, answered: false });
 }
 
-/// Removes and returns the pending keypair unless it is older than the TTL.
-fn dh_pending_take(map: &mut DhPending, key: &(String, String), now: Instant) -> Option<Dh1080Keypair> {
-    let (pair, created) = map.remove(key)?;
-    (now.saturating_duration_since(created) < DH_PENDING_TTL).then_some(pair)
+/// Removes and returns the pending exchange unless it is too old.
+fn dh_pending_take(map: &mut DhPending, key: &(String, String), now: Instant) -> Option<DhExchange> {
+    map.remove(key).filter(|exchange| exchange.is_fresh(now))
 }
 
 /// Shows one status line in the nick's query buffer when it is open, else in the status buffer (not logged).
@@ -2254,26 +2271,18 @@ async fn intercept_dh1080<R: tauri::Runtime>(
             return true; // over the limit: drop silently
         }
     }
-    // An ECB exchange must not replace a CBC key the user already has: that would weaken the
-    // channel without a word. The exchange is dropped and the user is told.
-    if !msg.cbc
-        && client
-            .get_fish_key(sender)
-            .await
-            .is_some_and(|key| ferric_core::crypto::fish::FishCipher::new(&key).is_cbc())
-    {
-        let line = format!("*** FiSH: {sender} offered an ECB key; keeping the CBC key you have");
-        dh1080_status(state, app, network, sender, line).await;
-        return true;
-    }
+    let old_key = client.get_fish_key(sender).await;
+    let replaces_cbc = !msg.cbc
+        && old_key.as_deref().is_some_and(|key| ferric_core::crypto::fish::FishCipher::new(key).is_cbc());
     // Anyone using this nick can send an offer. It replaces a key only while our own exchange with
     // the nick is waiting, which the user starts with /keyx.
-    if msg.kind == Dh1080Kind::Init && client.get_fish_key(sender).await.is_some() {
+    if msg.kind == Dh1080Kind::Init && old_key.is_some() {
         let asked = state.dh_pending.lock().is_ok_and(|mut map| {
-            dh_pending_take(&mut map, &dh_key(network, sender), Instant::now()).is_some()
+            dh_pending_take(&mut map, &dh_key(network, sender), Instant::now()).is_some_and(|exchange| !exchange.answered)
         });
         if !asked {
-            let line = format!("*** FiSH: {sender} offered a new key; keeping the one you have. To change it, type /keyx {sender} (only if you are sure it is really them)");
+            let offer = if replaces_cbc { "an ECB key; keeping the CBC key you have" } else { "a new key; keeping the one you have" };
+            let line = format!("*** FiSH: {sender} offered {offer}. To change it, type /keyx {sender} (only if you are sure it is really them)");
             dh1080_status(state, app, network, sender, line).await;
             return true;
         }
@@ -2290,11 +2299,13 @@ async fn intercept_dh1080<R: tauri::Runtime>(
                 Err(_) => None,
             };
             match taken {
-                Some(pair) => Some(pair),
+                Some(exchange) => Some(exchange),
                 None => return true, // nothing pending: ignore the line
             }
         }
     };
+    let second_answer = pending.as_ref().is_some_and(|exchange| exchange.answered);
+    let pending = pending.map(|exchange| exchange.pair);
     let peer = msg.public.clone();
     let computed = tokio::task::spawn_blocking(move || -> Result<(Dh1080Keypair, String), dh1080::Dh1080Error> {
         let pair = match pending {
@@ -2324,8 +2335,15 @@ async fn intercept_dh1080<R: tauri::Runtime>(
     if msg.kind == Dh1080Kind::Init {
         let line = format!("*** FiSH: Received DH1080 public key from {sender}, sending mine ...");
         dh1080_status(state, app, network, sender, line).await;
+    } else if second_answer {
+        let line = format!("*** FiSH: {sender} answered twice and probably runs two FiSH scripts; using the last answer");
+        dh1080_status(state, app, network, sender, line).await;
+    } else if let Ok(mut map) = state.dh_pending.lock() {
+        // A newer exchange that the user started in the meantime stays.
+        map.entry(dh_key(network, sender)).or_insert(DhExchange { pair, since: Instant::now(), answered: true });
     }
-    let line = format!("*** FiSH: Key for {sender} set to *censored* ({mode} Mode)");
+    let weaker = if replaces_cbc { "; it replaces your CBC key and is weaker" } else { "" };
+    let line = format!("*** FiSH: Key for {sender} set to *censored* ({mode} Mode){weaker}");
     dh1080_status(state, app, network, sender, line).await;
     true
 }
@@ -2388,7 +2406,7 @@ async fn initiate_dh1080(
         app,
         network,
         nick,
-        format!("*** FiSH: Sent my DH1080 public key to {nick}, waiting for reply ..."),
+        format!("*** FiSH: Sent my DH1080 public key to {nick} ({} Mode), waiting for reply ...", if cbc { "CBC" } else { "ECB" }),
     )
     .await;
     Ok(())
@@ -2431,7 +2449,7 @@ pub(crate) async fn trigger_auto_dh1080(
             Err(_) => return,
         };
         let now = Instant::now();
-        map.retain(|_, (_, created)| now.saturating_duration_since(*created) < DH_PENDING_TTL);
+        map.retain(|_, exchange| exchange.is_fresh(now));
         if map.contains_key(&key) {
             return;
         }
@@ -5449,6 +5467,69 @@ mod tests {
         assert!(intercept_dh1080(&state, app.handle(), &client, &offer).await);
         let key = client.get_fish_key("alice").await.unwrap();
         assert!(key.starts_with("cbc:") && key != "cbc:oldkey");
+        client.shutdown();
+    }
+
+    #[tokio::test]
+    async fn an_answer_to_our_own_exchange_is_used_in_its_own_mode() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let state = Arc::new(test_shared_state());
+        let (event_tx, _event_rx) = mpsc::channel(256);
+        let mut client = IrcClient::new(ConnectConfig {
+            network: "local".into(), host: "127.0.0.1".into(), port: listener.local_addr().unwrap().port(),
+            use_tls: false, nick: "ferric".into(), username: "ferric".into(), realname: "Ferric Test".into(),
+            password: None, altnick: None, sasl: None, tls_fingerprint: None, allow_self_signed: false, skip_motd: false,
+        }, event_tx);
+        client.connect().await.unwrap();
+        let client = Arc::new(client);
+        state.clients.lock().await.insert("local".into(), Arc::clone(&client));
+        let (app, _webview) = ipc_app(Arc::clone(&state));
+        let line = |text: String| IrcEvent::Message {
+            network: "local".into(), target: "ferric".into(), sender: "alice".into(),
+            text, spans: Vec::new(),
+            is_notice: true, is_action: false, is_encrypted: false, timestamp: 0,
+            sender_host: None, sender_address: None, is_bot: false, msgid: None, reply_to: None,
+        };
+        let ask = || {
+            let ours = Dh1080Keypair::generate().unwrap();
+            let public = ours.public_encoded();
+            dh_pending_insert(&mut state.dh_pending.lock().unwrap(), dh_key("local", "alice"), ours, Instant::now());
+            public
+        };
+        let answer = |cbc: bool| {
+            let theirs = Dh1080Keypair::generate().unwrap();
+            (line(theirs.finish_message(cbc)), theirs)
+        };
+        store_fish_key(&state, Some("local"), "alice", "cbc:oldkey").await.unwrap();
+
+        // Nobody asked: an ECB line never replaces the key.
+        let (stray, _) = answer(false);
+        assert!(intercept_dh1080(&state, app.handle(), &client, &stray).await);
+        let offer = line(Dh1080Keypair::generate().unwrap().init_message(false));
+        assert!(intercept_dh1080(&state, app.handle(), &client, &offer).await);
+        assert_eq!(client.get_fish_key("alice").await.as_deref(), Some("cbc:oldkey"));
+
+        // We asked and the other side only knows ECB: it has the new key now, so we need it too.
+        let ours = ask();
+        let (finish, theirs) = answer(false);
+        assert!(intercept_dh1080(&state, app.handle(), &client, &finish).await);
+        assert_eq!(client.get_fish_key("alice").await, Some(theirs.shared_key(&ours).unwrap()));
+
+        // Two scripts on the other side both answer. The last answer is the key that stays there.
+        let ours = ask();
+        let (first, one) = answer(true);
+        assert!(intercept_dh1080(&state, app.handle(), &client, &first).await);
+        assert_eq!(client.get_fish_key("alice").await, Some(format!("cbc:{}", one.shared_key(&ours).unwrap())));
+        let (second, two) = answer(false);
+        assert!(intercept_dh1080(&state, app.handle(), &client, &second).await);
+        let last = Some(two.shared_key(&ours).unwrap());
+        assert_eq!(client.get_fish_key("alice").await, last);
+
+        // After that the exchange is over, also for an offer that comes right behind it.
+        let (third, _) = answer(true);
+        assert!(intercept_dh1080(&state, app.handle(), &client, &third).await);
+        assert!(intercept_dh1080(&state, app.handle(), &client, &offer).await);
+        assert_eq!(client.get_fish_key("alice").await, last);
         client.shutdown();
     }
 
