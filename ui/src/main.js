@@ -337,6 +337,8 @@ function applyFonts(fonts) {
 
 let fontSettings = readFonts();
 applyFonts(fontSettings);
+// WebKitGTK draws thin strokes at about half strength, so light text looks pale there; app.css thickens it.
+if (navigator.userAgent.includes("Linux")) document.documentElement.dataset.thinText = "on";
 
 // Select Font dialog. Works on a draft: Cancel drops it, OK saves and applies it.
 let fontDialog = null;

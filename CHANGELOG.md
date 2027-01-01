@@ -7,6 +7,7 @@ All notable changes to Ferric are documented in this file.
 ### Changed
 
 - The font dialog lists the fonts that are installed, including common Linux fonts. A chosen font that is missing is marked.
+- Light text on a dark background is a little bolder on Linux, where the web view draws it thin and pale.
 
 ### Fixed
 

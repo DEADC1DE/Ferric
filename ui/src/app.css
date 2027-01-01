@@ -264,6 +264,10 @@ body {
   user-select: none;
 }
 
+:root[data-thin-text="on"][data-theme="dark"] body {
+  -webkit-text-stroke-width: 0.3px;
+}
+
 button,
 input,
 summary {
