@@ -4,6 +4,8 @@ All notable changes to Ferric are documented in this file.
 
 ## [Unreleased]
 
+## [0.6.9] - 2027-01-01
+
 ### Added
 
 - `build-windows.sh` builds the Windows zip and `setup.exe` on Linux.
