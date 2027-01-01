@@ -456,6 +456,8 @@
     background:
       linear-gradient(rgb(255 255 255 / 0.06), transparent) top / 100% 60px no-repeat padding-box,
       var(--glass-flat-blur) center / cover no-repeat fixed border-box;
+    /* Every new chat line repaints the pane, and blurring this shadow alone took 30 of 56 ms. */
+    box-shadow: none;
   }
 }
 

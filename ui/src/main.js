@@ -7091,7 +7091,6 @@ function syncSettingsFromAppOptions() {
   loggingSettings.status = !!appOptions.logStatus;
 }
 syncSettingsFromAppOptions();
-let softwareRender = false;
 applyRemoteGuiPreference(document.documentElement, resolveRemoteGuiFlag(appOptions));
 
 let lastUserActivityAt = Date.now();
@@ -7694,7 +7693,7 @@ const rssManager = {
     }
 
     this.cursor = 0;
-    if (effectiveRssMode(appOptions.rssMode, resolveRemoteGuiFlag(appOptions), softwareRender) === "scroll") this.showScroll();
+    if (effectiveRssMode(appOptions.rssMode, resolveRemoteGuiFlag(appOptions)) === "scroll") this.showScroll();
     else this.showPage();
   },
 
@@ -8876,8 +8875,7 @@ async function initTauri() {
       invoke = tauriCore.invoke;
       listen = tauriEvent.listen;
       try {
-        softwareRender = Boolean(await invoke("is_software_display"));
-        applySoftwareRenderPreference(document.documentElement, softwareRender);
+        applySoftwareRenderPreference(document.documentElement, await invoke("is_software_display"));
         void flattenGlass();
       } catch { }
       initScriptDialog({

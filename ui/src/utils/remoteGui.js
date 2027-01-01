@@ -20,8 +20,8 @@ export function applySoftwareRenderPreference(root, enabled) {
   return active;
 }
 
-export function effectiveRssMode(requestedMode, optimizeRemoteGui, softwareRender = false) {
-  if (optimizeRemoteGui || softwareRender) return "fixed";
+export function effectiveRssMode(requestedMode, optimizeRemoteGui) {
+  if (optimizeRemoteGui) return "fixed";
   return requestedMode === "scroll" ? "scroll" : "fixed";
 }
 

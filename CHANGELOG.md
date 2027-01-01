@@ -4,6 +4,11 @@ All notable changes to Ferric are documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- The news ticker runs again on Linux without a GPU when the options are set to scrolling.
+- New chat lines draw more than twice as fast with Nachtglas on Linux without a GPU, so the ticker no longer halts at every line. The chat pane has no soft shadow there.
+
 ## [0.6.8] - 2026-12-31
 
 ### Changed

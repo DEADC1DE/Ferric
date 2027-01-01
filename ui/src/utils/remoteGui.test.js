@@ -38,13 +38,11 @@ test("applySoftwareRenderPreference toggles data-software-render attribute clean
   assert.equal(applySoftwareRenderPreference(null, true), false);
 });
 
-test("effectiveRssMode forces fixed set when remote GUI optimization or software rendering is enabled", () => {
+test("effectiveRssMode forces fixed set only when remote GUI optimization is enabled", () => {
   assert.equal(effectiveRssMode("scroll", false), "scroll");
   assert.equal(effectiveRssMode("fixed", false), "fixed");
   assert.equal(effectiveRssMode("scroll", true), "fixed");
   assert.equal(effectiveRssMode("fixed", true), "fixed");
-  assert.equal(effectiveRssMode("scroll", false, true), "fixed");
-  assert.equal(effectiveRssMode("fixed", false, true), "fixed");
 });
 
 test("resolveUiStylePreference defaults to modern-fluent and preserves saved fluent or classic styles", () => {

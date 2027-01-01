@@ -4972,8 +4972,7 @@ input[type="checkbox"] {
    while keeping theme surfaces, glass styling, and shadows intact. */
 :root[data-software-render="on"] .channel-item.is-attention,
 :root[data-software-render="on"] .switchbar-tab.is-attention,
-:root[data-software-render="on"] #app .m-nav .m-query,
-:root[data-software-render="on"] .rss-ticker-track.is-scrolling {
+:root[data-software-render="on"] #app .m-nav .m-query {
   animation: none !important;
 }
 
