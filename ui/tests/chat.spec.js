@@ -55,7 +55,9 @@ test("font dialog lists only installed fonts and the default reaches every area"
   await page.locator('[data-menu-action="open-font"]').evaluate((el) => el.click());
   // Hack is not part of the test browser: it stays in the list only because it is in use.
   await expect(page.locator("#font-family option:checked")).toHaveText("Hack (not installed)");
-  await expect(page.locator("#font-family option", { hasText: "not installed" })).toHaveCount(1);
+  // The built-in font is always listed too, and the test browser may not have it either.
+  const missing = await page.locator("#font-family option", { hasText: "not installed" }).evaluateAll((options) => options.map((option) => option.value));
+  expect(missing.filter((name) => name !== "Hack" && name !== "Segoe UI")).toEqual([]);
 });
 
 test("Shift+Enter inserts a newline without sending", async ({ page }) => {
