@@ -342,6 +342,22 @@ More options:
 </details>
 
 <details>
+<summary><b>Windows packages built on Linux</b></summary>
+
+`./build-windows.sh` builds the Windows zip and `setup.exe` into `target/windows-dist/`. An MSI needs a Windows machine.
+
+```bash
+sudo apt-get install -y nsis clang lld llvm nasm zip
+rustup target add x86_64-pc-windows-msvc
+cargo install --locked cargo-xwin
+./build-windows.sh
+```
+
+`cargo-xwin` downloads the Windows SDK; using it accepts [Microsoft's license](https://go.microsoft.com/fwlink/?LinkId=2086102).
+
+</details>
+
+<details>
 <summary><b>Manual build and core tests</b></summary>
 
 ```bash

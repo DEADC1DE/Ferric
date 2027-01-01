@@ -1,6 +1,8 @@
 # .gitlab-ci.yml
-# Builds Ferric as a Windows .exe with MSI and setup.exe installers, and as a Linux binary.
-# The runner tags (windows, linux) must match runners configured in the GitLab project.
+# Tests every push. A tag (v*) also builds the Linux binary and creates the release.
+# There is no Windows runner: run ./build-windows.sh and upload its zip and setup.exe to the generic
+# package registry (ferric/<tag>/) before pushing the tag. package-release stops when they are missing.
+# The runner tag (linux) must match a runner configured in the GitLab project.
 
 stages:
   - test
@@ -23,34 +25,6 @@ test:
     - cargo clippy --workspace --all-targets
     - cargo test --workspace
 
-build-windows:
-  stage: build
-  tags:
-    - windows-ui
-  rules:
-    - if: $CI_COMMIT_TAG =~ /^v/
-  script:
-    - cd ui
-    - npm ci --workspaces=false
-    - 'if ($LASTEXITCODE -ne 0) { exit 1 }'
-    - npm run build
-    - 'if ($LASTEXITCODE -ne 0) { exit 1 }'
-    - cd ..
-    # Drop bundles left by earlier builds on this runner, so the globs below match only this build.
-    - 'if (Test-Path target/release/bundle) { Remove-Item target/release/bundle -Recurse -Force }'
-    # tauri build compiles ferric-app and bundles the installers (targets "all" = MSI and NSIS on Windows).
-    - cd crates/ferric-app
-    - ../../ui/node_modules/.bin/tauri.cmd build
-    - 'if ($LASTEXITCODE -ne 0) { exit 1 }'
-    - cd ../..
-  artifacts:
-    name: ferric-windows
-    paths:
-      - target/release/ferric-app.exe
-      - target/release/bundle/msi/*.msi
-      - target/release/bundle/nsis/*-setup.exe
-    expire_in: 4 weeks
-
 build-linux:
   stage: build
   tags:
@@ -70,8 +44,8 @@ build-linux:
       - target/release/ferric-app
     expire_in: 4 weeks
 
-# Tag pipelines only (v*): packages the two binaries with Scripts/ and examples/ and the
-# Windows installers, uploads them to the generic package registry, then creates the GitLab release.
+# Tag pipelines only (v*): packages the Linux binary with Scripts/ and examples/, uploads it to the
+# generic package registry next to the Windows files, then creates the GitLab release.
 package-release:
   stage: package
   tags:
@@ -80,35 +54,24 @@ package-release:
   rules:
     - if: $CI_COMMIT_TAG =~ /^v/
   needs:
-    - job: build-windows
-      artifacts: true
     - job: build-linux
       artifacts: true
   before_script:
-    - apk add --no-cache zip tar curl
+    - apk add --no-cache tar curl
   script:
-    - WIN="Ferric-${CI_COMMIT_TAG}-windows-x64"
-    - LIN="Ferric-${CI_COMMIT_TAG}-linux-x64"
-    - MSI="Ferric-${CI_COMMIT_TAG}-windows-x64.msi"
-    - SETUP="Ferric-${CI_COMMIT_TAG}-windows-x64-setup.exe"
-    - mkdir -p "dist/$WIN" "dist/$LIN"
-    - cp target/release/ferric-app.exe "dist/$WIN/"
-    - cp target/release/ferric-app "dist/$LIN/"
-    - for d in "$WIN" "$LIN"; do cp -r README.md LICENSE Scripts examples "dist/$d/"; done
-    - (cd dist && zip -qr "../$WIN.zip" "$WIN" && tar -czf "../$LIN.tar.gz" "$LIN")
-    # Each glob must match exactly one file; otherwise cp fails and the job stops.
-    - cp target/release/bundle/msi/*.msi "$MSI"
-    - cp target/release/bundle/nsis/*-setup.exe "$SETUP"
+    - FILES="${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/generic/ferric/${CI_COMMIT_TAG}"
     - |
-      for f in "$WIN.zip" "$LIN.tar.gz" "$MSI" "$SETUP"; do
-        curl --fail --header "JOB-TOKEN: $CI_JOB_TOKEN" --upload-file "$f" "${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/generic/ferric/${CI_COMMIT_TAG}/$f"
+      for f in "Ferric-${CI_COMMIT_TAG}-windows-x64.zip" "Ferric-${CI_COMMIT_TAG}-windows-x64-setup.exe"; do
+        curl --fail --location --silent --show-error --header "JOB-TOKEN: $CI_JOB_TOKEN" --output /dev/null "$FILES/$f" || { echo "Missing in the package registry: $f"; exit 1; }
       done
+    - LIN="Ferric-${CI_COMMIT_TAG}-linux-x64"
+    - mkdir -p "dist/$LIN"
+    - cp -r target/release/ferric-app README.md LICENSE Scripts examples "dist/$LIN/"
+    - tar -C dist -czf "$LIN.tar.gz" "$LIN"
+    - 'curl --fail --header "JOB-TOKEN: $CI_JOB_TOKEN" --upload-file "$LIN.tar.gz" "$FILES/$LIN.tar.gz"'
   artifacts:
     paths:
-      - Ferric-*.zip
       - Ferric-*.tar.gz
-      - Ferric-*.msi
-      - Ferric-*-setup.exe
     expire_in: 4 weeks
 
 create-release:
@@ -131,8 +94,6 @@ create-release:
       links:
         - name: "Windows (x64) zip"
           url: "${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/generic/ferric/${CI_COMMIT_TAG}/Ferric-${CI_COMMIT_TAG}-windows-x64.zip"
-        - name: "Windows (x64) installer (MSI)"
-          url: "${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/generic/ferric/${CI_COMMIT_TAG}/Ferric-${CI_COMMIT_TAG}-windows-x64.msi"
         - name: "Windows (x64) installer (setup.exe)"
           url: "${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/generic/ferric/${CI_COMMIT_TAG}/Ferric-${CI_COMMIT_TAG}-windows-x64-setup.exe"
         - name: "Linux (x64) tar.gz"

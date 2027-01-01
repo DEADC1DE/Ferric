@@ -4,6 +4,14 @@ All notable changes to Ferric are documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- `build-windows.sh` builds the Windows zip and `setup.exe` on Linux.
+
+### Changed
+
+- The Windows packages on GitLab are the zip and the `setup.exe`. The MSI comes from GitHub only.
+
 ### Fixed
 
 - `/PERF` says that long tasks and long frames are not measurable where the web view does not report them (Linux), instead of "none".
