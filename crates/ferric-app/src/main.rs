@@ -3472,6 +3472,33 @@ async fn play_set_clipboard(text: Option<String>, state: State<'_, Arc<AppShared
     Ok(())
 }
 
+/// Writes plain text to the system clipboard on Linux, where WebKitGTK blocks
+/// `navigator.clipboard.writeText()` on `mouseup` and custom URI schemes.
+/// Returns `true` when the native clipboard was updated.
+#[tauri::command]
+async fn write_clipboard(text: String, app: tauri::AppHandle) -> Result<bool, String> {
+    #[cfg(target_os = "linux")]
+    {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        app.run_on_main_thread(move || {
+            let clipboard = gtk::Clipboard::get(&gtk::gdk::SELECTION_CLIPBOARD);
+            clipboard.set_text(&text);
+            clipboard.store();
+            let _ = tx.send(true);
+        })
+        .map_err(|e| format!("Failed to access clipboard: {e}"))?;
+        tokio::time::timeout(Duration::from_secs(2), rx)
+            .await
+            .map_err(|_| "Timed out writing to clipboard".to_string())?
+            .map_err(|_| "Clipboard worker exited before replying".to_string())
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (text, app);
+        Ok(false)
+    }
+}
+
 #[derive(serde::Serialize)]
 struct ScriptAliasResult {
     effects: Vec<String>,
@@ -4953,6 +4980,7 @@ async fn run() {
             play_queue,
             play_control,
             play_set_clipboard,
+            write_clipboard,
             script_dialog_event,
             script_menu_nodes,
             run_script_menu_item,

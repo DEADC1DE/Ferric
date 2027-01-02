@@ -1,4 +1,5 @@
 import { escapeHtml, IRC_COLORS } from "./utils/ircColors.js";
+import { copyText } from "./utils/clipboard.js";
 import { t } from "./i18n/index.js";
 
 function renderIrcColorSwatches(targetId, activeColor) {
@@ -944,11 +945,10 @@ function bindWhoisTabEvents(container) {
     }
   });
 
-  container.querySelector("#btn-ab-whois-copy")?.addEventListener("click", () => {
+  container.querySelector("#btn-ab-whois-copy")?.addEventListener("click", async () => {
     const w = state.whois;
     const text = `Nickname: ${w.nick}\nName: ${w.name}\nAddress: ${w.address}\nChannels: ${w.channels}\nServer: ${w.server}\nIdle: ${w.idle}`;
-    navigator.clipboard.writeText(text);
-    window.alert(t("ab.whoisCopied"));
+    if (await copyText(text)) window.alert(t("ab.whoisCopied"));
   });
 
   container.querySelector("#btn-ab-ping")?.addEventListener("click", () => {

@@ -7,6 +7,7 @@ import { cpuProbeMs } from "./utils/cpuProbe.js";
 import { buildOffsets, rowAt, windowRange } from "./utils/logWindow.js";
 import { initOutage, isNetworkLost, networkBack, networkLost, renderOutage } from "./outage.js";
 import { applyRemoteGuiPreference, applySoftwareRenderPreference, createVisibilitySyncGate, effectiveRssMode, resolveRemoteGuiFlag, resolveUiStylePreference } from "./utils/remoteGui.js";
+import { clearMatchingSelection, copyText, snapshotSelection } from "./utils/clipboard.js";
 import { fetchScriptMenuNodes, renderScriptMenuNodes, bindScriptMenuItems, runScriptMenuNode } from "./scriptMenus.js";
 import { fishMenuItems, outgoingMark } from "./fishMenu.js";
 import { icons } from "./icons.js";
@@ -956,9 +957,12 @@ function mountAppShell() {
     if (e.button !== 0) return;
     const text = extractChatSelectionText(messagesLog, e.ctrlKey || e.metaKey);
     if (text) {
+      const selSnap = snapshotSelection();
       copiedOnMouseUp = true;
-      void navigator.clipboard?.writeText(text).catch(() => {});
-      window.getSelection()?.removeAllRanges();
+      void copyText(text, { isTauri, invoke }).then((ok) => {
+        if (ok) clearMatchingSelection(selSnap);
+        else copiedOnMouseUp = false;
+      });
     }
   });
   messagesLog?.addEventListener("click", (e) => {
@@ -6165,9 +6169,7 @@ async function copyLocalIp(context) {
     if (context.network) pushStatusNotice(context.network, t("fish.ipNone"));
     return;
   }
-  try {
-    await navigator.clipboard.writeText(ip);
-  } catch {
+  if (!(await copyText(ip, { isTauri, invoke }))) {
     await askText(t("fish.ipIs", { ip }), { value: ip });
   }
 }
@@ -6560,7 +6562,7 @@ function handleContextMenu(e) {
         case "copy": {
           const text = item.dataset.text;
           if (text) {
-            await navigator.clipboard.writeText(text);
+            await copyText(text, { isTauri, invoke });
           }
           break;
         }
@@ -8681,13 +8683,12 @@ function attachTableEntryHandlers() {
   container.querySelectorAll(".btn-copy-entry").forEach(btn => {
     btn.addEventListener("click", async () => {
       const k = btn.dataset.key;
-      try {
-        await navigator.clipboard.writeText(k);
+      if (await copyText(k, { isTauri, invoke })) {
         const prev = btn.textContent;
         btn.textContent = "✓";
         setTimeout(() => { btn.textContent = prev; }, 1200);
-      } catch (err) {
-        console.error("Copy failed:", err);
+      } else {
+        console.error("Copy failed");
       }
     });
   });
@@ -8699,12 +8700,11 @@ function attachTableEntryHandlers() {
       if (span.textContent === "••••••••••••") {
         span.textContent = k;
       } else {
-        try {
-          await navigator.clipboard.writeText(k);
+        if (await copyText(k, { isTauri, invoke })) {
           const orig = span.textContent;
           span.textContent = t("fishm.copied");
           setTimeout(() => { span.textContent = orig; }, 1000);
-        } catch (e) {
+        } else {
           span.textContent = "••••••••••••";
         }
       }
